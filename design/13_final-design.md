@@ -1,0 +1,1186 @@
+# 13 — The Final Design
+
+**Decided 2026-12-11.** Presentation: **Thursday 17 December**.
+Supersedes the open questions in `04_decisions.md` §3 and the CPU framing in `research/model-survey.md`.
+
+> Diagrams are Mermaid — open in a markdown preview.
+
+---
+
+## 1. The decision, in one table
+
+| Axis | Choice | The deciding reason |
+|---|---|---|
+| **Substrate** | **ECS on EC2, `g6.xlarge`** (1× NVIDIA L4, 24 GB) | Cheapest card with **native FP8** (Ada sm_89). Fargate has no GPU. |
+| **Engine** | **vLLM v0.35.0** | The only engine whose hardware list **explicitly names L4**. Serves `/v1/chat/completions` natively — which our gateway already calls. |
+| **Model** | **Qwen3-14B-AWQ (4-bit)** | **Measured best on this exact card + engine.** Dense GQA, so no exposure to vLLM's hybrid-model bugs. |
+| **Topology** | **Synchronous two-tier + event tail** | Artillery grades a **synchronous** HTTP response. Async on the request path measures enqueue latency. |
+| **Gateway** | **Fargate, FastAPI**, min 2 tasks | Cheap, already built, keeps the graded request contract intact. |
+| **Shared state** | **Redis / Valkey** — limiter + admission counters | **Required for correctness** once the gateway scales past one task (§4) |
+| **Admission threshold** | **queue depth 30** — derived so `queued_wait < 60 s` | Converts the ALB's **504** into our **429**. The thesis as arithmetic (§4) |
+| **Anonymous limit** | **300 tok/s refill, 6,000 burst** | 3× the collapse test, so **capacity binds before the limiter** (§11.2a) |
+| **Network** | Private subnets, NAT, **+ free S3 Gateway Endpoint** | The endpoint removes ~$0.82/cold-start in NAT data charges (§13) |
+| **Scaling** | **Two independent policies**, different signals | The 8× asymmetry between tiers *is* the thesis (§4) |
+| **Inference HA** | ⛔ **single instance by decision** — ASG spans 2 AZs *(free)*, `desired = 1` | 2× g6.xlarge doubles the largest line item to protect a 30-min demo (§11.4) |
+| **Purchase** | **On-Demand, not Spot** | g6e Spot carries a **>20% interruption rate**. |
+| **TLS** | **Route 53 domain + ACM cert.** `:443` all traffic; **`:80` forwards `/v1/*` and redirects only the SPA** | Without it `navigator.clipboard` is **undefined** and peers see **"Not Secure"** during the vote. **A blanket 301 would turn Artillery's POST into a GET → 405** (§11.1, §17) |
+| **Identity** | **Cognito** — *anonymous gets an IP bucket, authenticated gets a user bucket* | 🔴 **Auth on `/v1/chat` would break the TA's Artillery run.** The two-tier bucket is both production-correct and gradeable (§11) |
+| **Conversations** | **`localStorage` anonymous · DynamoDB when signed in** | the real product behaviour, and it keeps the anonymous path working (§11) |
+| **UI** | **Vite + React + shadcn/ui**, served by the gateway. **No chat framework** | The SSE contract is **fixed by the professor**; every chat SDK expects its own protocol (§9) |
+| **Agentic layer** | **Phase 2**, behind a **separate `/v1/agent`** endpoint | Tool calling costs **~30% of sustainable arrival rate** — keep the graded path pure (§10) |
+
+**Cost: ~$0.95/hr all-in ≈ 48¢ for a 30-minute demo.**
+
+---
+
+## 2. Architecture
+
+```mermaid
+flowchart TB
+    subgraph BR["<b>Browser</b>"]
+        direction TB
+        SPA["<b>Product UI</b> /<br/>streaming · Stop · regenerate<br/>markdown + code copy · sessions<br/>token-budget meter<br/>queue position when waiting"]
+        OPS["<b>Ops panel</b> /ops<br/>SlotsBusy · RequestsQueued<br/>tok/s · TTFT<br/><i>demo surface, not the user's</i>"]
+        LS[("<b>localStorage</b><br/>multiple chat sessions<br/><i>free — the API is stateless</i>")]
+        SPA <--> LS
+    end
+    AR["<b>Artillery</b> / curl<br/>stream:false"]
+
+    subgraph VPC["VPC — 2 AZs (forced: ALB needs 2), 1 NAT"]
+        direction TB
+        ALB["<b>Public ALB</b> · idle timeout 60 s<br/>━━━━━━━━━━━━━<br/><b>:443 HTTPS</b> ← ACM cert<br/>  default → gateway<br/><b>:80 HTTP</b><br/>  rule: /v1/* · /health · /debug/* → <b>gateway</b><br/>  default → 301 HTTPS<br/><i>Artillery POSTs over :80 unredirected</i>"]
+
+        subgraph GWT["<b>Gateway tier</b> · Fargate · min 2, max 6"]
+            GW["FastAPI :8000<br/>① token bucket, per user<br/>② admission control, bounded<br/>③ output budget — max_tokens cap<br/>④ safety filter<br/>⑤ EMF metrics<br/>───────────────<br/><b>+ serves the SPA as static files</b><br/><i>one origin · no CORS · no CDN</i>"]
+        end
+
+        RD[("<b>Redis / Valkey</b><br/>limiter + admission state<br/><i>mandatory once gateway > 1</i>")]
+        DDB[("<b>DynamoDB</b><br/>conversations<br/>PK = Cognito sub")]
+        IALB["<b>Internal ALB</b> :8080<br/>health-gates traffic until<br/>the model has loaded"]
+
+        subgraph INF["<b>Inference tier</b> · ECS on EC2 · g6.xlarge · min 1, max 2"]
+            direction TB
+            MF["<b>ModelFetcher</b> init container<br/>ContainerDependency: SUCCESS"]
+            VOL[("task volume /models")]
+            VL["<b>vLLM v0.35.0</b> :8080<br/>Qwen3-14B-AWQ · 4-bit<br/>continuous batching · PagedAttention"]
+            MF -->|writes| VOL
+            VOL -->|reads| VL
+        end
+
+        VPE(["<b>S3 Gateway Endpoint</b><br/><i>free</i> — carries the model<br/>and most ECR layers"])
+    end
+
+    S3[("<b>S3 model bucket</b><br/>OUTSIDE the stack")]
+    EB["<b>EventBridge / SQS</b><br/><i>fire and forget</i>"]
+    CW["CloudWatch<br/>EMF · dashboard · alarms<br/>ns INFO7375/LLM"]
+
+    SPA -->|"SSE · abort on Stop"| ALB
+    AR --> ALB
+    ALB --> GW --> IALB --> VL
+    GW -.->|"static files"| SPA
+    GW -.->|"/debug/metrics"| OPS
+    GW <--> RD
+    GW <--> DDB
+    COG["<b>Cognito</b><br/>user pool · JWT<br/><i>anonymous → IP bucket</i><br/><i>authed → user bucket</i>"] -.->|verify JWT| GW
+    R53["Route 53<br/>+ <b>ACM</b>"] -.-> ALB
+    S3 -.-> VPE -.-> MF
+    GW -.->|off the request path| EB
+    EB --> M1["metering"]
+    EB --> M2["audit ledger"]
+    EB --> M3["analytics"]
+    GW --> CW
+    GW -.->|scrape /metrics| VL
+    CW -.->|RequestsQueued| INF
+    CW -.->|RequestCountPerTarget| GWT
+
+    style GW fill:#1e3a5f,color:#fff
+    style VL fill:#2d4a22,color:#fff
+    style RD fill:#4a3728,color:#fff
+    style VPE fill:#1e3a2a,color:#fff
+    style SPA fill:#4a2d5f,color:#fff
+    style LS fill:#3a2a4a,color:#fff
+    style OPS fill:#4a3728,color:#fff
+    style DDB fill:#4a3728,color:#fff
+    style COG fill:#1e3a5f,color:#fff
+```
+
+Two tiers synchronously on the request path. Everything that need not be synchronous goes out the
+side — **and serverless is correct for that tail.**
+
+> **The SPA is served by the gateway itself** (§9), so there is one origin, no CORS and no CDN in
+> the stream path. **Artillery hits the API, not the static files**, so the UI steals no CPU under
+> test. Multiple chat sessions live in `localStorage` and cost the backend nothing, because the API
+> is stateless by design.
+
+> 🔴 **The Stop arrow is load-bearing.** The abort must propagate browser → gateway → vLLM, or a
+> stopped generation keeps holding capacity (§9).
+
+---
+
+## 3. The request pipeline — Chain of Responsibility (Week 7)
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway
+    participant R as Redis
+    participant V as vLLM
+    participant E as EventBridge
+
+    C->>G: POST /v1/chat
+    G->>R: token bucket — tokens, not requests
+    alt over budget
+        G-->>C: 429 + Retry-After
+    end
+    G->>R: in-flight count vs admission threshold
+    alt queue above threshold
+        G-->>C: 429 — shed, do not queue unbounded
+    end
+    Note over G: clamp max_tokens to the output budget
+    Note over G: safety filter — input
+    G->>V: POST /v1/chat/completions (stream=true ALWAYS)
+    V-->>G: token deltas
+    Note over G: safety filter — output, as text accumulates
+    alt client asked stream:true
+        G-->>C: SSE delta … done
+    else client asked stream:false
+        G-->>C: single buffered JSON
+    end
+    G->>R: decrement in-flight (with TTL — see §4)
+    G->>E: fire and forget — usage, audit
+```
+
+> **The upstream call is always streamed**, even for buffered clients. That is what makes TTFT
+> observable for Artillery's `stream: false` runs. Inherited from the class stack — keep it.
+
+---
+
+## 4. ⭐ Scaling — the two tiers, and why the gap is the point
+
+```mermaid
+flowchart LR
+    SP["60-second<br/>collapse test"]
+    SP --> G["<b>Gateway</b><br/>307 MB image<br/>nothing to load<br/><b>~45 s to healthy</b>"]
+    SP --> I["<b>Inference</b><br/>9 GB CUDA image<br/>9 GB model into VRAM<br/><b>~5-8 min to healthy</b>"]
+    G --> GA["✅ arrives in time"]
+    I --> IA["❌ <b>never arrives in time</b><br/>= Break Scenario E"]
+    IA --> AC["<b>∴ admission control<br/>is what protects you</b>"]
+    style GA fill:#1e3a2a,color:#fff
+    style IA fill:#3a1e1e,color:#fff
+    style AC fill:#1e3a5f,color:#fff
+```
+
+| | Gateway | Inference |
+|---|---|---|
+| Image | ~307 MB | ~9 GB CUDA |
+| Must load | nothing | 9 GB model into VRAM |
+| **Time to healthy** | **~45 s** | **~5–8 min** |
+| Scaling signal | connections per task | **queue depth** |
+| Cost per unit | $0.03/hr | $0.80/hr |
+| Elastic inside a 60 s spike? | **yes** | **no** |
+
+> ### The thesis
+> **The gateway's job is to protect the thing that cannot scale.**
+> Admission control handles the next ten seconds. Autoscaling handles the next ten minutes.
+
+This is the professor's own framing made concrete: *"the inference tier is the expensive, slow,
+stateful-in-memory dependency, which is exactly the role RDS played earlier."* You cannot autoscale
+out of a stateful tier with a 9 GB warm-up.
+
+### Gateway policy
+
+| | |
+|---|---|
+| Signal | `RequestCountPerTarget` / active connections per task — **not CPU** |
+| Type | target tracking, ~50 concurrent connections per task |
+| Bounds | **min 2**, max 6 |
+| Cooldown | out ~60 s, in ~300 s |
+
+**CPU would never fire** — §14 measures the gateway under 1% of a core. `min 2` is also the SPOF fix.
+It will probably never trigger from load; build it anyway, because you need the policy to exist in
+order to **measure the 45 s** that makes the contrast real.
+
+### Inference policy
+
+| | |
+|---|---|
+| Signal | custom `RequestsQueued` ← `vllm:num_requests_waiting` |
+| Type | step scaling — queue > 10 sustained 1 min → **+1** |
+| Bounds | **min 1, max 2** — set the max explicitly, runaway GPU scale-out is real money |
+| Scale-in | only after queue = 0 for ~10 min. Thrashing a GPU costs minutes and dollars |
+| Wiring | **both** ECS service scaling *and* capacity-provider managed scaling on the ASG — otherwise the task sits `PENDING` with nowhere to place it |
+
+> **Not GPU utilisation.** It reads ~100% whether one request is running or forty, so it says
+> nothing about whether anyone is *waiting*. Explaining why we rejected it is worth as much as the
+> policy itself.
+
+### 🎯 Sizing admission control — derived from the ALB timeout
+
+`alb_idle_timeout_s` is **60 s**, and for `stream:false` the gateway sends **zero bytes** until
+generation finishes. So anything queued longer than that is killed by the ALB as a **504** —
+in the **baseline** config, not just Scenario C.
+
+> ### The constraint
+> ```
+> queued_wait + generation_time  <  alb_idle_timeout
+> ```
+> ```
+> queue_depth_max = (alb_idle_timeout − generation_time − margin) × max_sustainable_rate
+> ```
+
+**Worked with the §8 numbers** *(re-derive after measuring — these are placeholders)*:
+
+| | |
+|---|---|
+| generation at full load | 200 tok ÷ (166 ÷ 8) ≈ **9.6 s** |
+| max sustainable rate | 166 ÷ 200 ≈ **0.83 req/s** |
+| budget | 60 − 9.6 − 10 margin ≈ **40 s** |
+| **queue_depth_max** | 40 × 0.83 ≈ 33 → **set 30** |
+
+**Beyond 30 queued → 429 + `Retry-After`.**
+
+> ### ❓ "Why not just raise the ALB idle timeout?" — expect this question
+> **We can.** `alb_idle_timeout_s` is a `-c` knob and ALB accepts **1–4000 s**. We do not, for two
+> reasons:
+>
+> 1. **60 s is Break Scenario C's lever.** The professor's scenario sets it to **15** to demonstrate
+>    timeout failures. Moving the baseline moves a SPEC value that is part of the graded exercise.
+> 2. **Raising it hides the problem rather than fixing it.** A 180 s timeout means a user waits
+>    three minutes. That is not a working system — it is an unbounded queue with a longer fuse.
+>    **The 60 s ceiling is what forces the admission threshold to exist**, and the threshold is the
+>    graded feature.
+>
+> **The answer to give:** *"We could have raised the idle timeout and made the 504s disappear. We
+> didn't, because the timeout isn't the bug — the unbounded queue is. We set admission so every
+> accepted request finishes inside the timeout we were given, and shed the rest with a 429."*
+>
+> **Escape hatch** if measured generation is far slower than 9.6 s and there is no time to re-tune:
+> raise to **120, not 180**, keep it a documented `-c` override, and still drop to 15 for Scenario C.
+> *(A known alternative — trickling legal leading whitespace before the JSON body to reset the idle
+> timer — works, but it is the same keepalive hack flagged as a smell in §5. Admission first.)*
+
+> ### ✅ The math holds at the recalibrated collapse rate
+> Arrivals **2.5 req/s** (§8) against **0.83 req/s** capacity → queue grows ~1.67 req/s. Admission
+> caps it at **30**; everything beyond is shed immediately. Those 30 wait ~40 s, then generate
+> ~9.6 s ≈ **50 s — inside the 60 s budget.**
+
+> ### Why this is the whole thesis in one number
+> **A 504 is the load balancer giving up on you. A 429 is your system deciding.** Little's Law says
+> how deep the queue can get before 60 seconds elapses; we set the threshold there, so the failure
+> mode is **one we chose.** That is admission control earning its place, stated as arithmetic
+> rather than as a principle.
+
+### 🔴 What autoscaling makes mandatory
+
+The moment the gateway runs more than one task, **two features silently break unless their state is
+shared**:
+
+| Local state | What happens at N tasks |
+|---|---|
+| token bucket in-process | **N × the intended rate limit** |
+| admission counter in-process | **N × over-admission** |
+
+So **Redis/Valkey is required for correctness**, not a nice-to-have. And the professor's sharper
+version applies: *"if a gateway task dies mid-request, a plain INCR/DECR counter never decrements
+and capacity slowly disappears."* **Use a TTL or a lease, not a bare INCR/DECR** — and that leaked
+counter is a Break scenario of our own.
+
+---
+
+## 5. Why this topology and not the alternatives
+
+```mermaid
+flowchart TD
+    Q["Topology for the request path"]
+    Q --> A["<b>Event-driven / SQS</b>"]
+    Q --> B["<b>All-serverless / Lambda</b>"]
+    Q --> C["<b>Full microservices</b>"]
+    Q --> D["<b>Synchronous two-tier</b>"]
+
+    A --> A1["❌ Artillery would measure<br/><b>enqueue latency</b> — meaningless.<br/>UI becomes spinner + wall of text."]
+    B --> B1["❌ <b>Solves nothing.</b> Gateway is<br/>under 1% of a core at $0.03/hr.<br/>Scale-to-zero cannot apply —<br/>the GPU is 85% of the bill."]
+    C --> C1["❌ Every hop is TTFT.<br/>On GPU, TTFT is ~200-400 ms,<br/>so hops cost proportionally <b>more</b><br/>than they did on CPU."]
+    D --> D1["✅ Matches the graded contract,<br/>streams, already built,<br/>and lets the tiers scale apart."]
+
+    style D fill:#2d4a22,color:#fff
+    style D1 fill:#1e3a2a,color:#fff
+    style A1 fill:#3a1e1e,color:#fff
+    style B1 fill:#3a1e1e,color:#fff
+    style C1 fill:#3a1e1e,color:#fff
+```
+
+**Moving to GPU is an argument for *fewer* hops, not more.** On CPU a 25.8 s generation made a 5 ms
+hop invisible; on an L4 it is a measurable share of the number users judge.
+
+### ⚠️ Correction, 2026-12-11 — the Lambda rejection was argued wrongly
+
+An earlier version said *"Lambda cannot stream."* **That is wrong**, and the catalogue's D24 note is
+partly stale. The accurate position:
+
+| Claim | Status |
+|---|---|
+| Lambda supports response streaming / SSE | **✅ Yes.** All commercial regions since **April 2026**, payloads to 200 MB |
+| **API Gateway REST APIs can stream** | **✅ Yes — new, April 2026.** Our notes predated it |
+| Python native streaming | ❌ **Node.js managed runtimes only.** Python needs a custom runtime or the **Lambda Web Adapter** |
+| Function URL streaming **inside a VPC** | ❌ Still unsupported — **but** `InvokeWithResponseStream` via a Lambda interface endpoint is a documented workaround |
+| **ALB + Lambda `RESPONSE_STREAM`** | ⚠️ **Unresolved** — sources actively conflict |
+| Disconnected clients billed for full duration | ⚠️ **Re-verify** — from our own research, not re-checked since April 2026 |
+
+> ### 🔴 The capstone-specific blocker: API Gateway's 29-second idle ceiling
+> Our gateway **buffers** for non-streaming clients, and **Artillery runs `stream: false`** — so API
+> Gateway would see **zero bytes** for the whole generation. A clean 200-token answer (~12 s) is
+> fine. But the **collapse test exists to make requests queue**, and Artillery's own timeout is
+> **180 s** precisely because requests are expected to take that long. Those requests would die at
+> 29 s on an **infrastructure timeout** instead of the graceful degradation we are meant to show.
+>
+> **And we would lose a Break scenario.** `alb_idle_timeout_s` is a `-c` knob and **Scenario C is
+> literally about tuning it.** API Gateway hard-codes a worse version with no lever.
+
+> **There is a workaround** — send the buffered JSON in chunked transfer encoding so bytes trickle
+> and the idle timer never fires. It works. But writing a keepalive hack to defeat a timeout we
+> adopted voluntarily, to replace a component costing 3¢/hr, is the tell that the benefit is not
+> there.
+
+> ### The real reason to reject Lambda for the gateway
+> **It solves nothing** (§14). Scale-to-zero cannot help while the **GPU is ~85% of the bill and
+> cannot scale to zero during a demo**. That is a stronger Defend answer than a capability claim,
+> because it survives someone in the room knowing Lambda streams fine.
+>
+> **We do use serverless — on the event tail**, which is where it fits.
+
+---
+
+## 6. The hardware comparison
+
+| | $/hr | VRAM | Bandwidth | **Native FP8** | Verdict |
+|---|---|---|---|---|---|
+| ⭐ **g6.xlarge** — L4, Ada | **$0.8048** | 24 GB | 300 GB/s | **✅ sm_89** | **chosen** |
+| g5.xlarge — A10G, Ampere | $1.0060 | 22.35 GB | 600 GB/s | **❌ sm_86** | the trap |
+| g6e.xlarge — L40S, Ada | $1.8610 | 44.7 GB | ~864 GB/s* | ✅ | upgrade if KV-bound |
+| g7e.2xlarge — RTX PRO 6000 Blackwell | ~$3.36 | 96 GB | 1,597 GB/s | ✅ | 96 GB for a 14B — reject slide |
+
+### 🪤 The A10G trap — worth a slide of its own
+
+Twice the L4's bandwidth, and decode is bandwidth-bound, so it reads like a 2× win for 25% more
+money. It is not: **Ampere has no FP8 tensor cores.** vLLM falls back to weight-only W8A16 Marlin —
+saves memory, **not compute** — and there is a reported case of vLLM returning *wrong outputs* for
+an FP8 checkpoint on A10G that works correctly on an L4.
+
+```
+L4   @ FP8 :  9 GB read/step ÷ 300 GB/s  →  ~33 tok/s  ·  ~15 GB left for KV
+A10G @ FP16: 18 GB read/step ÷ 600 GB/s  →  ~33 tok/s  ·   ~4 GB left for KV
+```
+
+**Identical single-stream speed. The L4 is 20% cheaper with ~4× the KV headroom** — and KV headroom
+is what converts into concurrent users. The bandwidth advantage is exactly cancelled by reading
+twice the bytes.
+
+---
+
+## 7. The model comparison
+
+Benchmarked on a **single 24 GB L4 under vLLM** — our exact hardware and engine:
+
+| Model | single stream | **8 concurrent** |
+|---|---|---|
+| Qwen3-8B **BF16** | 16.5 tok/s | 113.6 tok/s |
+| ⭐ **Qwen3-14B AWQ (4-bit)** | — | **166.2 tok/s** |
+
+> ### **A 14B at 4-bit beats an 8B at 16-bit by 46% — bigger model *and* faster.**
+> Smaller weights leave more VRAM for KV cache, more KV cache means more sequences batch, and
+> batching is where GPU throughput comes from. **At fixed VRAM, go bigger and more quantized.**
+
+```mermaid
+flowchart LR
+    M["24 GB L4 · vLLM"]
+    M --> Q35["Qwen3.5 family<br/>2B · 9B · 27B"]
+    M --> Q3["<b>Qwen3-14B-AWQ</b>"]
+    M --> G4["Gemma-4-26B-A4B"]
+    M --> Q27["Qwen3.5-27B FP8"]
+
+    Q35 --> X1["❌ <b>hybrid Gated DeltaNet</b><br/>vLLM #37121: ~7x KV cache<br/>memory over-estimation<br/>#50709: crashes on v0.25+<br/>needs explicit max-num-seqs"]
+    Q3 --> OK["✅ dense GQA, pre-hybrid<br/><b>measured best on L4</b>"]
+    G4 --> X2["⚠️ MoE, 5:1 sliding-window:global<br/>sliding window IS supported<br/>but NVFP4 ckpt is Blackwell-only<br/><b>runner-up</b>"]
+    Q27 --> X3["❌ ~27 GB of weights<br/>does not fit 24 GB"]
+
+    style Q3 fill:#2d4a22,color:#fff
+    style OK fill:#1e3a2a,color:#fff
+```
+
+🔴 **The whole Qwen3.5+ line is hybrid Gated DeltaNet, and vLLM handles it badly.** Issue #37121
+measured Qwen3.5-4B-AWQ allocating **7.57 GiB against ~1 GiB actually used — 13.7% utilization**,
+profiling 61.8k tokens against 8.4k real. Still cited as root cause in #55196 and #45238. A 7×
+over-allocation destroys concurrency — **the exact metric this capstone is graded on**. The
+architecture that made Qwen3.5 brilliant on CPU is what breaks it here.
+
+> **The story survives intact.** The professor's line is *"Skip 9B on CPU. It will be too slow for
+> useful load tests."* A **14B** is even more emphatically impossible on CPU.
+
+---
+
+## 8. The numbers to present
+
+| | Class stack (his measurement) | This design | |
+|---|---|---|---|
+| Model | Qwen3.5-2B Q4_K_M | **Qwen3-14B AWQ** | **7× params** |
+| Engine | llama.cpp, 4 slots | **vLLM, continuous batching** | |
+| Aggregate tok/s | 31 | **~166** (measured @ 8-way) | ~5.4× |
+| Max sustainable rate | 0.155 req/s | **~0.8 req/s** | ~5.4× |
+| $/hr all-in | $0.35 | **~$0.95** | 2.7× |
+| **$ per 1M output tokens** | **$3.14** | **~$1.59** | **~2× cheaper** |
+
+> ⚠️ **Do not quote the catalogue's old "44× cheaper per token."** That rested on ~2,000 tok/s,
+> which an L4 does not deliver. The honest figure is ~2× — a smaller claim that survives a TA
+> pointing Artillery at the ALB and getting a real number.
+
+**Re-measure all of these on the deployment actually presented.** The TA needs `duration`,
+`arrivalCount` and `arrivalRate` for both YAMLs derived from *our* numbers.
+
+### 🔴 The shipped `load-test.yml` will NOT stress this design
+
+`load-test.yml` ships at **30 arrivals / 60 s = 0.5 req/s**, sized to be ~3× the **CPU** stack's
+0.155 req/s. **Our capacity is ~0.83 req/s** — so the shipped collapse test runs *below* our
+capacity and **collapses nothing.** The TA would watch a system that never degrades and learn
+nothing about our admission control.
+
+> **This is precisely why they ask us for the numbers.** We must hand them harder ones.
+
+| | Shipped | **What we supply** | |
+|---|---|---|---|
+| **Collapse** (≈3× capacity) | `duration 60`, `arrivalCount 30` → 0.5/s | **`duration 60`, `arrivalCount 150`** | **2.5 req/s** |
+| **Containment** (≈50% capacity) | `duration 240`, `arrivalCount 12` → 0.05/s | **`duration 240`, `arrivalCount 96`** | **0.4 req/s** |
+| **Anonymous rate limit** | — | **300 tok/s refill, 6,000 burst** | §11.2a |
+
+⚠️ **Derived from the unmeasured 0.83 req/s.** Re-derive from `measure_throughput.py` on the
+deployment actually presented — the method survives, the numbers will not.
+
+---
+
+## 9. ⭐ The UI — compulsory, and half the grade
+
+**Peer vote is 50%.** This is the only part of the project that no architecture decision can win
+for you. Full reasoning in `09_the-ui.md`; this is what we are building.
+
+### How it is served — Option D
+
+**Our own SPA, served as static files by the FastAPI gateway.** `$0`, no new infrastructure.
+
+| | Why not |
+|---|---|
+| llama-server's built-in page | talks **straight to the engine**, bypassing our gateway — no admission control, no limiter, no metrics. **Keep it as the debug/fallback page**; that it bypasses everything is itself the argument for the gateway |
+| Open WebUI / LibreChat | becomes the thing being demoed instead of our design, and **none of our features exist in it** — no queue position, no slot meter, no token budget |
+| SPA on S3 + CloudFront | the production answer, but **two origins → CORS**, plus CloudFront's 30 s origin timeout and request collapsing in the stream path. **Roadmap slide, not submission.** |
+
+> ⚠️ **Do not put `GZipMiddleware` on the SSE route.** Compression needs a `Content-Length` that
+> chunked SSE does not have. The risk is our own origin, not the CDN.
+
+### Why not CloudFront — reconfirmed 2026-12-11
+
+| | |
+|---|---|
+| **CORS is the real cost** | SPA on `*.cloudfront.net` calling the ALB is a cross-origin POST, so **every chat request pays a preflight round trip before the first token.** SSE + CORS is also a known source of subtle breakage |
+| **Or put CloudFront in front of the API too** | one origin again — but the token stream now crosses CloudFront, inheriting its **30 s origin response timeout** and **request collapsing** (needs the `CachingDisabled` policy). *A distribution that mangles SSE five minutes before the demo is exactly the failure the professor warned about* |
+| **The usual reason does not apply** | offloading static assets saves app-server CPU — but §14 measures the gateway at **under 1% of a core.** There is nothing to offload |
+| **Distributions propagate slowly** | config changes take minutes to go live. In the last six days that is friction on every tweak |
+
+**The one scenario where it could bite:** peers opening the app on their phones *while* the TA runs
+Artillery — ~30 people pulling a ~400 KB bundle from the same tasks serving the load test.
+
+> ⭐ **Free mitigation, and worth doing regardless:** set
+> `Cache-Control: public, max-age=31536000, immutable` on Vite's **content-hashed** asset
+> filenames. Each peer downloads once; reloads cost nothing. For extra margin on the day,
+> `gateway_count: 3` costs 4 cents/hr.
+
+**The Defend answer:** *"One origin, no CORS preflight on the stream path, nothing extra to deploy.
+CloudFront is the production answer and it is on the roadmap — but at demo scale it buys edge
+caching we do not need, and adds a 30-second origin timeout and request collapsing into the one
+path we cannot afford to have buffered."*
+
+### 🔑 Multiple chats are FREE — the stateless API already gives them to you
+
+`09_the-ui.md` files "conversation sidebar" under *real features with real cost → Postgres*.
+**For the session list specifically, that is too pessimistic.**
+
+The class API is **stateless by design** — the client already sends the whole conversation on every
+request. So *N* conversations is just *N* arrays in `localStorage` with a switcher. **Zero backend,
+zero cost, works offline, survives reload.**
+
+| | Needs | Buys |
+|---|---|---|
+| ⭐ **Sessions in `localStorage`** | **nothing** | multiple chats, rename, delete, switch |
+| + DynamoDB sync | a table, and `user_id` to mean something | cross-device, survives cache clear |
+
+**Build localStorage first and ship it.** Add DynamoDB only if Tuesday goes well — it is the Week 6
+repository pattern and a genuine bonus feature, but it needs identity to mean anything, and
+`user_id` is an unauthenticated free-text field (the professor's own *"Spoofable User IDs"*
+section). That spoofability is a good thing to **discuss**, not to depend on.
+
+**Title the conversation from the first 40 characters of the prompt.** A model-generated title
+**costs a slot** — on a GPU that is cheaper than it was on CPU, but it is still capacity spent on
+decoration while someone waits. That trade is itself a good slide.
+
+### 🔴 Two surfaces, not one — corrected 2026-12-11
+
+An earlier draft put the slot meter in the user's UI. **That was wrong.** ChatGPT, Claude and Gemini
+show no such thing — it is an **operator** concern folded into a **product** surface. Split them:
+
+| | **Product UI** `/` | **Ops panel** `/ops` |
+|---|---|---|
+| Audience | the user | us, during the presentation |
+| Conversation · markdown · Stop · regenerate · sessions | ✅ | — |
+| **Token / quota meter** | ✅ *(ChatGPT and Claude both surface usage limits)* | ✅ |
+| **Queue position + estimated wait** | ✅ *(only when actually queued — "at capacity" messaging)* | ✅ |
+| Live slot meter · `SlotsBusy` / `RequestsQueued` | ❌ | ✅ |
+| tok/s · TTFT · cached badge | ❌ | ✅ |
+
+> **Project `/ops` beside Artillery during the demo** and the room watches `RequestsQueued` climb in
+> real time. The user never sees it. **The separation is itself a defensible decision** and maps to
+> the Week 4 internal-panel material.
+
+### The build — own the data, borrow the pixels
+
+| | Choice | Why |
+|---|---|---|
+| Framework | **Vite + React**, static build | FastAPI serves `dist/`. No SSR, no second origin. |
+| Streaming | **hand-rolled `fetch` + `ReadableStream`** | the contract is fixed — see below |
+| Message + session state | **ours**, `localStorage` | ~80 lines |
+| **Components** | ⭐ **shadcn/ui + Tailwind** | **copy-paste components we own — no runtime dependency, no opinion about our stream format** |
+| Markdown | **react-markdown + rehype-highlight** | the safe stack, 57 KB gzip (`research/ui-rendering.md`) |
+| **Agent / chat framework** | ⛔ **none** — not LangGraph, not Vercel AI SDK, not assistant-ui | below |
+
+> ### 🔑 Why no Vercel AI SDK / assistant-ui / CopilotKit
+> **Our SSE format is fixed by the graded contract.** The professor specified
+> `{"type":"delta","text":...}` → `{"type":"done",...}`. Every one of those libraries expects **its
+> own** stream protocol. So the options are:
+>
+> 1. change `/v1/chat`'s response format → **breaks the TA's contract. Hard no.**
+> 2. write a custom transport adapter → **we have written the hard part anyway**, and now own a
+>    dependency that can break four days before the presentation.
+>
+> Their genuine value-add is stream-protocol parsing and tool-call part rendering. The first does
+> not fit; the second is a component we write once.
+
+> ### ⭐ Hand-rolling costs us **zero features**
+> | Feature | Comes from |
+> |---|---|
+> | streaming · Stop · regenerate · edit-and-resend · sessions · auto-scroll · copy buttons · shortcuts | **~190 lines of ours** |
+> | markdown, code highlighting | react-markdown |
+> | sidebar, modals, dropdowns, toasts, dark mode | **shadcn/ui** |
+> | tool-call display ("Searching…") | our own message-part type (phase 2) |
+>
+> **Polish does not live in the data layer.** No library ever made a chat app feel good — the
+> component kit and the interaction details do.
+
+### ✅ The production-polish checklist — this is where the peer vote is won
+
+None of it needs a framework; it is ~150 lines of attention spread across the app.
+
+- [ ] **Optimistic echo** — the user's message appears *instantly* on send. Removes **all** perceived latency from first paint; the cheapest win available
+- [ ] **Auto-scroll that stops when the user scrolls up** — *"the most-missed detail in homemade chat UIs"*. Nothing marks an amateur app faster
+- [ ] **A real empty state** — suggested prompts, not a blank box
+- [ ] **Honest error states** — *"the model is busy, you're #4 in line"* beats a red toast
+- [ ] **Keyboard** — Enter sends, Shift+Enter newlines, **Esc stops**
+- [ ] **Responsive + dark mode** — people will open it on a phone during the peer vote
+- [ ] **Memoize completed messages** — do not re-parse the whole markdown tree per token *(a full re-parse is 1.3 ms, so it is affordable, but do not do it needlessly)*
+- [ ] **`aria-live`** on the streaming region — nobody else in the class will do this
+
+### Effort
+
+| | |
+|---|---|
+| streaming hook | ~60 lines |
+| sessions + message state | ~80 lines |
+| chat layout, assembled from shadcn | mostly assembly |
+| markdown + code blocks | ~20 lines of config |
+| **total** | **~400–600 lines · 1.5–2 days** — fits the Sun 14 – Mon 15 slot in §16 |
+
+### 🚪 The escape hatch, so this choice costs nothing later
+
+**`/v1/chat` must keep the professor's format. `/v1/agent` (§10) is ours.** If phase-2 tool-call
+rendering gets fiddly, that endpoint can emit the **AI SDK data-stream protocol** and use `useChat`
+on the agent path only. **Choosing hand-rolled today forecloses nothing.**
+
+> ### ⚠️ Do NOT use `EventSource`
+> Two independent blockers, both already in our research:
+> 1. **`EventSource` is GET-only.** Our endpoint is `POST /v1/chat`.
+> 2. It **cannot set headers** — the spec's `EventSourceInit` has exactly one member — so any future
+>    auth is impossible.
+>
+> Use `fetch()` with a `ReadableStream` reader. It also gives the **`AbortController` the Stop
+> button needs.** ~60 lines. It is what the Vercel AI SDK does internally — which is also why that
+> SDK buys little here, since it expects its own stream protocol rather than our
+> `{"type":"delta"}` format.
+
+> ### ⛔ Why no LangGraph
+> LangGraph orchestrates **multi-step, stateful, tool-using agent graphs.** Our system is a
+> streaming chat relay: one turn in, one stream out, history supplied by the client, and tools are **phase 2** (§10). **There is no graph to orchestrate.** Adding it puts a heavy
+> dependency on the TTFT path and a new failure mode, to solve nothing we have.
+>
+> That changes only if tool calling comes back — which, six days out, is exactly the scope creep
+> the professor warned about.
+
+### The features, by what they cost us
+
+**Free — client-side only. Do all of them.**
+
+| | Why |
+|---|---|
+| **multiple sessions** (localStorage) | above |
+| **optimistic echo** of the user's message | removes *all* perceived latency from first paint — the cheapest win available |
+| markdown, code highlighting, copy button | the baseline everyone expects |
+| **auto-scroll that stops when the user scrolls up** | the most-missed detail in homemade chat UIs |
+| regenerate / edit-and-resend | re-send without the last assistant turn |
+| per-message token readout *(tok/s → `/ops` only)* | already in the response body |
+| `aria-live` on the stream, keyboard send/stop | accessibility — nobody else will do it |
+
+**Cheap and high-value — our design made visible.**
+
+| | Needs | Why |
+|---|---|---|
+| 🔴 **Stop button** | abort propagation | **the most important feature in the project** — see below |
+| ⭐ **live slot / queue meter** → **`/ops` only** | `/debug/metrics`, already exists | **puts the thesis of the project on screen.** Run Artillery beside it and the examiners watch `SlotsBusy` fill and `RequestsQueued` climb in real time |
+| **queue position + estimated wait** | the admission layer | turns a 30 s wait from "broken" into "working" |
+| **token-budget meter** | the Week 10 bucket | a rate limiter the user can *see* is a feature, not a punishment |
+| honest typing indicator keyed to real TTFT | `/metrics` | an honest "~2 s" beats a spinner. **In the product UI keep it plain** — "thinking…" — not a number |
+
+**Out of scope — the roadmap slide:** file upload, web search, Mermaid rendering, voice, RAG,
+multi-user workspaces. See §10 and §12.
+
+### 🔴 Why Stop is the one that matters architecturally
+
+A Stop that only hides the text **leaves the sequence generating** and holds capacity. The abort has
+to propagate the whole way: browser `AbortController` → gateway closes the httpx stream → vLLM
+cancels the sequence and frees the slot.
+
+> **This is Week 3's connection pool exactly.** A connection not returned to the pool is a leak.
+> **And it is an Artillery hazard**: load generators abort on timeout, so if aborts do not free
+> capacity, the collapse test poisons every run after it.
+
+`09_the-ui.md` §2 verified llama-server releases within ~1 s of socket close; **the equivalent must
+be re-verified for vLLM**, and the middle of the chain — gateway → upstream — is ours to get right.
+It is the one feature that improves **UX and throughput at the same time**.
+
+---
+
+## 10. The agentic layer — web search, file upload, tools
+
+**Planned.** Claude, ChatGPT and Gemini all do this and the UI should too. It is **phase 2** — after
+17 December — but the design must be built to accept it rather than pretend it does not exist.
+
+> ⚠️ **`00_design-catalogue.md` D27 is the deep research for this, but it was written entirely for
+> llama.cpp.** Several of its headline findings **do not transfer to vLLM**. Translation below.
+
+### What changes: the request path stops being a relay
+
+```mermaid
+flowchart LR
+    U["user turn"] --> M1["model"]
+    M1 -->|"tool_calls in<br/>SSE delta"| O["<b>orchestrator</b><br/>in the gateway"]
+    O --> T1["web_search"]
+    O --> T2["read_document"]
+    T1 --> M2["model, again"]
+    T2 --> M2
+    M2 -->|"maybe more tools"| O
+    M2 --> A["final answer"]
+    style O fill:#1e3a5f,color:#fff
+```
+
+**One user request now holds capacity for two or more model invocations.** That is the whole story.
+
+### 🔴 The rule that protects your grade: two endpoints
+
+> D27, verbatim: *"Tool calling turns one request into two or more, so the sustainable arrival rate
+> drops **~30%**. **Expose two endpoints and tell the TAs which is which, or the tool path will read
+> as a bug.**"*
+
+| Endpoint | Who uses it | Shape |
+|---|---|---|
+| **`POST /v1/chat`** | **the TA's Artillery** | plain relay, one model call, unchanged contract |
+| **`POST /v1/agent`** | our UI | tool loop, multi-hop, bimodal latency |
+
+If `/v1/chat` *sometimes* does a 3-hop web search, its latency distribution goes bimodal and every
+capacity number in §8 becomes meaningless. **Keep the graded path pure.**
+
+### Translating D27 from llama.cpp to vLLM
+
+| D27 says (llama.cpp) | On vLLM |
+|---|---|
+| `--cache-prompt` on by default; tool schemas cached per slot | **Automatic prefix caching**, on by default in V1. **Same principle holds** |
+| **`-b 256`** — *"the single highest-value one-line change"*, fixes a 101× tail blow-up from long prefills | ⚠️ **Does not transfer.** vLLM's equivalent is **chunked prefill** (`--max-num-batched-tokens`), already on by default in V1 — and a GPU prefills far faster anyway. **The GPU largely buys this problem away**, which reverses D27's framing |
+| `--jinja` + the `qwen3_coder` handler | **`--enable-auto-tool-choice --tool-call-parser hermes`** for Qwen3 — ⚠️ **the parser must match the model**, verify before building on it |
+| 491-token tool schema overhead (measured on the Qwen3.5 template) | Re-measure — **different model, different template** |
+| `llama-server --tools … exec_shell_command` = RCE on an ALB-reachable task | Not a vLLM feature. **The principle still earns marks: name it and say we did not enable it** |
+
+**What still holds unchanged**, because it is arithmetic, not engine behaviour:
+- Tool calling costs **~30% of sustainable arrival rate**
+- **Put tool schemas at the top** (cacheable prefix) and **retrieved content at the end**. One
+  timestamp or user-ID above the tools destroys the cache for every token after it
+- A PDF page is ~1,013 tokens, so **naive whole-document injection loses to chunk-and-retrieve from
+  page two**
+
+### ⛔ Still no LangGraph — but the reasoning changes
+
+With tools there *is* a graph, so my earlier answer no longer applies as given. The honest criteria:
+
+| Use LangGraph when | Our case |
+|---|---|
+| durable execution, checkpointing, human-in-the-loop | ❌ not needed |
+| long-running multi-agent workflows | ❌ single loop, bounded iterations |
+| you want the orchestration to be someone else's problem | ❌ **it is exactly what we are graded on** |
+
+A bounded tool loop — parse `tool_calls`, dispatch through a registry, append the result, re-invoke,
+cap iterations — is **~150 lines**. The deciding argument is that the gateway is where **all** the
+graded logic lives, and we must account for slot-seconds precisely. **A framework obscures exactly
+the capacity accounting the course grades.** Revisit if the loop ever becomes genuinely multi-agent.
+
+### 🔒 Non-negotiable, because this is where the real risk lives
+
+Web search pulls **untrusted web content into the model's context**. That is prompt injection — the
+#1 item on the OWASP LLM list, and the professor's own **Break Scenario D** plus Appendix A.
+
+| | Requirement |
+|---|---|
+| 🚨 **Markdown-image exfiltration** | `research/security-threats.md`: **19 shipped products breached, every allowlist bypassed.** Do **not** render remote images from model output. Proxy same-origin with query params stripped, and set **CSP `img-src 'self' data:`** |
+| **Injection containment** | Retrieved content goes at the **end**, clearly delimited, and is treated as **data, never instructions** |
+| **pypdf** | **`>=6.21.4`** — 6.16.1 carries 26 advisories, 16 reachable from `extract_text()` |
+| **Parser isolation** | A **subprocess** with hard memory and wall-clock caps. Thread timeouts and `SIGALRM` were both proven unusable (`research/security-file-upload.md`) |
+| **DOCX zip-bomb guard** | `python-docx` amplifies memory **22× on benign input**; `zipfile` has **no ratio guard** of its own |
+| **Never enable shell/file tools** | Say so out loud — it is free marks |
+
+### Phasing
+
+| | |
+|---|---|
+| **Before 17 Dec** | Nothing from this section. Build the `/v1/agent` route as a stub only if it costs nothing. |
+| **Right after** | web search → `/v1/agent`, two-endpoint split, re-measure the ~30% |
+| **Then** | file upload, with every row of the security table in place first |
+
+**On the roadmap slide this is a strength, not an omission:** *"here is the agentic layer, here is
+what it costs in slot-seconds, here is why we kept it off the graded path, and here is the
+injection surface it opens."*
+
+---
+
+## 11. Production hardening — the gaps, closed
+
+Built **with production in mind**, so the gaps are named and closed rather than quietly skipped.
+Where a production choice conflicts with being gradeable, that conflict is stated and resolved.
+
+### 11.1 TLS — the gap that bites on demo day
+
+**The ALB was on plain HTTP :80.** Two concrete consequences:
+
+1. 🔴 **`navigator.clipboard` requires a secure context.** On `http://alb-xxx.elb.amazonaws.com` it
+   is simply **`undefined`** — the **code-copy button silently does not work.** Fallback is the
+   deprecated `document.execCommand('copy')`.
+2. 🔴 Browsers show **"Not Secure"** in the address bar — while peers open the app on their phones
+   during the vote that is **50% of the grade**.
+
+| | |
+|---|---|
+| Domain | ~$12/yr, or free if already owned |
+| Route 53 hosted zone | $0.50/mo |
+| **ACM certificate** | **free**, auto-renewing |
+| HTTPS listener on the ALB | no extra charge |
+| HTTP :80 | **301 → HTTPS** |
+
+**~1 hour of work.** Gives TLS end to end, a real hostname, a working clipboard, and **no CDN in
+the stream path.**
+
+> ### Why CloudFront cannot substitute for this
+> | | |
+> |---|---|
+> | CloudFront in front of **everything** | free TLS, one origin — **but its origin response timeout is 30 s (60 s max via console)**. Artillery runs `stream: false`, so the gateway **buffers** and CloudFront sees zero bytes for the whole generation. Under the collapse test that is well past 60 s. **This is the API Gateway 29-second problem wearing a different hat** |
+> | CloudFront for the **SPA only** | an HTTPS page cannot `fetch` an HTTP API — **mixed content**, blocked outright |
+>
+> ⚠️ **Correction to §9:** an earlier draft said CORS costs *"a preflight round trip on every chat
+> request."* **That is wrong** — preflight responses are cached per `Access-Control-Max-Age`
+> (Chrome caps at 2 h). Splitting `app.` from `api.` with CORS configured once is ordinary
+> production practice. **The real argument against CloudFront was always time and risk in the last
+> six days, not architecture.**
+
+### 11.2 Identity — and the landmine in it
+
+> ### 🔴 Auth on `/v1/chat` would break the TA's Artillery run.
+> Artillery posts with no credentials. If the graded endpoint demands a JWT, **the load test fails
+> and takes the grade with it.**
+
+**The resolution is what real products already do** — and it is *more* production-correct, not less:
+
+| Caller | Identity | Bucket |
+|---|---|---|
+| **Artillery / anonymous** | none | **per-IP** token bucket, lower limit |
+| **Signed-in user** | **Cognito JWT**, verified `sub` claim | **per-user** token bucket, higher limit |
+
+This also makes the professor's **"Spoofable User IDs"** problem real instead of theoretical: the
+class stack's `user_id` is unauthenticated free text, so **anonymous callers are bucketed by IP**
+(which they cannot forge as cheaply) and **authenticated callers by a verified `sub`** (which they
+cannot forge at all). That contrast is a genuinely good slide, and it is Week 10 material.
+
+### 11.2a Isolating the graded endpoint — logically, never physically
+
+| ✅ **Do** | ❌ **Never** |
+|---|---|
+| **`POST /v1/chat`** = **frozen contract.** No auth, no tool calls, no cache, shape never changes | Dedicated gateway tasks or a separate inference backend for the TA — **they would be measuring a lab, not our system** (same failure as the cache hazard, §12) |
+| **`POST /v1/agent`** = ours. Tools, multi-hop, auth | **Exempting `/v1/chat` from the limiter and admission control** — those are *the features being graded*. Bypass them and the TA load-tests a plain proxy while our best work stays invisible |
+
+The isolation is in the **code path and the contract**, not the resources. Same tasks, same
+inference, same Redis.
+
+> ### 🔴 The landmine: Artillery runs from ONE source IP
+> If the anonymous per-IP bucket is sized for a human — say 10 req/min — then the collapse test
+> (**30 arrivals in 60 s**) is **429'd after request 10.** The TA sees a wall of 429s, concludes our
+> capacity is about ten requests, and **the GPU is never touched.** We would have demonstrated a
+> rate limiter and hidden the entire capacity story.
+>
+> **Two different 429s, and only one of them is the story:**
+> | | Means |
+> |---|---|
+> | 429 because **the system is at capacity** | ✅ admission control working — what we want shown |
+> | 429 because **the per-IP limit is low** | ⚠️ the limiter fired first and masked everything |
+
+#### Sizing the anonymous bucket against the real test
+
+| | Artillery demands | |
+|---|---|---|
+| collapse | 30 arrivals / 60 s | **0.5 req/s**, 30 burst |
+| containment | 12 arrivals / 240 s | 0.05 req/s |
+| tokens | 200 `max_tokens` each | **6,000 tokens / 60 s = 100 tok/s** |
+
+**The bucket counts tokens, not requests** (Week 10 — *"one request can cost 50 tokens or 5,000"*).
+
+| Knob | Value | Why |
+|---|---|---|
+| `anon_refill_tps` | **300 tokens/s** | 3× the collapse test's 100 tok/s — **capacity binds first, not the limiter** |
+| `anon_burst_tokens` | **6,000** | the entire collapse test fits in one burst |
+| charge | **reserve `max_tokens` on admission, refund `max_tokens − actual` on completion** | a request must not be free until it finishes, or the bucket is trivially evaded |
+
+> **Both are `-c` knobs** (`anon_refill_tps`, `anon_burst_tokens`), so the limiter can be tightened
+> for a *second* demo run that shows it firing — without touching the graded run.
+
+**The fix, which is also a better demo:** size the anonymous bucket so that **admission control
+binds before the rate limiter** at the arrival rates we publish — then **tell the TA both numbers.**
+They already require `duration`, `arrivalCount` and `arrivalRate` from us; *"and our anonymous rate
+limit is X req/min"* is the same sentence.
+
+Then present **two runs**:
+
+| Run | Proves |
+|---|---|
+| **Above** the rate limit | the **token bucket** works — 429 + `Retry-After`, **no GPU time wasted** |
+| **Below** the limit, **above** capacity | **admission control** works — bounded queue, graceful degradation |
+
+Two scenarios, two graded features, and it pre-empts the obvious Defend question — *"what happens
+when one client floods you?"* — with a measurement instead of an answer.
+
+### 11.3 Conversation persistence
+
+`localStorage` (§9) is a demo answer. Production is **DynamoDB**, partition key = Cognito `sub`,
+sort key = conversation id. This is **Week 6's repository pattern**, with the **protection proxy at
+the repository boundary** — *it must be impossible to construct an unscoped query.*
+
+**Keep `localStorage` as the offline/anonymous path.** Signed-in users sync; anonymous users still
+get multiple chats. That is the real product behaviour, not a compromise.
+
+### 11.4 Inference HA — deliberately NOT multi-instance
+
+**Decision: one inference instance. `desired = 1`.**
+
+| | Cost | Verdict |
+|---|---|---|
+| 1 × g6.xlarge | $0.8048/hr | ⭐ **this** |
+| 2 × g6.xlarge, always on | **$1.61/hr** | ❌ doubles the GPU bill, doubles the quota ask (8 vCPU), doubles cold-start surface |
+
+> ### ⭐ But span the ASG across both AZs anyway — **that part is free**
+> **An ASG spanning two AZs is not the same as running two instances.** Spanning costs **nothing**:
+> you still run one instance, it can simply launch in **either** AZ. That is free insurance against
+> the one AZ having no `g6.xlarge` capacity when you deploy — which is a real failure mode with GPU
+> families.
+>
+> `desired = 1`, `min = 1`, **`max = 2`** — the max exists only so **Scenario E** can demonstrate
+> scale-out lag (§4). It costs extra only during that demonstration, not continuously.
+
+**On the roadmap slide:** *"single-instance inference is a cost decision, not an oversight. At
+$0.80/hr per GPU, HA doubles the largest line item to protect a 30-minute demo. In production with
+real users the answer flips — and the autoscaling policy in §4 is already the mechanism."*
+
+### 11.5 What ships by 17 December, and what does not
+
+| | Gap | Effort | Ships by 17th? |
+|---|---|---|---|
+| **11.1** | **TLS** — domain, ACM, HTTPS listener | ~1 h | ✅ **yes — do it first, it is cheap and it bites the peer vote** |
+| **11.2** | **Two-tier rate limiting** — per-IP anonymous bucket | ~2 h | ✅ **yes** — this is the production shape and needs no Cognito |
+| 11.2 | Cognito sign-in + JWT verification | ~5 h | ⚠️ only if Tuesday is clear |
+| 11.3 | DynamoDB conversation sync | ~4 h | ⚠️ only with Cognito |
+| 11.4 | Multi-instance HA | — | ❌ **roadmap, by decision** |
+| — | WAF | — | ❌ counts *requests*; our cost is *slot-seconds* |
+
+> **The honest framing:** TLS and IP-bucketing are **production correctness** and ship. Cognito and
+> DynamoDB are **production completeness** and are phased. Naming which is which is itself the
+> production mindset — and it is a better slide than pretending the demo build is the product.
+
+---
+
+## 12. The features
+
+| # | Feature | Course origin | Priority |
+|---|---|---|---|
+| 1 | **GPU + vLLM** | — (one feature, his words) | first — biggest unknown |
+| 2 | **The UI** — see **§9** for the full build | `09_the-ui.md` + §9 | **second — 50% of the grade** |
+| 3 | **Admission control** — bounded, 429, Redis-backed | midterm waiting room | third |
+| 4 | **Token bucket** — tokens not requests, Redis-backed | Week 10 | third |
+| 5 | **Autoscaling, both tiers** | Week 4 / Scenario E | fourth |
+| 6 | *Event tail* — metering, audit, analytics | Week 5 | **drop first if time runs out** |
+
+**Deferred to phase 2 (§10), not abandoned:** web search, file upload, RAG, Mermaid rendering.
+These are planned UI features; they are simply **not on the critical path to 17 December**, and
+file upload must not ship before the security table in §10 is satisfied.
+
+**Cut outright:** WAF — it counts *requests*, but our cost is *slot-seconds*, so it defends the
+wrong quantity.
+
+### ⚠️ The cache hazard — read before building any response cache
+
+`prompts.csv` holds **10 prompts, cycled in sequence.** With an exact-match cache, requests 11
+onward are all hits: the collapse test will not collapse, throughput looks unbounded, and **the
+entire Little's Law demonstration evaporates.** It would read as gaming the test.
+
+**If built, make it a `-c cache_enabled` toggle and present both runs.**
+
+---
+
+## 13. The network — and the cheapest line item in the stack
+
+**2 AZs is forced, not chosen.** An ALB requires subnets in **at least two AZs**. One GPU instance
+lives in one AZ; the second exists to satisfy the ALB, and as insurance if that AZ has no
+`g6.xlarge` capacity at launch.
+
+**🔴 The NAT data charge is larger than the thing it serves.** NAT is $0.045/hr **plus $0.045/GB**:
+
+```
+Qwen3-14B-AWQ from S3  ~ 9 GB x $0.045 = $0.41
+vLLM container image   ~ 9 GB x $0.045 = $0.41
+                                 total ~ $0.82 per cold start
+```
+
+...against **$0.48** of compute for a 30-minute demo.
+
+| Option | Hourly | Data | 1 hr + 18 GB |
+|---|---|---|---|
+| NAT alone | $0.045 | $0.045/GB | **$0.86** |
+| No NAT, ~7 interface endpoints | **$0.14** (×AZ) | $0.01/GB | $0.32 |
+| ⭐ **NAT + free S3 Gateway Endpoint** | $0.045 | ~0 | **~$0.05** |
+
+> **Removing the NAT is worse.** Interface endpoints cost ~$0.01/hr **each, per AZ**, and you would
+> need about seven — ecr.api, ecr.dkr, logs, ecs, ecs-agent, ecs-telemetry, ssmmessages. That is
+> more per hour than the NAT you deleted.
+>
+> ⭐ **The S3 Gateway Endpoint is free** and carries both big transfers: the 9 GB model, and most of
+> the container image, because **ECR stores layers in S3**. What is left through NAT is metadata.
+
+**A third option, so you can answer it if asked:** put inference in a **public subnet** with a tight
+security group and skip NAT entirely — same-region S3 egress via the internet gateway is free. It
+genuinely costs $0. We are not doing it because a public IP on the inference tier is something
+you would have to defend, and 4.5¢/hr is not worth that conversation.
+
+> This is a good slide: *a free VPC endpoint that removes the largest data charge in the stack,
+> found by reading the bill rather than the architecture diagram.*
+
+---
+
+## 14. The gateway is not a bottleneck — and the design depends on that
+
+| | |
+|---|---|
+| SSE events/sec at 166 tok/s aggregate | **166** — tens of microseconds each in Python |
+| Share of one core | **under 1%** |
+| Concurrent held connections (0.8 req/s × ~17 s) | **~14** — nothing for asyncio |
+| Cost | **$0.03/hr** |
+
+I/O-bound relay work. 0.5 vCPU is ~two orders of magnitude more than it needs.
+
+> **This is load-bearing.** The whole capstone rests on the **GPU** being the scarce resource — that
+> is what makes Little's Law apply and what Artillery measures. If the gateway were the bottleneck,
+> every capacity number would be measuring the wrong thing.
+> **Do not assert it — prove it.** During the collapse test, show gateway CPU flat while GPU
+> utilisation is pinned. One chart settles it permanently.
+
+**One genuine O(n²) on the hot path:**
+
+```python
+text += piece                       # new string of length n, every token
+reason = safety.check_output(text)  # .lower() copies the WHOLE text, then scans
+```
+
+O(n²) per response, two full allocations per token. Invisible at 200 tokens. The `.lower()` half
+only runs at `safety_mode=input_output` — **Break Scenario D** — so it does not touch the baseline
+Artillery numbers. Fix if wanted: keep a lowercased tail buffer instead of rescanning.
+
+---
+
+## 15. Built out of the course
+
+| Week | Lands as |
+|---|---|
+| 1 | CDK / IaC — the whole deployment |
+| 3 | gateway as one deploy unit, one pool |
+| 4 | the two-tier split — **and the argument for why not more** |
+| 4 | **Bulkhead** — inference saturation must not stop reading old conversations |
+| 4 | **independent scaling per tier** — only possible because the tiers are split |
+| 5 | Observer / Command, outbox, DLQ, idempotency → the event tail |
+| 6 | **Little's Law** → the whole capacity argument |
+| 7 | **Chain of Responsibility** → the gateway pipeline |
+| midterm | waiting room → **admission control** |
+| 10 | **token bucket on tokens, not requests** — and why its state must be shared |
+
+**The rejections are the better half of this story** — §5 names a course principle, says why it does
+not hold here, and what replaces it.
+
+---
+
+## 16. Risks
+
+| Risk | Severity | Mitigation |
+|---|---|---|
+| 🚨 **GPU quota is 0 by default**, no published approval SLA | **blocking** | Request **both** codes now. Unit is **vCPUs, not instances**. **4 vCPU is enough** — single instance by decision (§11.4) |
+| 🔴 **Auth on `/v1/chat` breaks the TA's Artillery run** | **grade-ending** | Anonymous = **per-IP bucket**, signed-in = per-user bucket. **Never require a JWT on the graded endpoint** (§11.2) |
+| 🔴 **No TLS** → `navigator.clipboard` undefined, "Not Secure" during the peer vote | high | Domain + ACM + HTTPS listener. ~1 h (§11.1) |
+| 🔴 **A blanket HTTP→HTTPS 301 breaks Artillery's POST** (301/302 convert POST→GET; ALB cannot do 307/308) | **grade-ending** | **Path-based `:80` rules** — forward `/v1/*`, redirect only the SPA (§17) |
+| 🔴 **Queued `stream:false` requests exceed the 60 s ALB idle timeout → 504s** | **high** | Set the admission threshold so `max_queued_wait < 60 s`. Turns 504s into 429s (§17) |
+| 🔴 **Limiter / admission state kept in-process** while the gateway scales | **correctness** | Redis/Valkey, with **TTL or lease** — never a bare INCR/DECR |
+| **Qwen3-14B-AWQ unverified** under vLLM 0.35.0 | high | Verify the checkpoint loads **before** building around it |
+| ECS-on-EC2 GPU friction — AMI, capacity provider, driver matching | medium | **Fallback: a plain EC2 ASG running vLLM in Docker via userdata, registered to an ALB target group.** ~⅓ the CDK. Start with ECS; drop to this if it fights you on day one. |
+| Single GPU instance = SPOF, no CPU fallback by choice | medium | **Record a screen capture of the working demo once healthy.** If the instance dies on the 17th, present the recording and the measured numbers. |
+| vLLM has no `/slots` | low | Reimplement `/debug/slots` from the metrics endpoint |
+| Metric renames | low | `llamacpp:requests_processing` → `vllm:num_requests_running`; `llamacpp:requests_deferred` → `vllm:num_requests_waiting`. **Keep the CloudWatch names `SlotsBusy` / `RequestsQueued`** so the dashboard and all Break scenarios still work. |
+| ~~Cold start 2–4 min~~ | **resolved** | **Deploying early.** Never `cdk deploy` live. |
+
+```bash
+aws service-quotas request-service-quota-increase --service-code ec2 \
+  --quota-code L-DB2E81BA --desired-value 16 --region us-east-1
+
+aws service-quotas request-service-quota-increase --service-code ec2 \
+  --quota-code L-3819A6DF --desired-value 16 --region us-east-1
+```
+
+`L-DB2E81BA` = Running On-Demand G and VT instances (default **0**)
+`L-3819A6DF` = All G and VT **Spot** Instance Requests (default **0**)
+
+---
+
+## 17. 🚦 Will the TA's Artillery run actually pass? — pre-flight checklist
+
+Audited against `load-test.yml` / `load-test-containment.yml` as shipped. **Walk this list on the
+morning of the 17th.**
+
+### 🔴 Three things that would fail it
+
+**1. The TLS redirect breaks Artillery's POST.**
+The TA's command is `artillery run --target http://$ALB_DNS …`. **ALB redirect actions support only
+301 and 302 — not 307/308** — and on a 301/302 most HTTP clients **convert POST to GET.** The POST
+to `/v1/chat` would arrive as a GET and return **405. Every request fails.**
+
+> **Fix — path-based rules on the `:80` listener:**
+>
+> | Rule | Action |
+> |---|---|
+> | path `/v1/*`, `/health`, `/debug/*` | **forward** to the gateway target group |
+> | default (the SPA) | **301 → HTTPS** |
+>
+> Browsers get HTTPS and a secure context (§11.1); Artillery's default command works unchanged.
+> **Hand them the `https://` target as well — but do not depend on them using it.**
+
+**2. Admission control must shed BEFORE the ALB idle timeout.**
+`alb_idle_timeout_s` is 60 s and, for `stream:false`, the gateway sends **zero bytes** until
+generation finishes. Any request queued longer than 60 s is killed by the ALB as a **504** — in the
+**baseline** config, not just Scenario C.
+
+```
+max_admitted_queue_wait  <  alb_idle_timeout  (60 s)
+```
+
+> Little's Law turns that into a queue depth. Set the admission threshold from it and **504s become
+> 429s** — an infrastructure failure that reads as a bug becomes our design working on purpose.
+> **This is the whole argument for admission control, made measurable.**
+
+**3. The per-IP bucket could 429 them instantly** — see §11.2a. Size it so capacity binds first, and
+**tell them the limit.**
+
+### ✅ Already correct
+
+- [ ] `POST /v1/chat` contract frozen — **no auth, no tools, no cache** on the graded path (§11.2a)
+- [ ] `stream: false` buffering works end to end
+- [ ] `/health` answers for the target group; `/debug/metrics` available so they can tailor the load
+- [ ] Tool calling isolated behind `/v1/agent` (§10)
+- [ ] Response cache **off**, or toggled and disclosed (§12)
+- [ ] `max_tokens: 200`, `user_id: "artillery"` accepted without special-casing
+
+### ⚠️ "Pass" is the wrong frame for the collapse test
+
+**Containment should pass cleanly. Collapse is *designed* to fail — we are graded on how.**
+
+| Test | What good looks like |
+|---|---|
+| **Containment** | **0 failures**, all 200s, tight latency spread, median ≈ single-request time |
+| **Collapse** | ✅ **429s with `Retry-After`** — our admission control *choosing*. ❌ **not** 504s (the ALB giving up), not 500s, not hangs, not an unbounded queue taking ten minutes to drain |
+
+> A collapse run that returns clean 429s and recovers in seconds is a **better** result than one
+> that completes everything slowly. **Say that out loud before they run it**, or a wall of 429s
+> will read as breakage instead of as the design working.
+
+### The morning-of sequence
+
+1. Deploy early. **Never `cdk deploy` live.**
+2. `curl` the three endpoints over **both** `http://` and `https://`
+3. **Run `load-test-containment.yml` yourself first** — if it fails for you, it fails for them
+4. `measure_throughput.py --slots N` → derive both configs from *today's* numbers
+5. Confirm `/debug/slots` shows all slots idle before handing over
+6. Hand them: `duration`, `arrivalCount`, `arrivalRate` for both YAMLs **+ the anonymous rate limit** — ⚠️ **the shipped rates are too low for this design (§8); supply recalibrated ones**
+
+---
+
+## 18. Six days
+
+```mermaid
+flowchart LR
+    D11["<b>Thu 11</b><br/>fire both quota requests<br/>verify the AWQ checkpoint<br/>vLLM running in Docker"]
+    D12["<b>Fri 12 - Sat 13</b><br/>GPU stack on AWS<br/><b>TLS: domain + ACM + HTTPS</b><br/>gateway metric renames<br/>first measure_throughput"]
+    D14["<b>Sun 14 - Mon 15</b><br/><b>the UI</b> — 50% of the grade<br/>Vite + React + shadcn<br/>hand-rolled stream hook<br/>the polish checklist"]
+    D16["<b>Tue 16</b><br/>Redis · admission · limiter<br/><b>per-IP anonymous bucket</b><br/>autoscaling both tiers<br/>Cognito + DynamoDB <i>only if clear</i><br/><b>FEATURE FREEZE</b>"]
+    D17["<b>Wed 17</b><br/>deploy early · warm · measure<br/>derive both Artillery configs<br/>record backup · rehearse"]
+    D11 --> D12 --> D14 --> D16 --> D17
+    style D14 fill:#1e3a5f,color:#fff
+    style D17 fill:#2d4a22,color:#fff
+```
+
+**Tell the TA the anonymous rate limit too** (§11.2a) — otherwise their collapse test measures our
+limiter instead of our GPU.
+
+**The six numbers to walk in with**, re-measured on the presented deployment:
+single-slot tok/s · aggregate tok/s · seconds per request at full load · TTFT median and p99 ·
+max sustainable arrival rate · `duration` / `arrivalCount` / `arrivalRate` for **both** YAMLs.
+
+**Plus two measured from the scaling work:** time-to-healthy for each tier — the **45 s vs 6 min**
+contrast that §4 rests on.
+
+---
+
+## 19. What is NOT yet verified
+
+Stated plainly so nothing here is mistaken for measured fact:
+
+- **Qwen3-14B-AWQ checkpoint availability**, and that it loads under vLLM **0.35.0** — *not checked, and load-bearing*
+- Whether **#37121 is closed** in 0.35.0 — inferred as open from later issues citing it
+- The L4 benchmark is **one author's run at 8-way on vLLM 0.34.0**, not 0.35.0
+- **L40S 864 GB/s** — the widely published figure, not confirmed in search
+- **ALB + Lambda `RESPONSE_STREAM`** — sources actively conflict; unresolved
+- **"Disconnected clients billed for full duration"** — not re-checked since the April 2026 streaming changes
+- **Gateway CPU figures in §14 are DERIVED** from event rate × per-event cost, not profiled
+- **NAT arithmetic** assumes ~9 GB model and ~9 GB image — confirm both actual sizes
+- **Time-to-healthy, both tiers (§4)** — estimated from image sizes; Scenario E measures it
+- **All prices are third-party aggregators**, not AWS's own list
+- **ALB redirect actions support only HTTP_301/HTTP_302** (not 307/308) — believed correct, **confirm in the console**; the §17 path-based fix works either way
+- **CloudFront origin response timeout** (30 s default / 60 s max) against a buffered `stream:false` response — reasoned by analogy to the API Gateway limit, **not separately confirmed** (§11.1)
+- **`--tool-call-parser` for Qwen3-14B** — `hermes` is the expected value but is **unverified** (§10)
+- **vLLM's abort behaviour** — llama-server frees a slot ~1 s after socket close; the vLLM equivalent is **unverified and the Stop button depends on it** (§9)
+- Every throughput number here is **someone else's hardware**. Ours must be measured.

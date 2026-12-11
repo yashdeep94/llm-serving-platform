@@ -1,0 +1,28 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node
+node_modules/
+ui/dist/
+app/ui/dist/
+*.tsbuildinfo
+
+# CDK
+cdk.out/
+*.d.ts.map
+
+# Local environment and credentials — never commit these
+.env
+.env.*
+*.pem
+*.key
+
+# macOS
+.DS_Store
+
+# Local model weights and caches
+app/models/*
+!app/models/README.txt
