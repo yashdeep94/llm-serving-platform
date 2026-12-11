@@ -1,0 +1,271 @@
+"""A local stand-in for vLLM. Development only -- never deployed.
+
+WHY THIS EXISTS
+---------------
+The real inference tier cannot run on this laptop, and not for a fixable
+reason: `vllm/vllm-openai` is an x86-64 CUDA image, and this is an arm64 Mac
+with no NVIDIA GPU. There is no emulation path -- Rosetta does not provide a
+GPU. So local development either stops at the gateway, or it runs against
+something that behaves like vLLM at the protocol level.
+
+This is that something. It is deliberately NOT a dumb stub:
+
+  * it STREAMS at a configurable tokens/sec, so time-to-first-token and
+    tok/s are real measurements rather than zeroes
+  * it QUEUES beyond --max-num-seqs, so the gateway's admission control has
+    genuine backpressure to push against instead of an upstream that always
+    says yes instantly
+  * it serves /metrics in vLLM's Prometheus format with LIVE numbers, so the
+    poller, the CloudWatch mapping and /debug/slots are exercised for real
+  * it honours `model`, `stream_options.include_usage` and
+    `chat_template_kwargs.enable_thinking` -- the three things the gateway had
+    to change when moving off llama.cpp
+
+What it cannot do is produce real model output. Responses are canned markdown
+chosen deterministically from the prompt. For building and testing the UI that
+is an advantage, not a limitation: streaming, markdown rendering, code blocks,
+the Stop button and the token meter all need a predictable stream more than
+they need a clever one.
+
+    python3 -m venv .venv && . .venv/bin/activate
+    pip install fastapi "uvicorn[standard]"
+    python mock_vllm.py            # serves on :8080
+
+Knobs (environment): MOCK_TOKENS_PER_SEC, MAX_NUM_SEQS, MOCK_TTFT_MS,
+MOCK_PORT, MOCK_FAIL_RATE.
+"""
+import asyncio
+import hashlib
+import json
+import os
+import random
+import time
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+
+TOKENS_PER_SEC = float(os.environ.get("MOCK_TOKENS_PER_SEC", "21"))
+MAX_NUM_SEQS = int(os.environ.get("MAX_NUM_SEQS", "32"))
+TTFT_MS = float(os.environ.get("MOCK_TTFT_MS", "400"))
+PORT = int(os.environ.get("MOCK_PORT", "8080"))
+SERVED_MODEL = os.environ.get("SERVED_MODEL_NAME", "qwen3-14b-awq")
+FAIL_RATE = float(os.environ.get("MOCK_FAIL_RATE", "0"))
+
+app = FastAPI(title="mock-vllm")
+
+# Real backpressure. The semaphore is the whole point: without it the gateway's
+# admission control is never tested, because an upstream that answers instantly
+# can never build a queue.
+slots = asyncio.Semaphore(MAX_NUM_SEQS)
+state = {"running": 0, "waiting": 0, "preemptions": 0, "generated": 0}
+
+REPLIES = [
+    """Here's how that works.
+
+The key idea is **backpressure**: a queue that cannot grow without bound.
+
+```python
+async with semaphore:
+    await do_work()
+```
+
+Three things follow from it:
+
+1. Latency stays bounded, because the queue does.
+2. Failures become *chosen* rather than imposed.
+3. The system degrades predictably under load.
+
+Would you like me to go deeper on any of these?""",
+    """Short answer: it depends on where the bottleneck actually is.
+
+| Layer | Typical limit |
+|---|---|
+| Gateway | connections |
+| Inference | KV cache |
+| Network | bandwidth |
+
+In practice the KV cache binds first. Once it's full, new sequences wait no
+matter how much CPU is idle, which is why *memory* is the capacity story and
+not FLOPs.""",
+    """Let me work through it.
+
+A token bucket charges **tokens**, not requests — one request can cost fifty
+tokens or five thousand, so counting requests prices the wrong thing.
+
+```
+tokens = min(burst, tokens + elapsed * rate)
+if tokens >= want: tokens -= want   # allow
+else:              retry_after = (want - tokens) / rate
+```
+
+The refill is computed lazily on read, so there's no timer and no background
+job — just arithmetic against a stored timestamp.""",
+    """That's a classic distributed-systems trap.
+
+If a worker dies between `INCR` and `DECR`, the counter never comes back down
+and capacity disappears permanently. It looks exactly like degrading hardware,
+which is what makes it so hard to diagnose.
+
+The fix is to make the reservation **expire on its own**: store leases scored
+by expiry time and sweep the stale ones on every acquire. Correctness then
+doesn't depend on anyone remembering to clean up.""",
+]
+
+THINKING = ("The user is asking about system behaviour under load. I should "
+            "identify the binding constraint first, then explain what follows "
+            "from it, and keep the answer concrete.")
+
+
+def pick(prompt: str) -> str:
+    h = int(hashlib.sha256(prompt.encode("utf-8")).hexdigest(), 16)
+    return REPLIES[h % len(REPLIES)]
+
+
+def tokenize(text: str):
+    """Whitespace chunks, which is close enough to a BPE stream for UI work."""
+    out, buf = [], ""
+    for ch in text:
+        buf += ch
+        if ch in " \n":
+            out.append(buf)
+            buf = ""
+    if buf:
+        out.append(buf)
+    return out
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
+@app.get("/v1/models")
+async def models():
+    return {"object": "list",
+            "data": [{"id": SERVED_MODEL, "object": "model", "owned_by": "mock"}]}
+
+
+@app.get("/metrics")
+async def metrics():
+    """vLLM's Prometheus surface, with the series the gateway actually reads.
+    Labelled, because vLLM labels them and the gateway's regex has to cope."""
+    lbl = '{model_name="%s"}' % SERVED_MODEL
+    cache = min(state["running"] / max(MAX_NUM_SEQS, 1), 1.0) * 0.8
+    return PlainTextResponse(
+        "# HELP vllm:num_requests_running Number of requests in model execution batches.\n"
+        "# TYPE vllm:num_requests_running gauge\n"
+        "vllm:num_requests_running%s %d\n"
+        "# HELP vllm:num_requests_waiting Number of requests waiting to be processed.\n"
+        "# TYPE vllm:num_requests_waiting gauge\n"
+        "vllm:num_requests_waiting%s %d\n"
+        "# TYPE vllm:gpu_cache_usage_perc gauge\n"
+        "vllm:gpu_cache_usage_perc%s %.4f\n"
+        "# TYPE vllm:num_preemptions_total counter\n"
+        "vllm:num_preemptions_total%s %d\n"
+        "# TYPE vllm:generation_tokens_total counter\n"
+        "vllm:generation_tokens_total%s %d\n"
+        % (lbl, state["running"], lbl, state["waiting"], lbl, cache,
+           lbl, state["preemptions"], lbl, state["generated"]))
+
+
+@app.post("/v1/chat/completions")
+async def completions(request: Request):
+    body = await request.json()
+
+    # vLLM routes on `model` and 404s a mismatch. The gateway did not send this
+    # field until the move off llama.cpp, so checking it here is what stops
+    # that regression coming back unnoticed.
+    if body.get("model") and body["model"] != SERVED_MODEL:
+        return JSONResponse(
+            {"error": {"message": "The model `%s` does not exist." % body["model"],
+                       "type": "NotFoundError", "code": 404}},
+            status_code=404)
+
+    if FAIL_RATE and random.random() < FAIL_RATE:
+        return JSONResponse({"error": {"message": "simulated upstream failure"}},
+                            status_code=500)
+
+    messages = body.get("messages") or []
+    prompt = next((m.get("content", "") for m in reversed(messages)
+                   if m.get("role") == "user"), "")
+    max_tokens = int(body.get("max_tokens") or 256)
+    want_usage = bool((body.get("stream_options") or {}).get("include_usage"))
+    thinking = bool((body.get("chat_template_kwargs") or {}).get("enable_thinking"))
+    stream = bool(body.get("stream"))
+
+    pieces = tokenize(pick(prompt))[:max_tokens]
+    think_pieces = tokenize(THINKING) if thinking else []
+
+    async def produce():
+        """Yields (field, text). `field` is the delta key, which is how vLLM
+        separates reasoning from the answer once a reasoning parser is on."""
+        state["waiting"] += 1
+        async with slots:
+            state["waiting"] -= 1
+            state["running"] += 1
+            try:
+                await asyncio.sleep(TTFT_MS / 1000.0)
+                delay = 1.0 / TOKENS_PER_SEC
+                for p in think_pieces:
+                    yield ("reasoning_content", p)
+                    state["generated"] += 1
+                    await asyncio.sleep(delay)
+                for p in pieces:
+                    yield ("content", p)
+                    state["generated"] += 1
+                    await asyncio.sleep(delay)
+            finally:
+                state["running"] -= 1
+
+    n_out = len(pieces) + len(think_pieces)
+
+    if not stream:
+        text = []
+        async for field, p in produce():
+            if field == "content":
+                text.append(p)
+        return {
+            "id": "mock", "object": "chat.completion", "model": SERVED_MODEL,
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "".join(text)}}],
+            "usage": {"prompt_tokens": len(tokenize(prompt)),
+                      "completion_tokens": n_out,
+                      "total_tokens": len(tokenize(prompt)) + n_out},
+        }
+
+    async def sse():
+        base = {"id": "mock", "object": "chat.completion.chunk",
+                "model": SERVED_MODEL}
+        try:
+            async for field, p in produce():
+                yield "data: " + json.dumps(
+                    dict(base, choices=[{"index": 0, "delta": {field: p}}])) + "\n\n"
+            yield "data: " + json.dumps(
+                dict(base, choices=[{"index": 0, "delta": {},
+                                     "finish_reason": "stop"}])) + "\n\n"
+            if want_usage:
+                # vLLM's final usage-only chunk carries an EMPTY choices list.
+                # The gateway must read usage before it checks choices, or the
+                # exact token count is silently lost.
+                yield "data: " + json.dumps(
+                    dict(base, choices=[],
+                         usage={"prompt_tokens": len(tokenize(prompt)),
+                                "completion_tokens": n_out,
+                                "total_tokens": len(tokenize(prompt)) + n_out})) + "\n\n"
+            yield "data: [DONE]\n\n"
+        except asyncio.CancelledError:
+            # The client hung up mid-stream. Real vLLM aborts the sequence and
+            # frees its KV blocks; we just stop. The gateway's lease release is
+            # what matters here, and this is the path that exercises it.
+            raise
+
+    return StreamingResponse(sse(), media_type="text/event-stream")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    print(json.dumps({"component": "mock-vllm", "event": "starting",
+                      "model": SERVED_MODEL, "max_num_seqs": MAX_NUM_SEQS,
+                      "tokens_per_sec": TOKENS_PER_SEC, "ttft_ms": TTFT_MS,
+                      "port": PORT}), flush=True)
+    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")

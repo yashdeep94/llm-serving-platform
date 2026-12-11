@@ -1,0 +1,93 @@
+# Local development stack.
+#
+# REWRITTEN from the class stack, which assumed llama.cpp on CPU. The engine is
+# now vLLM on an NVIDIA L4, and that image is x86-64 + CUDA only -- there is no
+# way to run it on an Apple Silicon Mac, emulated or otherwise, because Rosetta
+# does not provide a GPU.
+#
+# So the default profile runs a MOCK engine that is faithful where it matters:
+# it streams at a set tokens/sec, queues beyond --max-num-seqs, and serves
+# vLLM's Prometheus metric names. That is enough to exercise every feature we
+# actually wrote -- admission control, the token bucket, the abort path, the
+# ops panel -- on any laptop.
+#
+#   docker compose up --build          # valkey + mock engine + gateway + UI
+#   open http://localhost:8000         # the SPA, served by the gateway
+#   open http://localhost:8000/ops     # the operator panel
+#
+# On a real NVIDIA host, swap the mock for the genuine article:
+#   docker compose --profile gpu up --build
+#
+services:
+  # Shared state. NOT optional: the token bucket and the admission counters
+  # must be shared, or N gateway tasks enforce N times the intended limit.
+  # Valkey rather than Redis because that is what ElastiCache deploys -- same
+  # protocol, same client, same Lua, ~20% cheaper managed.
+  valkey:
+    image: valkey/valkey:8-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  inference:
+    build: ./dev
+    ports:
+      - "8080:8080"
+    environment:
+      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      MAX_NUM_SEQS: "8"          # small, so admission control is reachable
+      MOCK_TOKENS_PER_SEC: "40"
+      MOCK_TTFT_MS: "400"
+
+  # The real thing. Needs an NVIDIA GPU and the container toolkit; it will not
+  # start on a Mac. Model weights are expected at ./models/model.
+  inference-gpu:
+    profiles: ["gpu"]
+    build: ./services/inference
+    ports:
+      - "8080:8080"
+    environment:
+      MODEL_DIR: "/models/model"
+      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      MAX_NUM_SEQS: "32"
+      MAX_MODEL_LEN: "8192"
+      GPU_MEMORY_UTILIZATION: "0.90"
+    volumes:
+      - ./models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  gateway:
+    build:
+      # Context is app/, not services/gateway -- the image also builds the SPA.
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    ports:
+      - "8000:8000"
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      INFERENCE_URL: "http://inference:8080"
+      REDIS_URL: "redis://valkey:6379"
+      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      INFERENCE_READ_TIMEOUT_S: "60"
+      MAX_NUM_SEQS: "8"          # must match the engine's
+      QUEUE_DEPTH_MAX: "4"       # small locally, so shedding is easy to show
+      MAX_OUTPUT_TOKENS: "2048"
+      ANON_REFILL_TPS: "300"
+      ANON_BURST_TOKENS: "8000"  # must cover one maximal request, or it bricks
+      SAFETY_MODE: "off"
+      ENABLE_THINKING: "false"
+      EMIT_METRICS: "false"      # no CloudWatch locally
+      EXPOSE_DEBUG: "true"
+      OPS_ADMINS: ""             # with AUTH_MODE off there is nobody to check
