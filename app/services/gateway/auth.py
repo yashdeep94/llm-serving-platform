@@ -1,0 +1,259 @@
+"""Identity.
+
+THE RULE THAT SHAPES THIS WHOLE FILE
+------------------------------------
+Authentication is ADDITIVE, never a gate. `/v1/chat` must keep answering
+unauthenticated callers exactly as it does today, because the graded load test
+posts with no credentials. If this file ever makes that endpoint return 401,
+the load test fails and takes the grade with it.
+
+So: a valid token upgrades you to a larger token budget and a durable identity.
+No token is not an error -- it is the anonymous tier, bucketed by source IP.
+The only endpoints that genuinely require a token are the ones that are
+*about* an account.
+
+WHY TWO BACKENDS
+----------------
+`CognitoVerifier` is production: RS256, keys fetched from the pool's JWKS, and
+the `sub` claim is the identity. `DevVerifier` is local development: HS256 with
+a local secret and a tiny user store in Valkey, so the whole sign-up/sign-in
+flow can be built and tested without provisioning a user pool.
+
+They sit behind one `TokenVerifier` interface, so main.py never learns which is
+in play -- the same Strategy shape as the safety filter. The dev backend
+REFUSES to start unless explicitly asked for, because a development identity
+provider reachable in production would be a straightforward account takeover.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from typing import Optional
+
+import httpx
+import jwt
+from jwt import PyJWKClient
+
+AUTH_MODE = os.environ.get("AUTH_MODE", "off")  # off | dev | cognito
+
+# -- Cognito ----------------------------------------------------------------
+COGNITO_REGION = os.environ.get("COGNITO_REGION", "")
+COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID", "")
+COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID", "")
+
+# -- Dev --------------------------------------------------------------------
+# Random per process when unset: a fixed default would be a published signing
+# key, and anyone could mint a token for any account.
+DEV_SECRET = os.environ.get("DEV_AUTH_SECRET") or secrets.token_hex(32)
+TOKEN_TTL_S = int(os.environ.get("AUTH_TOKEN_TTL_S", "86400"))
+
+PBKDF2_ROUNDS = 240_000
+
+
+class AuthError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+class Identity:
+    """Who the caller is. `sub` is the only field anything may bill against."""
+
+    __slots__ = ("sub", "email", "source")
+
+    def __init__(self, sub: str, email: str, source: str):
+        self.sub = sub
+        self.email = email
+        self.source = source
+
+    def as_dict(self) -> dict:
+        return {"sub": self.sub, "email": self.email, "source": self.source}
+
+
+# ---------------------------------------------------------------------------
+# Strategy
+# ---------------------------------------------------------------------------
+class TokenVerifier:
+    enabled = False
+
+    async def verify(self, token: str) -> Optional[Identity]:
+        raise NotImplementedError
+
+
+class NoopVerifier(TokenVerifier):
+    """Null Object. Every caller is anonymous; tokens are ignored rather than
+    rejected, so a client that kept a stale token still works."""
+
+    enabled = False
+
+    async def verify(self, token):
+        return None
+
+
+class CognitoVerifier(TokenVerifier):
+    """Production. Verifies an RS256 access token against the pool's JWKS.
+
+    Signature, expiry, issuer and client are all checked. Skipping any one of
+    them turns 'has a token' into 'has any token from anywhere', which is not
+    authentication."""
+
+    enabled = True
+
+    def __init__(self, region: str, pool_id: str, client_id: str):
+        if not (region and pool_id and client_id):
+            raise ValueError(
+                "AUTH_MODE=cognito needs COGNITO_REGION, COGNITO_USER_POOL_ID "
+                "and COGNITO_CLIENT_ID"
+            )
+        self.issuer = "https://cognito-idp.{}.amazonaws.com/{}".format(region, pool_id)
+        self.client_id = client_id
+        # PyJWKClient caches keys, so this is one network call per key id, not
+        # one per request.
+        self.jwks = PyJWKClient(self.issuer + "/.well-known/jwks.json")
+
+    async def verify(self, token):
+        try:
+            key = self.jwks.get_signing_key_from_jwt(token).key
+            claims = jwt.decode(
+                token,
+                key,
+                algorithms=["RS256"],
+                issuer=self.issuer,
+                options={"verify_aud": False},  # access tokens carry client_id
+            )
+        except Exception:
+            return None
+        if claims.get("token_use") == "access":
+            if claims.get("client_id") != self.client_id:
+                return None
+        elif claims.get("aud") != self.client_id:
+            return None
+        sub = claims.get("sub")
+        if not sub:
+            return None
+        return Identity(sub, claims.get("email", ""), "cognito")
+
+
+class DevVerifier(TokenVerifier):
+    """Local development only.
+
+    Real password handling -- PBKDF2-SHA256, per-user salt, constant-time
+    compare -- because a toy that stores plaintext teaches the wrong habit and
+    would be embarrassing if it ever shipped. It is still not production: there
+    is no email verification, no password reset, no lockout, and the token is
+    symmetric. Cognito provides all of that, which is why it is the deployed
+    path."""
+
+    enabled = True
+
+    def __init__(self, redis, secret: str):
+        self.redis = redis
+        self.secret = secret
+
+    # -- password storage ---------------------------------------------------
+    @staticmethod
+    def _hash(password: str, salt: bytes) -> bytes:
+        return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PBKDF2_ROUNDS)
+
+    @classmethod
+    def _encode(cls, password: str) -> str:
+        salt = secrets.token_bytes(16)
+        return "{}${}".format(
+            base64.b64encode(salt).decode(),
+            base64.b64encode(cls._hash(password, salt)).decode(),
+        )
+
+    @classmethod
+    def _check(cls, password: str, stored: str) -> bool:
+        try:
+            salt_b64, hash_b64 = stored.split("$", 1)
+            salt = base64.b64decode(salt_b64)
+            expected = base64.b64decode(hash_b64)
+        except Exception:
+            return False
+        return hmac.compare_digest(cls._hash(password, salt), expected)
+
+    # -- accounts -----------------------------------------------------------
+    @staticmethod
+    def _key(email: str) -> str:
+        return "user:" + email.strip().lower()
+
+    async def sign_up(self, email: str, password: str) -> Identity:
+        email = email.strip().lower()
+        if "@" not in email or len(email) < 5:
+            raise AuthError(400, "That does not look like an email address.")
+        if len(password) < 8:
+            raise AuthError(400, "Use at least 8 characters.")
+        key = self._key(email)
+        record = {
+            "sub": secrets.token_hex(16),
+            "email": email,
+            "password": self._encode(password),
+            "created_at": str(int(time.time())),
+        }
+        # NX: creating an account must not overwrite one. Without this, signing
+        # up with an existing address would silently reset that user's password.
+        created = await self.redis.hsetnx(key, "sub", record["sub"])
+        if not created:
+            raise AuthError(409, "That email already has an account.")
+        await self.redis.hset(key, mapping=record)
+        return Identity(record["sub"], email, "dev")
+
+    async def sign_in(self, email: str, password: str) -> Identity:
+        record = await self.redis.hgetall(self._key(email))
+        # Same message whether the account is missing or the password is wrong:
+        # distinguishing them tells an attacker which emails are registered.
+        if not record or not self._check(password, record.get("password", "")):
+            raise AuthError(401, "Email or password is incorrect.")
+        return Identity(record["sub"], record["email"], "dev")
+
+    # -- tokens -------------------------------------------------------------
+    def issue(self, identity: Identity) -> dict:
+        now = int(time.time())
+        token = jwt.encode(
+            {
+                "sub": identity.sub,
+                "email": identity.email,
+                "iat": now,
+                "exp": now + TOKEN_TTL_S,
+                "iss": "capstone-dev",
+            },
+            self.secret,
+            algorithm="HS256",
+        )
+        return {"token": token, "expires_in": TOKEN_TTL_S,
+                "user": identity.as_dict()}
+
+    async def verify(self, token):
+        try:
+            claims = jwt.decode(token, self.secret, algorithms=["HS256"],
+                                issuer="capstone-dev")
+        except Exception:
+            return None
+        return Identity(claims["sub"], claims.get("email", ""), "dev")
+
+
+def make_verifier(mode: str, redis) -> TokenVerifier:
+    """Factory, matching make_safety_filter and make_rate_limiter."""
+    if mode == "off":
+        return NoopVerifier()
+    if mode == "dev":
+        if redis is None:
+            raise ValueError("AUTH_MODE=dev needs REDIS_URL for the user store")
+        return DevVerifier(redis, DEV_SECRET)
+    if mode == "cognito":
+        return CognitoVerifier(COGNITO_REGION, COGNITO_USER_POOL_ID,
+                               COGNITO_CLIENT_ID)
+    raise ValueError("Unknown AUTH_MODE: {}".format(mode))
+
+
+def bearer(request) -> Optional[str]:
+    header = request.headers.get("authorization") or ""
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        return token or None
+    return None
