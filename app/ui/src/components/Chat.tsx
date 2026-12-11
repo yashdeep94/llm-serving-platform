@@ -1,0 +1,834 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Check, Menu, PanelLeft, Pencil, RefreshCw, X } from "lucide-react";
+import type { Artifact, Attachment, Failure, Message, Session, Source, TurnStats } from "../lib/types";
+import {
+  assistantPlaceholder,
+  emptySession,
+  loadActiveId,
+  loadSessions,
+  saveActiveId,
+  saveSessions,
+  titleFrom,
+  userMessage,
+} from "../lib/sessions";
+import { sendChat } from "../lib/stream";
+import { fetchAuthState, signOut, type User } from "../lib/auth";
+import { opsAvailable, refreshOps } from "../lib/ops";
+import { CopyButton } from "./CopyButton";
+import { ArtifactCard } from "./ArtifactCard";
+import { ArtifactPanel } from "./ArtifactPanel";
+import { Answer } from "./Answer";
+import { AuthDialog } from "./AuthDialog";
+import { Composer } from "./Composer";
+import { Notice } from "./Notice";
+import { Sidebar } from "./Sidebar";
+import { Sources } from "./Sources";
+
+const MAX_TOKENS = 512;
+
+const SUGGESTIONS = [
+  "What happens when more requests arrive than the GPU can serve?",
+  "Explain how a token bucket differs from a request rate limit.",
+  "Why does a queue need a maximum depth?",
+  "What is a KV cache, and why does it set the capacity limit?",
+];
+
+/** The three-dot wait indicator. Pure decoration would be a nice-to-have;
+ *  this is the only thing on screen between pressing send and the first
+ *  token, so it is the entire answer to "did that work?". */
+/** How often the conversation store may be written during a stream. Low
+ *  enough that losing the gap costs a sentence, high enough that the write is
+ *  nowhere near the token path. */
+const SAVE_INTERVAL_MS = 700;
+
+/** The hover-revealed action row under a turn. Kept in one place because a
+ *  copy button that looks unlike the retry button beside it reads as two
+ *  different kinds of control. focus-visible, not just hover: these have to
+ *  be reachable without a mouse. */
+const ACTION =
+  "flex items-center gap-1.5 rounded px-1.5 py-1 text-[12px] text-ink-faint " +
+  "opacity-0 transition hover:text-ink focus-visible:opacity-100 group-hover:opacity-100";
+
+function Dots() {
+  return (
+    <span aria-hidden="true" className="inline-flex items-center">
+      <i className="thinking-dot" />
+      <i className="thinking-dot" />
+      <i className="thinking-dot" />
+    </span>
+  );
+}
+
+export function Chat() {
+  // Both pieces of state come from ONE read of storage.
+  //
+  // They used to be initialised independently, each calling loadSessions().
+  // On a first visit the second read returned [] -- the session the first
+  // initialiser had just created existed only in React state -- so activeId
+  // became "". Every patchActive() then matched no session and silently
+  // dropped the message: a brand-new visitor could send a prompt, get a real
+  // answer from the model, and watch nothing appear. It worked in testing only
+  // because localStorage already held a session from an earlier run, which is
+  // precisely the state no first-time visitor is in.
+  const [boot] = useState(() => {
+    const loaded = loadSessions();
+    const sessions = loaded.length ? loaded : [emptySession()];
+    const stored = loadActiveId();
+    const activeId =
+      stored && sessions.some((s) => s.id === stored) ? stored : sessions[0].id;
+    return { sessions, activeId };
+  });
+  const [sessions, setSessions] = useState<Session[]>(boot.sessions);
+  const [activeId, setActiveId] = useState<string>(boot.activeId);
+
+  const [draft, setDraft] = useState("");
+  const [quotaKey, setQuotaKey] = useState(0);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [opsLink, setOpsLink] = useState(false);
+  /** The file open in the side panel. While it is open, what the user types
+   *  revises THAT file rather than starting a new one. */
+  const [openArtifact, setOpenArtifact] = useState<Artifact | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+
+  /**
+   * One controller PER CONVERSATION, not one for the app.
+   *
+   * A single ref could only ever point at the newest request, so the moment
+   * two runs overlapped -- send-while-streaming, or starting a turn in
+   * another chat -- the older one became unreachable and could never be
+   * stopped. Keyed by session, a run is always cancellable by the thing that
+   * owns it, and a run finishing cannot clear a controller it does not own.
+   */
+  const abortRefs = useRef<Map<string, AbortController>>(new Map());
+
+  // Leaving the app must not leave the GPU generating for nobody. Without
+  // this the fetch, the reader loop and the sequence slot all outlive the
+  // component that started them.
+  useEffect(() => {
+    const controllers = abortRefs.current;
+    return () => {
+      controllers.forEach((c) => c.abort());
+      controllers.clear();
+    };
+  }, []);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+
+  const active = useMemo(
+    () => sessions.find((s) => s.id === activeId) ?? sessions[0],
+    [sessions, activeId],
+  );
+
+  // Derived, not a separate boolean. A single app-wide `streaming` flag
+  // belonged to whichever run set it last, so switching conversations
+  // mid-answer showed Stop over an empty transcript and refused to let you
+  // type -- while pressing it killed an answer in a chat you were no longer
+  // looking at. The conversation's own messages already know.
+  const streaming = (active?.messages ?? []).some((m) => m.streaming);
+
+  // Belt and braces for the bug above: if the two ever drift again, resync
+  // instead of dropping writes on the floor. Silent data loss is the worst
+  // possible failure here, so it is worth one effect to make it impossible.
+  useEffect(() => {
+    if (active && active.id !== activeId) setActiveId(active.id);
+  }, [active, activeId]);
+
+  /**
+   * Persist on a leading-edge throttle, not a plain debounce.
+   *
+   * Every token patches the active session, which re-identifies the whole
+   * array and fires this effect: a full JSON.stringify of every conversation
+   * plus a blocking localStorage write, up to sixty times a second for the
+   * length of every answer. So it has to be rate-limited.
+   *
+   * But a trailing debounce is the wrong tool, and measurably so: because the
+   * input never pauses during a stream, the timer resets forever and NOTHING
+   * is written for the entire answer. Closing the tab mid-answer then loses
+   * the whole turn -- a worse bug than the one being fixed. A floor on the
+   * interval instead means writes happen at a bounded cost AND keep happening
+   * while tokens arrive.
+   */
+  const lastSave = useRef(0);
+  useEffect(() => {
+    const since = Date.now() - lastSave.current;
+    const write = () => {
+      lastSave.current = Date.now();
+      saveSessions(sessions);
+    };
+    if (since >= SAVE_INTERVAL_MS) {
+      write();
+      return;
+    }
+    const t = window.setTimeout(write, SAVE_INTERVAL_MS - since);
+    return () => window.clearTimeout(t);
+  }, [sessions]);
+  useEffect(() => {
+    if (activeId) saveActiveId(activeId);
+  }, [activeId]);
+
+  // Re-asked whenever the identity changes, not once per page: whether the
+  // operations console is reachable is a fact about the CALLER, so signing in
+  // or out can turn the header link on or off.
+  useEffect(() => {
+    refreshOps();
+    opsAvailable().then(setOpsLink);
+  }, [user?.sub]);
+
+  useEffect(() => {
+    fetchAuthState()
+      .then((s) => {
+        setAuthEnabled(s.enabled);
+        setUser(s.user);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  // ---------------------------------------------------------------------
+  // Auto-scroll that yields to the reader.
+  //
+  // Following the stream is right until the moment someone scrolls up to
+  // re-read something -- after that, yanking them back to the bottom on every
+  // token is the single most irritating thing a chat UI can do. So the view
+  // sticks only while the reader is already near the bottom, and a button
+  // offers the way back rather than forcing it.
+  // ---------------------------------------------------------------------
+  const onScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickRef.current = distance < 80;
+    setShowJump(!stickRef.current);
+  }, []);
+
+  const scrollToBottom = useCallback((smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    stickRef.current = true;
+    setShowJump(false);
+  }, []);
+
+  useEffect(() => {
+    if (stickRef.current) scrollToBottom();
+  }, [active?.messages, scrollToBottom]);
+
+  // ---------------------------------------------------------------------
+  // Mutating the active session
+  // ---------------------------------------------------------------------
+  // Addressed by session id rather than "whichever is active now": a run
+  // started in one conversation must keep writing into that conversation even
+  // if the reader switches to another while it streams.
+  const patchSession = useCallback(
+    (sid: string, fn: (s: Session) => Session) => {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sid ? { ...fn(s), updatedAt: Date.now() } : s)),
+      );
+    },
+    [],
+  );
+
+  const patchActive = useCallback(
+    (fn: (s: Session) => Session) => patchSession(activeId, fn),
+    [patchSession, activeId],
+  );
+
+  const patchMessage = useCallback(
+    (sid: string, id: string, fn: (m: Message) => Message) => {
+      patchSession(sid, (s) => ({
+        ...s,
+        messages: s.messages.map((m) => (m.id === id ? fn(m) : m)),
+      }));
+    },
+    [patchSession],
+  );
+
+  // ---------------------------------------------------------------------
+  // A turn
+  // ---------------------------------------------------------------------
+  const run = useCallback(
+    async (
+      sid: string,
+      history: Message[],
+      opts: { files: Attachment[]; editArtifactId?: string },
+    ) => {
+      const placeholder = assistantPlaceholder();
+      patchSession(sid, (s) => ({ ...s, messages: [...history, placeholder] }));
+      stickRef.current = true;
+
+      // Replace this conversation's controller, aborting whatever it had.
+      const controller = new AbortController();
+      abortRefs.current.get(sid)?.abort();
+      abortRefs.current.set(sid, controller);
+
+      // Tokens arrive far faster than React should re-render. Buffer them and
+      // flush on a frame, so a fast stream costs one render per frame instead
+      // of one per token.
+      let pending = "";
+      let frame = 0;
+      const flush = () => {
+        frame = 0;
+        if (!pending) return;
+        const chunk = pending;
+        pending = "";
+        patchMessage(sid, placeholder.id, (m) => ({ ...m, content: m.content + chunk }));
+      };
+
+      await sendChat(
+        {
+          // Only turns that actually happened. A shed or failed placeholder
+          // is an empty assistant message, and an aborted one is half a
+          // sentence the model never finished -- replaying either as though
+          // the assistant had said it degrades every following answer, and
+          // the gateway accepts empty content without complaint.
+          messages: history
+            .filter((m) => m.role === "user" || (m.content && !m.failure))
+            .map(({ role, content }) => ({ role, content })),
+          maxTokens: MAX_TOKENS,
+          signal: controller.signal,
+          fileIds: opts.files.map((f) => f.file_id),
+          editArtifactId: opts.editArtifactId,
+        },
+        {
+          onStage: (stage) =>
+            patchMessage(sid, placeholder.id, (m) => ({ ...m, stage })),
+          onSources: (sources: Source[]) =>
+            patchMessage(sid, placeholder.id, (m) => ({ ...m, sources })),
+          onTruncated: (files: string[]) =>
+            patchMessage(sid, placeholder.id, (m) => ({ ...m, truncated: files })),
+          onArtifacts: (artifacts: Artifact[]) => {
+            patchMessage(sid, placeholder.id, (m) => ({ ...m, artifacts }));
+            // A revision replaces what the panel is showing. Swapping it
+            // here means the user watches the file they are editing change,
+            // which is the entire point of having it open.
+            if (artifacts.length) setOpenArtifact(artifacts[0]);
+          },
+          onDelta: (text) => {
+            pending += text;
+            if (!frame) frame = requestAnimationFrame(flush);
+          },
+          onDone: (stats: TurnStats) => {
+            if (frame) cancelAnimationFrame(frame);
+            flush();
+            patchMessage(sid, placeholder.id, (m) => ({
+              ...m,
+              stats,
+              stage: null,
+              streaming: false,
+            }));
+          },
+          onFailure: (failure: Failure) => {
+            if (frame) cancelAnimationFrame(frame);
+            flush();
+            patchMessage(sid, placeholder.id, (m) => ({
+              ...m,
+              failure,
+              stage: null,
+              streaming: false,
+            }));
+          },
+        },
+      );
+
+      // Only clear the slot if it is still ours. A newer run in this same
+      // conversation may have replaced it while this one was unwinding, and
+      // clearing that one would leave a live stream nobody can stop.
+      if (abortRefs.current.get(sid) === controller) abortRefs.current.delete(sid);
+      setQuotaKey((k) => k + 1);
+    },
+    [patchSession, patchMessage],
+  );
+
+  const send = useCallback(() => {
+    const text = draft.trim();
+    if ((!text && attachments.length === 0) || !active) return;
+
+    // Sending while a reply is still arriving: stop that one first.
+    //
+    // The alternative -- queueing behind it -- reads as a frozen input and,
+    // worse, holds a sequence slot generating an answer the user has already
+    // moved on from. Aborting returns the slot immediately, which is the same
+    // reason Stop exists at all.
+    if (streaming) abortRefs.current.get(active.id)?.abort();
+
+    setDraft("");
+    const files = attachments;
+    setAttachments([]);
+    // Optimistic echo: the user's message is on screen before the request is
+    // even made. It costs nothing and removes all perceived latency from the
+    // first paint of a turn.
+    const msg = userMessage(text);
+    if (files.length) msg.attachments = files;
+    const history = [...active.messages, msg];
+    if (active.messages.length === 0) {
+      patchActive((s) => ({ ...s, title: titleFrom(text || files[0]?.name || "") }));
+    }
+    void run(active.id, history, {
+      files,
+      editArtifactId: openArtifact?.artifact_id,
+    });
+  }, [draft, active, attachments, streaming, openArtifact, patchActive, run]);
+
+  const stop = useCallback(() => {
+    if (active) abortRefs.current.get(active.id)?.abort();
+  }, [active]);
+
+  /**
+   * Ask again for ONE specific answer.
+   *
+   * It takes the id of the answer being redone, because the button is drawn
+   * under every completed answer in the conversation. Without it, "Try again"
+   * under the second reply of a long chat silently regenerated the last one
+   * instead -- the user asking for a different answer to an old question got
+   * a different answer to their most recent one.
+   */
+  const retry = useCallback(
+    (messageId: string) => {
+      if (!active) return;
+      const index = active.messages.findIndex((m) => m.id === messageId);
+      if (index < 0) return;
+      const history = active.messages.slice(0, index);
+      if (!history.length) return;
+      const last = history[history.length - 1];
+      void run(active.id, history, { files: last.attachments ?? [] });
+    },
+    [active, run],
+  );
+
+  /**
+   * Edit an earlier message and continue from there.
+   *
+   * Everything after the edited message is discarded, because it was a reply
+   * to a question that no longer exists -- keeping it would leave a transcript
+   * where the answers do not match the questions. This is the one destructive
+   * action in the app, which is why it takes an explicit save rather than
+   * happening on blur, and why the panel says so before you commit.
+   */
+  const saveEdit = useCallback(
+    (id: string) => {
+      if (!active) return;
+      const text = editDraft.trim();
+      setEditing(null);
+      if (!text) return;
+      const index = active.messages.findIndex((m) => m.id === id);
+      if (index < 0) return;
+      if (streaming) abortRefs.current.get(active.id)?.abort();
+      const edited = { ...active.messages[index], content: text };
+      const history = [...active.messages.slice(0, index), edited];
+      // The title is derived from the opening message, so editing that
+      // message has to re-derive it -- otherwise the sidebar and the header
+      // go on naming a question the conversation no longer contains.
+      if (index === 0) {
+        patchActive((sn) => ({ ...sn, title: titleFrom(text) }));
+      }
+      void run(active.id, history, { files: edited.attachments ?? [] });
+    },
+    [active, editDraft, streaming, patchActive, run],
+  );
+
+  // ---------------------------------------------------------------------
+  // Session actions
+  // ---------------------------------------------------------------------
+  const newChat = useCallback(() => {
+    const s = emptySession();
+    setSessions((prev) => [s, ...prev]);
+    setActiveId(s.id);
+    setSidebarOpen(false);
+    setAttachments([]);
+  }, []);
+
+  const deleteChat = useCallback(
+    (id: string) => {
+      // Computed outside the updater. React may invoke an updater twice, and
+      // this one both created a session and called setActiveId -- so deleting
+      // the last conversation in development produced two different sessions
+      // and pointed activeId at the one that was thrown away.
+      abortRefs.current.get(id)?.abort();
+      abortRefs.current.delete(id);
+      const next = sessions.filter((s) => s.id !== id);
+      const list = next.length ? next : [emptySession()];
+      setSessions(list);
+      if (id === activeId) setActiveId(list[0].id);
+    },
+    [sessions, activeId],
+  );
+
+  const messages = active?.messages ?? [];
+  const isEmpty = messages.length === 0;
+
+
+  /**
+   * What a screen reader is told, and nothing else is.
+   *
+   * The rendered answer used to carry aria-live itself. react-markdown
+   * rebuilds that whole subtree on every frame, so the changed-node set was
+   * the entire answer and the reader re-announced the growing text up to
+   * sixty times a second -- which makes a long answer genuinely unusable.
+   * This region exists from first paint, stays empty during the stream, and
+   * speaks once when the turn is over.
+   */
+  const announcement = useMemo(() => {
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "assistant" || last.streaming) return "";
+    if (last.failure) return "The request did not complete.";
+    return last.content ? `Response complete. ${last.content}` : "";
+  }, [messages]);
+
+  const sidebar = (onClose?: () => void) => (
+    <Sidebar
+      sessions={sessions}
+      activeId={activeId}
+      quotaKey={quotaKey}
+      user={user}
+      authEnabled={authEnabled}
+      onSignIn={() => {
+        setAuthOpen(true);
+        onClose?.();
+      }}
+      onSignOut={() => {
+        signOut();
+        setUser(null);
+        setQuotaKey((k) => k + 1);
+      }}
+      onSelect={(id) => {
+        setActiveId(id);
+        // Attachments belong to the conversation they were staged in. Left
+        // alone, a file picked in one chat rode along with the next message
+        // sent in a different one.
+        setAttachments([]);
+        setEditing(null);
+        onClose?.();
+      }}
+      onNew={newChat}
+      onRename={(id, title) =>
+        setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, title } : s)))
+      }
+      onDelete={deleteChat}
+      onOpenArtifact={(a) => {
+        setOpenArtifact(a);
+        onClose?.();
+      }}
+      openArtifactId={openArtifact?.artifact_id}
+      onClose={onClose}
+    />
+  );
+
+  return (
+    <div className="flex h-full">
+      <aside className="hidden w-64 shrink-0 md:block">{sidebar()}</aside>
+
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-30 md:hidden">
+          <button
+            aria-label="Close sidebar"
+            className="scrim-in absolute inset-0 bg-ink/25"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <div className="panel-in absolute inset-y-0 left-0 w-72 bg-paper shadow-xl">
+            {sidebar(() => setSidebarOpen(false))}
+          </div>
+        </div>
+      )}
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <div aria-live="polite" aria-atomic="true" className="sr-only">
+          {streaming ? "Generating a response." : announcement}
+        </div>
+        <header className="flex items-center gap-2 border-b border-rule px-3 py-2.5 md:px-5">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open conversations"
+            className="rounded-lg p-1.5 text-ink-soft hover:bg-rule/50 md:hidden"
+          >
+            <Menu size={17} />
+          </button>
+          <PanelLeft size={15} className="hidden text-ink-faint md:block" />
+          <h1 className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink">
+            {active?.title ?? "New chat"}
+          </h1>
+          {opsLink && (
+            <a
+              href="/ops"
+              className="rounded px-2 py-1 text-[12px] text-ink-faint transition hover:text-ink"
+            >
+              Operations
+            </a>
+          )}
+        </header>
+
+        <div
+          ref={scrollRef}
+          onScroll={onScroll}
+          className="relative min-h-0 flex-1 overflow-y-auto"
+        >
+          {isEmpty ? (
+            <div className="h-full px-4 pb-16 md:px-6">
+              <div className="mx-auto flex h-full max-w-[52rem] flex-col justify-center">
+                <h2 className="font-serif text-[2rem] leading-tight text-ink">
+                  What should we work through?
+                </h2>
+                <p className="mt-2.5 max-w-[44ch] text-[14px] leading-relaxed text-ink-soft">
+                  Running Qwen3-14B on a single GPU. Responses stream as they are
+                  generated, and you can stop one at any time.
+                </p>
+                <ul className="mt-7 grid gap-2 sm:grid-cols-2">
+                  {SUGGESTIONS.map((s) => (
+                    <li key={s}>
+                      <button
+                        type="button"
+                        onClick={() => setDraft(s)}
+                        className="h-full w-full rounded-lg border border-rule bg-paper-sunk/40
+                                   px-3.5 py-3 text-left text-[13px] leading-snug text-ink-soft
+                                   transition hover:border-ink/25 hover:text-ink"
+                      >
+                        {s}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : (
+            <div className="px-4 py-6 md:px-6">
+              <div className="mx-auto w-full max-w-[52rem]">
+                {messages.map((m) =>
+                  m.role === "user" ? (
+                    <div key={m.id} className="turn-in group mb-6 flex justify-end">
+                      {editing === m.id ? (
+                        <div
+                          className="w-full max-w-[85%] rounded-2xl border border-rule
+                                     bg-paper-sunk/60 p-2.5 transition
+                                     focus-within:border-ink/35"
+                        >
+                          <textarea
+                            autoFocus
+                            value={editDraft}
+                            onChange={(e) => setEditDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.shiftKey) {
+                                e.preventDefault();
+                                saveEdit(m.id);
+                              }
+                              if (e.key === "Escape") setEditing(null);
+                            }}
+                            rows={3}
+                            aria-label="Edit message"
+                            className="w-full resize-none bg-transparent text-[14.5px]
+                                       leading-relaxed text-ink focus:outline-none"
+                          />
+                          <div className="mt-1.5 flex flex-wrap items-center justify-end gap-2">
+                            <span className="mr-auto text-[11.5px] text-ink-faint">
+                              Replies after this are replaced.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditing(null)}
+                              className="flex items-center gap-1 rounded border border-rule px-2 py-1 text-[12px] text-ink-soft hover:text-ink"
+                            >
+                              <X size={11} /> Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => saveEdit(m.id)}
+                              className="flex items-center gap-1 rounded bg-ink px-2.5 py-1 text-[12px] text-paper"
+                            >
+                              <Check size={11} /> Send
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex max-w-[85%] items-start gap-1.5">
+                          <div className="mt-1.5 flex items-center gap-0.5">
+                            <CopyButton
+                              text={m.content}
+                              label="Copy this message"
+                              className="rounded p-1 text-ink-faint opacity-0 transition
+                                         hover:text-ink focus-visible:opacity-100
+                                         group-hover:opacity-100 [&>span]:hidden"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditing(m.id);
+                                setEditDraft(m.content);
+                              }}
+                              aria-label="Edit this message"
+                              title="Edit this message"
+                              className="rounded p-1 text-ink-faint opacity-0 transition
+                                         hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                            >
+                              <Pencil size={12.5} />
+                            </button>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink px-3.5 py-2.5 text-[14.5px] leading-relaxed text-paper">
+                              {m.content}
+                            </div>
+                            {m.attachments && m.attachments.length > 0 && (
+                              <p className="mt-1 text-right text-[11.5px] text-ink-faint">
+                                {m.attachments.map((a) => a.name).join(", ")}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div key={m.id} className="turn-in group mb-8">
+                      <div>
+                        {m.content ? (
+                          <div className={m.streaming ? "caret" : undefined}>
+                            <Answer content={m.content} />
+                          </div>
+                        ) : m.stage === "writing_file" ? (
+                          <p className="flex items-center gap-1.5 text-[14px] text-ink-faint">
+                            <Dots /> Writing the file
+                          </p>
+                        ) : m.stage === "searching" ? (
+                          <p className="flex items-center gap-1.5 text-[14px] text-ink-faint">
+                            <Dots /> Searching the web
+                          </p>
+                        ) : m.streaming ? (
+                          <p className="flex items-center gap-1.5 text-[14px] text-ink-faint">
+                            <Dots /> Thinking
+                          </p>
+                        ) : null}
+                      </div>
+
+                      {m.sources && m.sources.length > 0 && (
+                        <Sources sources={m.sources} />
+                      )}
+
+                      {m.artifacts?.map((a) => (
+                        <ArtifactCard
+                          key={a.artifact_id}
+                          artifact={a}
+                          active={openArtifact?.artifact_id === a.artifact_id}
+                          onOpen={setOpenArtifact}
+                        />
+                      ))}
+
+                      {/* A cut answer that looks finished is worse than a
+                          short one: the reader takes the last half-sentence
+                          for a conclusion. */}
+                      {m.stats?.cut_off && !m.streaming && (
+                        <p className="reveal-in mt-2 text-[12px] text-signal">
+                          This answer reached its length limit and stopped
+                          here. Ask for the rest, or for a shorter version.
+                        </p>
+                      )}
+
+                      {m.truncated && m.truncated.length > 0 && (
+                        <p className="reveal-in mt-2 text-[12px] text-signal">
+                          Only part of {m.truncated.join(", ")} fit in this
+                          turn's context.
+                        </p>
+                      )}
+
+                      {m.failure && (
+                        <Notice
+                          key="notice"
+                          failure={m.failure}
+                          onRetry={
+                            m.failure.kind === "stopped"
+                              ? undefined
+                              : () => retry(m.id)
+                          }
+                        />
+                      )}
+
+                      {!m.streaming && !m.failure && m.content && (
+                        <div className="reveal-in mt-2 flex items-center gap-1">
+                          <CopyButton
+                            text={m.content}
+                            label="Copy this answer"
+                            className={ACTION}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => retry(m.id)}
+                            className={ACTION}
+                          >
+                            <RefreshCw size={12} />
+                            Try again
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ),
+                )}
+              </div>
+            </div>
+          )}
+
+          {showJump && (
+            <button
+              type="button"
+              onClick={() => scrollToBottom(true)}
+              aria-label="Jump to latest"
+              className="pop-in sticky bottom-4 left-1/2 flex size-9 -translate-x-1/2 items-center
+                         justify-center rounded-full border border-rule bg-paper
+                         text-ink shadow-sm transition hover:border-ink/30"
+            >
+              <ArrowDown size={16} />
+            </button>
+          )}
+        </div>
+
+        <Composer
+          editingFile={openArtifact?.name}
+          onStopEditingFile={() => setOpenArtifact(null)}
+          value={draft}
+          onChange={setDraft}
+          onSend={send}
+          onStop={stop}
+          streaming={streaming}
+          attachments={attachments}
+          onAttach={(a) => setAttachments((prev) => [...prev, a])}
+          onRemoveAttachment={(id) =>
+            setAttachments((prev) => prev.filter((a) => a.file_id !== id))
+          }
+        />
+      </main>
+
+      {openArtifact && (
+        <div className="hidden w-[30rem] shrink-0 lg:block xl:w-[34rem]">
+          <ArtifactPanel
+            artifact={openArtifact}
+            busy={streaming}
+            onClose={() => setOpenArtifact(null)}
+          />
+        </div>
+      )}
+
+      {/* Below the large breakpoint there is no room beside the conversation,
+          so the preview takes the screen instead of being squeezed out of
+          existence. */}
+      {openArtifact && (
+        <div className="fixed inset-0 z-40 lg:hidden">
+          <ArtifactPanel
+            artifact={openArtifact}
+            busy={streaming}
+            onClose={() => setOpenArtifact(null)}
+          />
+        </div>
+      )}
+
+      <AuthDialog
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onSignedIn={(u) => {
+          setUser(u);
+          setQuotaKey((k) => k + 1);
+        }}
+      />
+    </div>
+  );
+}

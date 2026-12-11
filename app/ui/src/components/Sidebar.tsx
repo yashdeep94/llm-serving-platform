@@ -1,0 +1,203 @@
+import { useState } from "react";
+import { Check, LogIn, LogOut, PenLine, Plus, Trash2, User as UserIcon, X } from "lucide-react";
+import type { Session } from "../lib/types";
+import type { User } from "../lib/auth";
+import { QuotaMeter } from "./QuotaMeter";
+import { ArtifactList } from "./ArtifactList";
+import type { Artifact } from "../lib/types";
+
+export function Sidebar({
+  sessions,
+  activeId,
+  quotaKey,
+  user,
+  authEnabled,
+  onSignIn,
+  onSignOut,
+  onSelect,
+  onNew,
+  onRename,
+  onDelete,
+  onClose,
+  onOpenArtifact,
+  openArtifactId,
+}: {
+  sessions: Session[];
+  activeId: string | null;
+  quotaKey: number;
+  user: User | null;
+  authEnabled: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onSelect: (id: string) => void;
+  onNew: () => void;
+  onRename: (id: string, title: string) => void;
+  onDelete: (id: string) => void;
+  onOpenArtifact: (a: Artifact) => void;
+  openArtifactId?: string;
+  onClose?: () => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+
+  const commit = () => {
+    if (editing && draft.trim()) onRename(editing, draft.trim());
+    setEditing(null);
+  };
+
+  return (
+    <div className="flex h-full flex-col border-r border-rule bg-paper-sunk/45">
+      <div className="flex items-center gap-2 px-3 pb-2 pt-3.5">
+        <button
+          type="button"
+          onClick={onNew}
+          className="flex flex-1 items-center gap-2 rounded-lg border border-rule
+                     bg-paper px-2.5 py-2 text-[13px] font-medium text-ink
+                     transition hover:border-ink/30"
+        >
+          <Plus size={14} />
+          New chat
+        </button>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close sidebar"
+            className="rounded-lg p-2 text-ink-soft hover:bg-rule/50 md:hidden"
+          >
+            <X size={16} />
+          </button>
+        )}
+      </div>
+
+      <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-1" aria-label="Conversations">
+        {sessions.length === 0 && (
+          <p className="px-2 py-3 text-[12.5px] leading-relaxed text-ink-faint">
+            Your conversations stay on this device.
+          </p>
+        )}
+        <ul>
+          {sessions.map((s) => {
+            const active = s.id === activeId;
+            return (
+              <li key={s.id}>
+                {editing === s.id ? (
+                  <div className="flex items-center gap-1 px-1.5 py-1">
+                    <input
+                      autoFocus
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commit();
+                        if (e.key === "Escape") setEditing(null);
+                      }}
+                      className="min-w-0 flex-1 rounded border border-ink/30 bg-paper
+                                 px-1.5 py-1 text-[13px] text-ink transition
+                                 focus:border-ink focus:outline-none"
+                      aria-label="Conversation name"
+                    />
+                    <button
+                      type="button"
+                      onClick={commit}
+                      aria-label="Save name"
+                      className="rounded p-1 text-ink-soft hover:text-ink"
+                    >
+                      <Check size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    className={`group flex items-center gap-1 rounded-lg px-1 transition ${
+                      active ? "bg-paper shadow-[0_0_0_1px] shadow-rule" : "hover:bg-rule/40"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelect(s.id)}
+                      aria-current={active ? "page" : undefined}
+                      className="min-w-0 flex-1 truncate px-1.5 py-2 text-left text-[13px] text-ink"
+                    >
+                      {s.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditing(s.id);
+                        setDraft(s.title);
+                      }}
+                      aria-label={`Rename ${s.title}`}
+                      className="rounded p-1 text-ink-faint opacity-0 transition
+                                 hover:text-ink focus-visible:opacity-100
+                                 group-hover:opacity-100"
+                    >
+                      <PenLine size={12.5} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDelete(s.id)}
+                      aria-label={`Delete ${s.title}`}
+                      className="mr-0.5 rounded p-1 text-ink-faint opacity-0 transition
+                                 hover:text-alarm focus-visible:opacity-100
+                                 group-hover:opacity-100"
+                    >
+                      <Trash2 size={12.5} />
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+
+      <div className="border-t border-rule">
+        <ArtifactList
+          refreshKey={quotaKey}
+          activeId={openArtifactId}
+          onOpen={onOpenArtifact}
+        />
+        <QuotaMeter refreshKey={quotaKey} />
+        {/* The account row sits BELOW the budget meter on purpose: the meter is
+            the thing that makes signing in worth doing, so it should be read
+            first. An account prompt with no stated benefit is just friction. */}
+        {authEnabled && (
+          <div className="border-t border-rule px-3 py-2.5">
+            {user ? (
+              <div className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full bg-ink text-[10px] font-medium text-paper"
+                >
+                  {user.email.slice(0, 1).toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-soft">
+                  {user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="rounded p-1 text-ink-faint transition hover:text-ink"
+                >
+                  <LogOut size={13} />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left
+                           text-[12.5px] text-ink-soft transition hover:text-ink"
+              >
+                <UserIcon size={13} />
+                <span className="flex-1">Sign in for a larger budget</span>
+                <LogIn size={13} className="text-ink-faint" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

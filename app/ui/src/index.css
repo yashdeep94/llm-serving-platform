@@ -1,0 +1,596 @@
+@import "tailwindcss";
+
+/* The static packages are imported latin-only. The variable package offers no
+   per-subset entry point, so it gets the weight-axis file -- which still drops
+   the italic and optical-size axes we never use. Non-latin subsets that remain
+   are never fetched: unicode-range keeps the browser from asking for them. */
+@import "@fontsource-variable/newsreader/wght.css";
+@import "@fontsource/ibm-plex-sans/latin-400.css";
+@import "@fontsource/ibm-plex-sans/latin-500.css";
+@import "@fontsource/ibm-plex-sans/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+
+/* ---------------------------------------------------------------------------
+   Design tokens.
+
+   One rule governs colour in this app: THE INTERFACE IS GREYSCALE UNTIL
+   CAPACITY IS CONTENDED. Amber and red are not accents and never decorate --
+   they appear when the token budget runs low, when the queue fills, or when a
+   request is shed. If the system is healthy the screen is ink on paper.
+
+   That rule is the product thesis made visual: this is a system that admits
+   it is finite. It also means a reviewer can tell the state of the service
+   from across the room without reading a number.
+--------------------------------------------------------------------------- */
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Newsreader Variable", ui-serif, Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Product surface: paper and ink. */
+  --color-paper: #fbfaf7;
+  --color-paper-sunk: #f2f1ec;
+  --color-rule: #e2e0d8;
+  --color-ink: #1a2238;
+  --color-ink-soft: #5b6478;
+  --color-ink-faint: #8a92a3;
+
+  /* Ops surface: the product surface's negative. */
+  --color-slate: #0e1116;
+  --color-slate-raised: #171c24;
+  --color-slate-rule: #262d38;
+  --color-slate-ink: #e7eaf0;
+  --color-slate-soft: #8a94a6;
+
+  /* Scarcity. Nothing else may use these. */
+  --color-signal: #b06e12;
+  --color-signal-dim: #f0e4cf;
+  --color-alarm: #a32e22;
+  --color-alarm-dim: #f5dcd8;
+
+  --color-live: #2f7d5d;
+}
+
+/* Dark mode remaps the TOKENS rather than adding a dark: variant to every
+   element. One definition here keeps the whole app in step; the alternative is
+   a component that quietly misses one and glows white on a phone at night.
+   The scarcity colours are re-tinted, never dropped -- amber still has to read
+   as amber against slate. */
+/* NOTE: these are plain custom-property overrides on :root, NOT an @theme
+   block. @theme is a build-time construct that Tailwind hoists to :root
+   regardless of any media query wrapping it -- nesting it here compiles to
+   dark values that apply unconditionally, which is exactly the bug this
+   replaced. Overriding the generated variables is the supported way to
+   re-theme at runtime. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-paper: #10141b;
+    --color-paper-sunk: #181e27;
+    --color-rule: #262d38;
+    --color-ink: #e7eaf0;
+    --color-ink-soft: #9aa3b4;
+    --color-ink-faint: #6f7889;
+    --color-signal: #e0a141;
+    --color-signal-dim: #2e2413;
+    --color-alarm: #e2705f;
+    --color-alarm-dim: #2f1a17;
+    --color-live: #4fb089;
+  }
+  .prose-answer pre {
+    border: 1px solid var(--color-rule);
+  }
+  .prose-answer code {
+    background: #222a35;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Digits in live readouts must not reflow while they tick. */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* ...but not on text fields.
+   `:focus-visible` always matches a text-entry field, however focus arrived,
+   because the spec treats anything that takes typing as always needing the
+   cue. For a button that rule is right -- a ring is the only sign it has
+   focus. For these it is wrong twice over: a caret is already blinking in
+   them, and every one of them sits in a container that changes on focus. The
+   ring was a hard square drawn 2px outside a rounded box, which is the
+   artefact you see on click.
+
+   Each field below is covered by its container: the composer and the message
+   editor by `focus-within:border-ink/35`, the rename box and the sign-in
+   fields by their own `focus:border-ink/35`. Keyboard users lose nothing. */
+input[type="text"]:focus-visible,
+input[type="email"]:focus-visible,
+input[type="password"]:focus-visible,
+input[type="search"]:focus-visible,
+input:not([type]):focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+.ops :focus-visible {
+  outline-color: var(--color-slate-ink);
+}
+
+/* ---------------------------------------------------------------------------
+   Model output is the only long-form reading surface in the app, so it gets a
+   serif and generous leading. Chrome stays sans. This is the single typographic
+   decision that most separates reading an answer from operating an interface.
+--------------------------------------------------------------------------- */
+.prose-answer {
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  font-optical-sizing: auto;
+}
+.prose-answer > * + * {
+  margin-top: 0.9em;
+}
+.prose-answer h1,
+.prose-answer h2,
+.prose-answer h3 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.prose-answer h1 {
+  font-size: 1.3rem;
+}
+.prose-answer h2 {
+  font-size: 1.15rem;
+}
+.prose-answer h3 {
+  font-size: 1rem;
+}
+.prose-answer ul,
+.prose-answer ol {
+  padding-left: 1.3em;
+}
+.prose-answer ul {
+  list-style: disc;
+}
+.prose-answer ol {
+  list-style: decimal;
+}
+.prose-answer li + li {
+  margin-top: 0.3em;
+}
+.prose-answer a {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-answer strong {
+  font-weight: 600;
+}
+.prose-answer blockquote {
+  border-left: 2px solid var(--color-rule);
+  padding-left: 1em;
+  color: var(--color-ink-soft);
+}
+.prose-answer table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+}
+.prose-answer th,
+.prose-answer td {
+  border-bottom: 1px solid var(--color-rule);
+  padding: 0.45em 0.6em;
+  text-align: left;
+}
+.prose-answer th {
+  font-weight: 600;
+}
+.prose-answer code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--color-paper-sunk);
+  padding: 0.12em 0.34em;
+  border-radius: 3px;
+}
+.prose-answer pre {
+  background: var(--color-slate);
+  color: var(--color-slate-ink);
+  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  font-size: 0.82rem;
+  line-height: 1.6;
+}
+.prose-answer pre code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+/* Syntax highlighting, tuned to the ink palette rather than a stock theme. */
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal {
+  color: #c3a0ff;
+}
+.hljs-string,
+.hljs-attr {
+  color: #9bd4a6;
+}
+.hljs-number,
+.hljs-built_in {
+  color: #e8b07a;
+}
+.hljs-comment {
+  color: #6b748a;
+  font-style: italic;
+}
+.hljs-title,
+.hljs-function .hljs-title {
+  color: #8cc2ff;
+}
+
+/* The cursor that trails a streaming answer. It is the only idle motion in the
+   app, and it exists to answer one question -- "is it still working?" */
+@keyframes caret {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  55%,
+  100% {
+    opacity: 0.15;
+  }
+}
+.caret::after {
+  content: "";
+  display: inline-block;
+  width: 0.46em;
+  height: 1.05em;
+  margin-left: 0.1em;
+  vertical-align: -0.17em;
+  background: var(--color-ink);
+  animation: caret 1.1s steps(1, end) infinite;
+}
+
+/* ---------------------------------------------------------------------------
+   Diagrams.
+
+   A mermaid fence renders to an SVG that mermaid has already coloured from
+   the design tokens (see Diagram.tsx), so there is nothing to recolour here --
+   only to size, centre and give the same quiet frame every other block gets.
+--------------------------------------------------------------------------- */
+.diagram {
+  position: relative;
+  margin: 1.25rem 0;
+  padding: 0.6rem 0.6rem 0.45rem;
+  border: 1px solid var(--color-rule);
+  border-radius: 0.75rem;
+  background: var(--color-paper-sunk);
+}
+/* The window onto the drawing. Fixed height so a tall diagram does not push
+   the rest of the answer off the screen -- what it gains instead is the
+   ability to be moved around inside the frame. */
+.diagram-frame {
+  position: relative;
+  overflow: hidden;
+  height: 22rem;
+  border-radius: 0.5rem;
+  touch-action: none;
+  outline: none;
+}
+.diagram-frame:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-ink);
+}
+.diagram-frame-full {
+  height: min(78vh, 56rem);
+}
+/* Centred, then translated and scaled. Transform origin is the centre so the
+   zoom buttons push in on what the reader is already looking at. */
+.diagram-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  will-change: transform;
+}
+.diagram-stage svg {
+  display: block;
+  flex: none;
+  max-width: none;
+}
+.diagram-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.4rem 0.15rem 0;
+}
+.diagram-bar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.6rem;
+  min-width: 1.6rem;
+  border-radius: 0.375rem;
+  color: var(--color-ink-soft);
+  transition: background 140ms ease, color 140ms ease;
+}
+.diagram-bar button:hover {
+  background: var(--color-rule);
+  color: var(--color-ink);
+}
+.diagram-zoom {
+  padding: 0 0.3rem;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.diagram-hint {
+  margin-left: auto;
+  padding-right: 0.25rem;
+  font-size: 11px;
+  color: var(--color-ink-faint);
+}
+/* Shown on hover and whenever the keyboard is in play, so it is discoverable
+   without sitting on top of the drawing permanently. */
+.diagram-expand {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.55rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--color-rule);
+  border-radius: 0.375rem;
+  background: var(--color-paper);
+  color: var(--color-ink-soft);
+  opacity: 0;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+.diagram:hover .diagram-expand,
+.diagram-expand:focus-visible {
+  opacity: 1;
+}
+.diagram-expand:hover {
+  color: var(--color-ink);
+}
+.diagram-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: color-mix(in srgb, var(--color-ink) 45%, transparent);
+  backdrop-filter: blur(2px);
+}
+.diagram-overlay-panel {
+  position: relative;
+  width: min(96vw, 84rem);
+  padding: 0.75rem 0.75rem 0.5rem;
+  border: 1px solid var(--color-rule);
+  border-radius: 0.9rem;
+  background: var(--color-paper-sunk);
+  box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.45);
+}
+.diagram-close {
+  position: absolute;
+  top: 0.7rem;
+  right: 0.7rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 1px solid var(--color-rule);
+  border-radius: 0.4rem;
+  background: var(--color-paper);
+  color: var(--color-ink-soft);
+}
+.diagram-close:hover {
+  color: var(--color-ink);
+}
+.diagram figcaption {
+  margin-top: 0.7rem;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--color-ink-faint);
+}
+/* While the source is still arriving it is shown as code, so it needs to sit
+   flush inside the frame rather than draw a second box inside the first. */
+.diagram-pending pre {
+  margin: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  opacity: 0.75;
+}
+.diagram-frame {
+  animation: settle 260ms ease-out both;
+}
+
+/* ---------------------------------------------------------------------------
+   Motion.
+
+   The same rule that governs colour governs movement: THE INTERFACE IS STILL
+   UNTIL SOMETHING IS HAPPENING. Nothing here animates on load, nothing drifts
+   on scroll, and nothing eases just to look expensive. Every animation below
+   marks a real event -- a turn arriving, a slot being waited on, a panel the
+   reader opened -- so motion in this app always means something changed.
+
+   Durations are short on purpose. 160-260ms reads as responsive; past about
+   300ms the interface starts to feel like it is negotiating with you.
+--------------------------------------------------------------------------- */
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A turn landing. Applied once, when the message mounts -- never on update,
+   or every token would restart it. */
+.turn-in {
+  animation: settle 200ms ease-out both;
+}
+
+/* Things that appear after the answer they belong to: citations, a shed
+   notice, the retry affordance. Slightly slower, because they arrive while
+   the reader is already looking elsewhere on the block. */
+.reveal-in {
+  animation: settle 260ms ease-out both;
+}
+
+/* Waiting for the first token.
+   Three dots carrying a wave, which is the one piece of idle motion the app
+   allows besides the caret -- and for the same reason: it is the only
+   evidence that a request which has not produced output yet is still alive.
+   It stops the moment the first token lands. */
+@keyframes think {
+  0%,
+  70%,
+  100% {
+    opacity: 0.22;
+    transform: translateY(0);
+  }
+  35% {
+    opacity: 0.9;
+    transform: translateY(-2.5px);
+  }
+}
+.thinking-dot {
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: think 1.25s ease-in-out infinite;
+}
+.thinking-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.thinking-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+/* The mobile conversation panel, which the reader opened deliberately -- so
+   it moves, rather than teleporting, to show where it came from. */
+@keyframes slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.panel-in {
+  animation: slide-in-left 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.scrim-in {
+  animation: fade-in 220ms ease-out both;
+}
+
+/* The sign-in dialog. Comes forward slightly rather than up, so it reads as
+   stepping in front of the app instead of sliding in from its edge. */
+@keyframes lift-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.dialog-in {
+  animation: lift-in 190ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+/* The jump-to-latest button, which appears only once the reader has scrolled
+   away from the stream. */
+.pop-in {
+  animation: lift-in 180ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+/* The budget meter should slide between values. A bar that jumps reads as a
+   glitch; a bar that moves reads as a measurement. */
+.meter-fill {
+  transition: width 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 300ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret::after {
+    animation: none;
+    opacity: 0.5;
+  }
+  /* Everything above is an entrance or a loop, and none of it carries
+     information that the final state does not. So it is all switched off
+     rather than shortened -- the app simply arrives already settled. */
+  .turn-in,
+  .reveal-in,
+  .panel-in,
+  .scrim-in,
+  .dialog-in,
+  .pop-in,
+  .diagram-frame {
+    animation: none !important;
+  }
+  .thinking-dot {
+    animation: none;
+    opacity: 0.5;
+  }
+  /* `transition: none`, NOT the usual `transition-duration: 0.01ms`.
+     The 0.01ms trick exists so transitionend still fires; nothing in this app
+     listens for it, and the near-zero duration is actively harmful: with a
+     transition live on every element, mermaid measures its labels mid-
+     transition and lays a seven-node flowchart out across 4690px instead of
+     744px. A reader with Reduce Motion on got diagrams scaled to 17% and
+     unreadable. Measured both ways before changing it. */
+  * {
+    transition: none !important;
+  }
+}
