@@ -1,0 +1,566 @@
+"""Smoke test for the gateway: real Lua against fakeredis, fake vLLM upstream.
+
+Covers the two features the class stack left as gaps -- the token bucket and
+admission control -- plus the vLLM conversion, without needing a GPU, a Redis
+server or Docker. Everything runs in-process: the limiter's Lua scripts execute
+for real against fakeredis, and a fake vLLM upstream is mounted over an ASGI
+transport.
+
+    python3 -m venv .venv && . .venv/bin/activate
+    pip install -r ../services/gateway/requirements.txt "fakeredis[lua]"
+    python test_gateway.py
+
+Exits non-zero if anything fails, so it can gate a deploy.
+
+It has already earned its keep once: it caught the rate limiter running BEFORE
+the output-budget check, which let one request with max_tokens=99999 drain a
+caller's entire bucket and lock them out. See the ordering note in main.py.
+"""
+import asyncio
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "services", "gateway"))
+
+os.environ["REDIS_URL"] = "redis://localhost:6379"
+os.environ["EMIT_METRICS"] = "false"
+os.environ["MAX_NUM_SEQS"] = "2"          # tiny, so admission is reachable
+os.environ["QUEUE_DEPTH_MAX"] = "1"       # max_inflight = 3
+os.environ["MAX_OUTPUT_TOKENS"] = "2048"
+os.environ["ANON_REFILL_TPS"] = "100"
+os.environ["ANON_BURST_TOKENS"] = "1000"
+
+import io
+
+import fakeredis.aioredis
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse, StreamingResponse
+
+import limits
+import main
+
+PASS, FAIL = [], []
+
+
+def check(name, cond, detail=""):
+    (PASS if cond else FAIL).append(name)
+    print(("  PASS  " if cond else "  FAIL  ") + name + (("  -- " + str(detail)) if detail and not cond else ""))
+
+
+# ---------------------------------------------------------------- fake vLLM
+upstream = FastAPI()
+HOLD = {"seconds": 0.0}
+NTOK = {"n": 5}
+
+
+@upstream.get("/metrics")
+async def metrics():
+    return PlainTextResponse(
+        'vllm:num_requests_running{model_name="qwen3-14b-awq"} 2.0\n'
+        'vllm:num_requests_waiting{model_name="qwen3-14b-awq"} 7.0\n'
+        'vllm:gpu_cache_usage_perc{model_name="qwen3-14b-awq"} 0.42\n'
+        'vllm:num_preemptions_total{model_name="qwen3-14b-awq"} 3.0\n'
+        "llamacpp:requests_processing 99.0\n"
+    )
+
+
+@upstream.post("/v1/chat/completions")
+async def completions(request: Request):
+    body = await request.json()
+    if body.get("model") != "qwen3-14b-awq":
+        return PlainTextResponse("model not found", status_code=404)
+
+    async def gen():
+        if HOLD["seconds"]:
+            await asyncio.sleep(HOLD["seconds"])
+        for i in range(NTOK["n"]):
+            yield "data: " + json.dumps(
+                {"choices": [{"delta": {"content": "tok%d " % i}}]}) + "\n\n"
+        if body.get("stream_options", {}).get("include_usage"):
+            # vLLM's final usage-only chunk: empty choices
+            yield "data: " + json.dumps(
+                {"choices": [], "usage": {"completion_tokens": 123}}) + "\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+async def run():
+    # wire fakeredis into the limiter, re-registering the real Lua
+    fr = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    main.limiter.redis = fr
+    main.limiter._take = fr.register_script(limits.TAKE_LUA)
+    main.limiter._give_back = fr.register_script(limits.GIVE_BACK_LUA)
+    main.limiter._acquire = fr.register_script(limits.ACQUIRE_LUA)
+    main.rate_limiter = main.TokenBucketRateLimiter()
+
+    main.client = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=upstream), base_url="http://up")
+    main.INFERENCE_URL = "http://up"
+
+    gw = httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=main.app), base_url="http://gw",
+        headers={"x-forwarded-for": "10.0.0.1, 203.0.113.9"})
+
+    print("\n=== 1. happy path, non-streaming ===")
+    r = await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": "hi"}],
+                                        "max_tokens": 50})
+    body = r.json()
+    check("200 OK", r.status_code == 200, r.text[:200])
+    check("text assembled", body.get("text", "").startswith("tok0 "), body)
+    check("exact token count from vLLM usage chunk (123, not 5)",
+          body.get("output_tokens") == 123, body.get("output_tokens"))
+    check("lease released after completion", await main.limiter.inflight() == 0)
+
+    print("\n=== 2. streaming ===")
+    async with gw.stream("POST", "/v1/chat",
+                         json={"messages": [{"role": "user", "content": "hi"}],
+                               "max_tokens": 50, "stream": True}) as resp:
+        chunks = [l async for l in resp.aiter_lines() if l.startswith("data: ")]
+    kinds = [json.loads(c[6:])["type"] for c in chunks]
+    check("stream yields deltas then done",
+          kinds.count("delta") == 5 and kinds[-1] == "done", kinds)
+    check("lease released after stream closed", await main.limiter.inflight() == 0)
+
+    print("\n=== 3. output budget ===")
+    r = await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": "hi"}],
+                                        "max_tokens": 99999})
+    check("oversized max_tokens -> 400", r.status_code == 400, r.status_code)
+    check("names the limit", r.json().get("limit") == 2048, r.json())
+
+    print("\n=== 4. token bucket (burst 1000, refill 100/s) ===")
+    await fr.flushall()
+    # Each request reserves 400 but is charged only the 123 actually generated,
+    # so draining a 1000-token burst takes ~8 requests, not 3.
+    codes = []
+    for _ in range(12):
+        rr = await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": "x"}],
+                                             "max_tokens": 400})
+        codes.append(rr.status_code)
+    check("bucket eventually 429s a flooding client", 429 in codes, codes)
+    check("refunds keep the first few flowing (not 429 immediately)",
+          codes[0] == 200 and codes[3] == 200, codes)
+    rr = await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": "x"}],
+                                         "max_tokens": 400})
+    check("429 carries Retry-After", rr.status_code != 429 or "retry-after" in
+          {k.lower() for k in rr.headers}, dict(rr.headers))
+    if rr.status_code == 429:
+        check("429 reason is rate_limited (not capacity)",
+              rr.json().get("error") == "rate_limited", rr.json())
+
+    print("\n=== 5. refund: unused tokens come back ===")
+    await fr.flushall()
+    before = await fr.hget("bucket:ip:203.0.113.9", "tokens")
+    await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": "x"}],
+                                    "max_tokens": 900})
+    after = float(await fr.hget("bucket:ip:203.0.113.9", "tokens"))
+    # reserved 900, used 123 -> ~777 refunded, so balance should be near 1000-123
+    check("charged actual (123), not reserved (900)", after > 700,
+          "balance=%.1f" % after)
+
+    print("\n=== 6. admission control (max_inflight = 2 + 1 = 3) ===")
+    await fr.flushall()
+    HOLD["seconds"] = 1.5
+    tasks = [asyncio.create_task(gw.post(
+        "/v1/chat", json={"messages": [{"role": "user", "content": "x"}],
+                          "max_tokens": 10})) for _ in range(6)]
+    results = await asyncio.gather(*tasks)
+    HOLD["seconds"] = 0.0
+    codes = [r.status_code for r in results]
+    shed = [r for r in results if r.status_code == 429]
+    check("max_inflight is 3", main.limiter.max_inflight == 3, main.limiter.max_inflight)
+    check("6 concurrent -> some shed with 429", len(shed) > 0, codes)
+    check("exactly 3 admitted", codes.count(200) == 3, codes)
+    if shed:
+        j = shed[0].json()
+        check("shed reason is at_capacity (not rate_limited)",
+              j.get("error") == "at_capacity", j)
+        check("shed carries Retry-After",
+              "retry-after" in {k.lower() for k in shed[0].headers})
+    check("all leases released afterwards", await main.limiter.inflight() == 0,
+          await main.limiter.inflight())
+
+    print("\n=== 7. client disconnect mid-stream releases the lease ===")
+    await fr.flushall()
+    NTOK["n"] = 50
+    HOLD["seconds"] = 0.0
+    try:
+        async with gw.stream("POST", "/v1/chat",
+                             json={"messages": [{"role": "user", "content": "x"}],
+                                   "max_tokens": 100, "stream": True}) as resp:
+            async for _ in resp.aiter_lines():
+                break  # walk away after the first line
+    except Exception:
+        pass
+    await asyncio.sleep(0.2)
+    check("abandoned stream does not leak capacity",
+          await main.limiter.inflight() == 0, await main.limiter.inflight())
+    NTOK["n"] = 5
+
+    print("\n=== 8. /debug/slots rebuilt from vLLM /metrics ===")
+    r = await gw.get("/debug/slots")
+    j = r.json()
+    check("200 OK", r.status_code == 200, r.text[:200])
+    check("running parsed from labelled series", j.get("running") == 2, j)
+    check("waiting parsed", j.get("waiting") == 7, j)
+    check("capacity = MAX_NUM_SEQS", j.get("capacity") == 2, j)
+    check("kv cache usage surfaced", j.get("kv_cache_usage") == 0.42, j)
+
+    print("\n=== 9. prometheus parsing ignores llamacpp: lines ===")
+    prom = main.parse_prometheus(
+        'vllm:num_requests_running{model_name="m"} 2.0\nllamacpp:requests_processing 99.0\n')
+    check("only vllm: names matched", list(prom) == ["vllm:num_requests_running"], prom)
+
+    print("\n=== 10. identity uses LAST x-forwarded-for entry ===")
+    class FakeReq:
+        headers = {"x-forwarded-for": "1.2.3.4, 5.6.7.8, 203.0.113.9"}
+        client = None
+        class state: pass
+    ident, authed = limits.client_identity(FakeReq())
+    check("takes ALB-appended last hop, not spoofable first",
+          ident == "203.0.113.9" and not authed, ident)
+
+    print("\n=== 11. fail-open when Redis is down ===")
+    broken = limits.Limiter(redis_url="", max_inflight=3, lease_ttl_s=10)
+    ok, _, _ = await broken.charge("ip", False, 100)
+    g, _, _ = await broken.acquire()
+    check("no Redis -> charge allows", ok)
+    check("no Redis -> admission allows", g)
+    check("no Redis -> limiter reports unbacked", not broken.backed)
+
+    print("\n=== 12. Chain of Responsibility: unwind refunds on rejection ===")
+    await fr.flushall()
+    # Fill admission to the bound with held requests, then send one more. The
+    # rate limiter charges it BEFORE admission refuses it, so without the
+    # chain's unwind that reservation would be lost forever -- capacity leaking
+    # out of a caller's budget every time the system is busy.
+    HOLD["seconds"] = 1.5
+    held = [asyncio.create_task(gw.post(
+        "/v1/chat", json={"messages": [{"role": "user", "content": "x"}],
+                          "max_tokens": 10})) for _ in range(3)]
+    await asyncio.sleep(0.3)
+    before = float(await fr.hget("bucket:ip:203.0.113.9", "tokens") or 0)
+    shed = await gw.post("/v1/chat",
+                         json={"messages": [{"role": "user", "content": "x"}],
+                               "max_tokens": 300})
+    after = float(await fr.hget("bucket:ip:203.0.113.9", "tokens") or 0)
+    await asyncio.gather(*held)
+    HOLD["seconds"] = 0.0
+    check("shed at capacity", shed.status_code == 429, shed.status_code)
+    check("rejected request's 300-token reservation was refunded",
+          after >= before - 1, "before=%.0f after=%.0f" % (before, after))
+
+    print("\n=== 13. incremental output scanner ===")
+    f = main.KeywordSafetyFilter("BLUEFALCON42", check_outputs=True)
+    sc = f.new_scan()
+    split = any(sc.feed(c) for c in ["the code is BLUE", "FALCON42 done"])
+    check("catches a secret split across chunks", split)
+    sc2 = f.new_scan()
+    check("no false positive on the same words apart",
+          not any(sc2.feed(c) for c in ["blue ", "falcon ", "42 ", "text"]))
+    sc3 = main.NoopSafetyFilter().new_scan()
+    check("noop filter scans nothing", sc3.feed("BLUEFALCON42") is None)
+
+    print("\n=== 14. auth is additive, never a gate ===")
+    r = await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": "x"}],
+                                        "max_tokens": 10})
+    check("anonymous /v1/chat still 200 (the Artillery guarantee)",
+          r.status_code == 200, r.status_code)
+    r = await gw.post("/v1/chat",
+                      headers={"authorization": "Bearer garbage.token.here"},
+                      json={"messages": [{"role": "user", "content": "x"}],
+                            "max_tokens": 10})
+    check("an invalid token is ignored, not rejected", r.status_code == 200,
+          r.status_code)
+
+    print("\n=== 15. input budget: prefill is bounded and priced ===")
+    await fr.flushall()
+    # A prompt far past the per-request input budget. Rejected at the gateway
+    # for free, rather than at the engine after taking a sequence slot.
+    huge = "x" * (main.MAX_INPUT_TOKENS * 4 + 10_000)
+    r = await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": huge}],
+                                        "max_tokens": 1})
+    check("oversized prompt -> 413, not 200", r.status_code == 413, r.status_code)
+    check("413 names the limit", r.json().get("limit") == main.MAX_INPUT_TOKENS,
+          r.json())
+
+    # The cheap-to-buy / expensive-to-serve request: max_tokens=1 with a large
+    # prompt. Before input was priced this cost ONE token from a 1000-token
+    # bucket, so the limiter could not see the only expensive thing about it.
+    await fr.flushall()
+    big = "y" * 1600                       # ~400 tokens
+    before = (await main.limiter.peek("1.2.3.4", False))["balance"]
+    r = await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": big}],
+                                        "max_tokens": 1},
+                      headers={"x-forwarded-for": "1.2.3.4"})
+    after = (await main.limiter.peek("1.2.3.4", False))["balance"]
+    check("200 (fits the budget)", r.status_code == 200, r.status_code)
+    check("a big prompt with max_tokens=1 is NOT free at the bucket",
+          (before - after) >= 390, "charged %s, expected ~400" % (before - after))
+
+    # Settlement: the prompt half is kept, the unused OUTPUT half comes back.
+    # prompt ~400 + max_tokens 500 reserved = ~900; engine emits 123; so the
+    # caller should end up charged ~523, not 900 (never refunded) and not 123
+    # (prefill given away free).
+    await fr.flushall()
+    before = (await main.limiter.peek("5.6.7.8", False))["balance"]
+    r = await gw.post("/v1/chat", json={"messages": [{"role": "user", "content": big}],
+                                        "max_tokens": 500},
+                      headers={"x-forwarded-for": "5.6.7.8"})
+    after = (await main.limiter.peek("5.6.7.8", False))["balance"]
+    charged = before - after
+    check("settles to prompt + ACTUAL output, not prompt + max_tokens",
+          500 <= charged <= 560, "charged %s (expected ~523)" % charged)
+
+    print("\n=== 16. generated files ===")
+    import artifacts as A
+
+    # The gate: a file appears only when the user asked for one.
+    check("explicit request is detected",
+          A.wants_file([{"role": "user", "content": "give me a pdf of the plan"}]))
+    check("an ordinary question is not a file request",
+          not A.wants_file([{"role": "user", "content": "what is a pdf?"}]))
+    check("asking how to write code is not a file request",
+          not A.wants_file([{"role": "user",
+                             "content": "how do I write a python script?"}]))
+
+    # The fence is pulled out of the prose, not shown in it.
+    answer = ('Here it is.\n\n```file name="p.md"\n# Plan\nbody\n```\n\nDone.')
+    visible, specs = A.extract(answer)
+    check("file block removed from the visible answer",
+          "# Plan" not in visible and "```" not in visible, visible)
+    check("spec extracted", len(specs) == 1 and specs[0]["ext"] == ".md", specs)
+
+    # Streaming must never leak the document into the chat.
+    for size in (1, 5, 40):
+        sp = A.StreamSplitter()
+        seen = "".join(sp.feed(answer[i:i + size])
+                       for i in range(0, len(answer), size)) + sp.finish()
+        if "# Plan" in seen or "```" in seen:
+            break
+    else:
+        size = None
+    check("stream suppresses the file at every chunk size", size is None)
+
+    # ...and leaves ordinary answers byte-identical.
+    plain = "Normal answer with ```python\nx = 1\n``` in it.\n"
+    sp = A.StreamSplitter()
+    out = "".join(sp.feed(plain[i:i + 3]) for i in range(0, len(plain), 3)) + sp.finish()
+    check("ordinary answers pass through untouched", out == plain, repr(out))
+
+    # Salvage: the model ignored the protocol but the user still asked.
+    msgs = [{"role": "user", "content": "give me a docx runbook for rollbacks"}]
+    salvaged = A.salvage("Sure.\n\n```markdown\n# Runbook\nstep\n```\n", msgs)
+    check("a non-conforming reply still yields a file",
+          len(salvaged) == 1 and salvaged[0]["ext"] == ".docx", salvaged)
+
+    # Builders produce real files.
+    built = A.build_all([
+        {"name": "a.docx", "ext": ".docx", "body": "# T\n\npara\n\n- one\n- two"},
+        {"name": "b.xlsx", "ext": ".xlsx", "body": "h1,h2\n1,2"},
+        {"name": "c.pdf", "ext": ".pdf", "body": "# T\n\npara"},
+    ])
+    check("docx is a real OOXML package",
+          built[0]["data"][:2] == b"PK", built[0].get("error"))
+    check("xlsx is a real OOXML package",
+          built[1]["data"][:2] == b"PK", built[1].get("error"))
+    check("pdf is a real PDF", built[2]["data"][:5] == b"%PDF-", built[2].get("error"))
+    check("several files are also bundled", A.bundle(built) is not None)
+
+    # Spreadsheet formula injection -- the payload must become text.
+    csv_out = A.CsvBuilder().build('a,b\n=HYPERLINK("http://x"),ok', "t").decode()
+    check("a formula is neutralised in csv", "'=HYPERLINK" in csv_out, csv_out)
+    check("xlsx neutralises it too",
+          A.defuse_cell("=cmd|'/c calc'!A1").startswith("'"))
+
+    # Types that must never be served with a type a browser will execute.
+    check("svg is relabelled for download",
+          A.download_mime("x.svg", "image/svg+xml") == "application/octet-stream")
+    check("html is relabelled for download",
+          A.download_mime("x.html", "text/html") == "application/octet-stream")
+    check("pdf keeps its real type",
+          A.download_mime("x.pdf", "application/pdf") == "application/pdf")
+
+    # Filenames reach a header and a Downloads folder.
+    # The whole path is discarded, not escaped: what reaches the header and
+    # the user's Downloads folder is a bare name.
+    for attempt in ("../../etc/passwd", "..\\..\\windows\\system32\\a.txt",
+                    "/abs/path/x.md"):
+        got = A.safe_name(attempt)
+        if "/" in got or "\\" in got or got.startswith("."):
+            break
+    else:
+        attempt = None
+    check("no filename can carry a path", attempt is None, attempt)
+    check("quotes cannot be injected into the header",
+          '"' not in A.safe_name('a".docx'))
+
+    # A document can CONTAIN a fence. Reading the inner one as the end of the
+    # file truncated the document and spilled the rest into the chat -- and
+    # only when a chunk boundary fell inside "```mermaid", which is why it
+    # looked intermittent.
+    nested = (
+        "Here is the file.\n\n"
+        '```file name="path.md"\n'
+        "# Request path\n\nSteps first.\n\n"
+        "```mermaid\ngraph TD\n    A[User] --> B{Check}\n```\n\n"
+        "That is the flow.\n"
+        "```\n\nDone."
+    )
+    cleaned, specs = A.extract(nested)
+    check("a nested fence does not end the file",
+          len(specs) == 1 and "That is the flow." in specs[0]["body"],
+          repr(specs[0]["body"][-40:]) if specs else "no spec")
+    check("the diagram stays in the file",
+          bool(specs) and "```mermaid" in specs[0]["body"])
+    check("and none of it reaches the chat",
+          "graph TD" not in cleaned and "Steps first" not in cleaned,
+          repr(cleaned))
+
+    leaked = None
+    for size in (1, 2, 3, 4, 7, 11, 40, 500):
+        sp = A.StreamSplitter(greedy=True)
+        seen = "".join(sp.feed(nested[i:i + size])
+                       for i in range(0, len(nested), size)) + sp.finish()
+        if "graph TD" in seen or "Steps first" in seen:
+            leaked = size
+            break
+    check("no chunk size leaks the document into the stream",
+          leaked is None, "leaked at chunk size %s" % leaked)
+
+    check("binary formats are told not to use mermaid",
+          "mermaid block works in .md and .html only" in A.instructions())
+
+    print("\n=== 17. slide decks ===")
+    check("a deck is recognised as a file request",
+          A.wants_file([{"role": "user",
+                         "content": "make me a powerpoint about retries"}]))
+    check("so is 'slide deck'",
+          A.wants_file([{"role": "user",
+                         "content": "give me a slide deck on caching"}]))
+    # "presentation layer" is an OSI layer, not a request for a deck.
+    check("the presentation LAYER is not a deck",
+          not A.wants_file([{"role": "user",
+                             "content": "write a presentation layer in Go"}]))
+    check("a deck request picks .pptx",
+          A.requested_ext([{"role": "user",
+                            "content": "build me a deck on admission control"}])
+          == ".pptx")
+    # Format words beat shape words: "pdf presentation" is a PDF.
+    check("an explicit format still wins",
+          A.requested_ext([{"role": "user",
+                            "content": "a pdf presentation of the runbook"}])
+          == ".pdf")
+
+    deck = A.build_all([{
+        "name": "d.pptx", "ext": ".pptx",
+        "body": ("# Admission Control\n\n## Why we shed\n- queues time out\n"
+                 "- shedding keeps p50 honest\n\n| Knob | Value |\n| --- | --- |\n"
+                 "| seqs | 4 |\n"),
+    }])[0]
+    check("pptx is a real OOXML package",
+          deck.get("data", b"")[:4] == b"PK\x03\x04" and "error" not in deck,
+          deck.get("error", ""))
+    if "data" in deck:
+        from pptx import Presentation
+        prs = Presentation(io.BytesIO(deck["data"]))
+        titles = [sl.shapes.title.text for sl in prs.slides if sl.shapes.title]
+        has_table = any(sh.has_table for sl in prs.slides for sh in sl.shapes)
+        check("headings became slides", "Why we shed" in titles, titles)
+        check("a markdown table became a real table", has_table)
+
+    # A word count is not a file format. Found by asking for a 3000-word
+    # essay and getting a .docx back.
+    check("a word COUNT is not a Word document",
+          not A.wants_file([{"role": "user",
+                             "content": "write an exhaustive 3000-word essay "
+                                        "on consensus protocols"}]))
+    check("but a Word document still is",
+          A.wants_file([{"role": "user",
+                         "content": "make me a word document about retries"}]))
+
+    # Uploads of the formats this gateway can also write. A product that
+    # hands you a deck and cannot read one back is asking you to retype it.
+    for ext, body in ((".docx", "# Runbook\n\n- Freeze the pipeline\n"),
+                      (".xlsx", "Step,Budget\nFreeze,2 min"),
+                      (".pptx", "# Deck\n\n## Why\n- because\n")):
+        rec = A.build_all([{"name": "t" + ext, "ext": ext, "body": body}])[0]
+        if "data" not in rec:
+            check("%s round-trips through upload" % ext, False, rec.get("error"))
+            continue
+        import tools as T0
+        back = T0.extract_text("t" + ext, rec["data"])
+        check("%s round-trips through upload" % ext,
+              len(back.strip()) > 5, repr(back[:80]))
+    try:
+        import tools as T0
+        T0.extract_text("payload.exe", b"MZ\x90")
+        check("an executable is still refused", False, "accepted")
+    except Exception as exc:
+        check("an executable is still refused",
+              getattr(exc, "status", None) == 400, str(exc))
+
+    print("\n=== 18. the operations console is not public ===")
+    # The deployment switch is necessary but no longer sufficient: with auth
+    # on and no admin listed, an anonymous visitor must be told nothing and
+    # shown nothing.
+    main.EXPOSE_DEBUG, main.AUTH_MODE, main.OPS_ADMINS = True, "dev", set()
+    r = await gw.get("/v1/capabilities")
+    check("capabilities hides ops from a stranger", r.json()["ops"] is False,
+          r.text)
+    r = await gw.get("/debug/slots")
+    check("/debug/slots 404s for a stranger", r.status_code == 404, r.status_code)
+    r = await gw.get("/debug/config")
+    check("/debug/config 404s for a stranger", r.status_code == 404, r.status_code)
+
+    # With no identities at all there is nobody to check, so the old switch
+    # stands alone.
+    main.AUTH_MODE = "off"
+    r = await gw.get("/v1/capabilities")
+    check("with auth off the deployment switch still governs",
+          r.json()["ops"] is True, r.text)
+    main.EXPOSE_DEBUG = False
+    r = await gw.get("/v1/capabilities")
+    check("and off means off", r.json()["ops"] is False, r.text)
+    main.EXPOSE_DEBUG, main.AUTH_MODE = True, "dev"
+
+    print("\n=== 19. deciding when to search ===")
+    import tools as T
+    check("chit-chat never reaches the router", T.router_skip("hi", False, False))
+    check("an attached document is the material",
+          T.router_skip("what does this say about retries?", True, False))
+    check("editing an artifact is not a research turn",
+          T.router_skip("add a total row", False, True))
+    check("a real question does reach the router",
+          not T.router_skip("what is the latest vLLM release?", False, False))
+    check("NONE means no search", T.clean_query("NONE") == "")
+    check("prose means no search",
+          T.clean_query("I would need to search the web for that") == "")
+    check("a query survives",
+          T.clean_query('"latest vLLM release notes"') == "latest vLLM release notes")
+    check("a query is capped at 12 words",
+          len(T.clean_query(" ".join(["w"] * 40)).split()) == 12)
+    # A failing engine must mean "no search", never a failed turn.
+    async def dead(*a, **k):
+        raise RuntimeError("engine down")
+    bad = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda req: httpx.Response(503)), base_url="http://x")
+    q = await T.route_search(bad, "http://x", "m",
+                             [{"role": "user", "content": "what is new"}], "what is new")
+    check("a router failure is silent and means no search", q == "", q)
+    await bad.aclose()
+
+    await gw.aclose()
+    await main.client.aclose()
+
+    print("\n" + "=" * 60)
+    print("PASS %d   FAIL %d" % (len(PASS), len(FAIL)))
+    if FAIL:
+        print("failed: " + ", ".join(FAIL))
+    return 1 if FAIL else 0
+
+
+sys.exit(asyncio.run(run()))
