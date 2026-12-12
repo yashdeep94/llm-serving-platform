@@ -117,6 +117,14 @@ MAX_NUM_SEQS = int(os.environ.get("MAX_NUM_SEQS", "32"))
 NATIVE_TOOLS = os.environ.get("NATIVE_TOOLS", "off").lower() == "on"
 # ADDED: must match --served-model-name on the inference container.
 SERVED_MODEL_NAME = os.environ.get("SERVED_MODEL_NAME", "qwen3-14b-awq")
+
+# What a PERSON should be shown, as distinct from what the engine routes on.
+# SERVED_MODEL_NAME has to match vLLM's --served-model-name exactly or the
+# completion 404s, so it is a routing identifier and reads like one. The UI
+# had "Qwen3-14B" hardcoded in its welcome copy, which meant swapping the
+# model left the interface confidently naming the old one. One env var, one
+# place, and the UI asks rather than assumes.
+MODEL_LABEL = os.environ.get("MODEL_LABEL", "Qwen3-14B")
 # ADDED: the per-request output budget. The class stack declared max_tokens as
 # ge=1 with NO upper bound -- one of the two gaps its README names on purpose.
 # An unbounded max_tokens is a slot held for an unbounded time, which no amount
@@ -1678,13 +1686,18 @@ def _dev_auth() -> "authmod.DevVerifier":
 class Credentials(BaseModel):
     email: str = Field(min_length=5, max_length=254)
     password: str = Field(min_length=1, max_length=256)
+    # Optional, and only read on signup. Bounded here as well as in
+    # auth.sign_up: this is the edge of the system, and a 10 KB "name" should
+    # be refused before it reaches the hash and the token rather than quietly
+    # truncated after.
+    name: str = Field(default="", max_length=authmod.NAME_MAX_CHARS)
 
 
 @app.post("/v1/auth/signup")
 async def auth_signup(body: Credentials):
     dev = _dev_auth()
     try:
-        identity = await dev.sign_up(body.email, body.password)
+        identity = await dev.sign_up(body.email, body.password, body.name)
     except authmod.AuthError as exc:
         return JSONResponse({"error": "signup_failed", "reason": exc.message},
                             status_code=exc.status)
@@ -2267,6 +2280,23 @@ async def capabilities(request: Request):
         # the UI needs this one to decide whether "your chats follow your
         # account" is a promise it is allowed to make in the sign-in dialog.
         "chat_sync": conversation_store is not None,
+        # The model a PERSON should be told they are talking to. See
+        # MODEL_LABEL: the UI used to hardcode this, so changing the model
+        # left the welcome screen naming the previous one.
+        "model": MODEL_LABEL,
+        # What an account is actually WORTH, so the sign-up dialog can say so
+        # in numbers instead of adjectives. Both tiers are reported, because
+        # the honest pitch is the DIFFERENCE -- "more" is a sales word, "20,000
+        # against 10,000" is a fact the user can check on the meter afterwards.
+        # Safe to expose: these are the published limits of the service, not
+        # anyone's current balance. /v1/quota answers that, per caller.
+        "limits": {
+            "anon_burst_tokens": int(limits.ANON_BURST_TOKENS),
+            "anon_refill_tps": int(limits.ANON_REFILL_TPS),
+            "user_burst_tokens": int(limits.USER_BURST_TOKENS),
+            "user_refill_tps": int(limits.USER_REFILL_TPS),
+            "enabled": limits.RATE_LIMIT_ENABLED,
+        },
     }
 
 

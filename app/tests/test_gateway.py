@@ -629,6 +629,27 @@ async def run():
     except A.AuthError:
         check("signing up twice cannot reset a password", True)
 
+    # The display name. It rides in the token so a greeting needs no extra
+    # round trip, which is exactly why its bounds are enforced at signup.
+    named = await dev.sign_up("  Named@Example.com ", "a-good-password",
+                              "  Yash   Darekar  ")
+    check("a display name survives sign-up",
+          named.name == "Yash Darekar")
+    check("...with whitespace collapsed, not merely trimmed",
+          "  " not in named.name)
+    back = await dev.verify(dev.issue(named)["token"])
+    check("the name round-trips through the token", back.name == "Yash Darekar")
+    again = await dev.sign_in("named@example.com", "a-good-password")
+    check("and comes back on a later sign-in", again.name == "Yash Darekar")
+    long_name = await dev.sign_up("long@example.com", "a-good-password",
+                                  "x" * 500)
+    check("an oversized name is capped at the token-safe bound",
+          len(long_name.name) == A.NAME_MAX_CHARS)
+    anon = await dev.sign_up("anon@example.com", "a-good-password")
+    check("the name is optional and defaults to empty", anon.name == "")
+    check("a nameless account still verifies",
+          (await dev.verify(dev.issue(anon)["token"])).name == "")
+
     # ------------------------------------------------------------------
     print("\n=== 22. the chain refuses a stage name it does not know ===")
     # pipeline.py's own comment says a stage rename "would turn a typo into a

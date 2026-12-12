@@ -132,6 +132,13 @@ DEFAULTS = {
     "served_model_name": "qwen3-14b-awq",  # SPEC: must match what the gateway
                                       # sends as "model", or vLLM 404s the
                                       # request.
+    "model_label": "Qwen3-14B",       # SPEC: what a PERSON is shown. Separate
+                                      # from served_model_name because that one
+                                      # is a routing identifier vLLM matches
+                                      # exactly; this one is prose on the
+                                      # welcome screen. The UI used to hardcode
+                                      # it, so changing the model left the
+                                      # interface naming the old one.
     # Gateway tier sizing and behavior
     "gateway_cpu": "512",             # SPEC
     "gateway_memory": "1024",         # SPEC
@@ -775,6 +782,7 @@ class LlmServingStack(Stack):
                 # The line that turns the limiters on. See the ElastiCache
                 # block above for what its absence did.
                 "REDIS_URL": redis_url,
+                "MODEL_LABEL": ctx("model_label"),
                 "SAFETY_MODE": ctx("safety_mode"),
                 "ENABLE_THINKING": ctx("enable_thinking"),
                 "METRIC_NAMESPACE": METRIC_NAMESPACE,

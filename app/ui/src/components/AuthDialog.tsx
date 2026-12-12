@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { signIn, signUp, type User } from "../lib/auth";
 import { useOverlayKeys } from "../lib/overlay";
+import { capabilities, type Limits } from "../lib/capabilities";
 
 /**
  * Sign in / create account.
@@ -27,6 +28,8 @@ export function AuthDialog({
   const [mode, setMode] = useState<"in" | "up">("in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [limits, setLimits] = useState<Limits | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const firstField = useRef<HTMLInputElement>(null);
@@ -57,14 +60,30 @@ export function AuthDialog({
   // makes it true.
   useOverlayKeys(open, panel, onClose);
 
+  // Asked when the dialog opens rather than on mount: this is the only place
+  // the numbers are shown, and a closed dialog should not be making requests.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    capabilities().then((c) => {
+      if (cancelled) return;
+      setLimits(c.limits);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
   if (!open) return null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const fn = mode === "in" ? signIn : signUp;
-    const result = await fn(email, password);
+    const result =
+      mode === "in"
+        ? await signIn(email, password)
+        : await signUp(email, password, name);
     setBusy(false);
     if (!result.ok) {
       setError(result.error ?? "That didn't work.");
@@ -113,6 +132,27 @@ export function AuthDialog({
         </p>
 
         <form onSubmit={submit} className="mt-5 space-y-3">
+          {/* Optional, and said so on the label rather than discovered by
+              submitting. It is only a display name -- the greeting and the
+              sidebar -- so refusing an account over it would be absurd. */}
+          {mode === "up" && (
+            <label className="block">
+              <span className="text-[12.5px] text-ink-soft">
+                Name <span className="text-ink-faint">(optional)</span>
+              </span>
+              <input
+                type="text"
+                autoComplete="given-name"
+                maxLength={64}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="What should we call you?"
+                className="mt-1 w-full rounded-lg border border-rule bg-paper-sunk/50
+                           px-3 py-2 text-[14px] text-ink placeholder:text-ink-faint
+                           focus:border-ink/35 focus:outline-none"
+              />
+            </label>
+          )}
           <label className="block">
             <span className="text-[12.5px] text-ink-soft">Email</span>
             <input
@@ -169,6 +209,38 @@ export function AuthDialog({
                 : "Create account"}
           </button>
         </form>
+
+        {/* WHAT AN ACCOUNT IS WORTH, IN NUMBERS. "A larger token budget" is a
+            sales line; a reader cannot check it and cannot tell whether it
+            means twice or a tenth more. These are the published limits of
+            both tiers, so the difference is visible and verifiable against
+            the meter in the sidebar afterwards. Rendered only when the server
+            reports them -- a deployment with rate limiting off has no honest
+            version of this panel, and inventing one would be worse than
+            leaving it out. */}
+        {limits?.enabled && (
+          <dl className="mt-4 rounded-lg border border-rule bg-paper-sunk/40 px-3.5 py-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <dt className="text-[12.5px] text-ink-soft">Without an account</dt>
+              <dd className="tabular text-[12.5px] text-ink-soft">
+                {limits.anon_burst_tokens.toLocaleString()} tokens
+              </dd>
+            </div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-3">
+              <dt className="text-[12.5px] font-medium text-ink">With one</dt>
+              <dd className="tabular text-[12.5px] font-medium text-ink">
+                {limits.user_burst_tokens.toLocaleString()} tokens
+              </dd>
+            </div>
+            <p className="mt-2 text-[11.5px] leading-relaxed text-ink-faint">
+              The budget refills continuously, at{" "}
+              {limits.user_refill_tps.toLocaleString()} tokens a second once
+              signed in against {limits.anon_refill_tps.toLocaleString()}{" "}
+              without. Signing in also keeps your chats on the account instead
+              of only on this device.
+            </p>
+          </dl>
+        )}
 
         <p className="mt-4 text-center text-[13px] text-ink-soft">
           {mode === "in" ? "No account yet?" : "Already have one?"}{" "}

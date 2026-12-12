@@ -97,6 +97,12 @@ async def resolve_dev_secret(redis, fallback: str) -> str:
         return fallback
 TOKEN_TTL_S = int(os.environ.get("AUTH_TOKEN_TTL_S", "86400"))
 
+# A display name rides in the JWT, which is sent on every request. 64 is
+# generous for a name and small enough that it cannot meaningfully grow the
+# Authorization header; the cap is enforced at signup so the token can never
+# be the place the limit is discovered.
+NAME_MAX_CHARS = 64
+
 PBKDF2_ROUNDS = 240_000
 
 
@@ -110,15 +116,24 @@ class AuthError(Exception):
 class Identity:
     """Who the caller is. `sub` is the only field anything may bill against."""
 
-    __slots__ = ("sub", "email", "source")
+    __slots__ = ("sub", "email", "source", "name")
 
-    def __init__(self, sub: str, email: str, source: str):
+    # `name` is a DISPLAY string and nothing else. It is optional, free text,
+    # not unique, and never an identity: billing, ownership and the ops
+    # allow-list all key off `sub` or the verified email, so a user choosing
+    # to call themselves someone else's name buys them nothing. It is kept
+    # here rather than in a separate profile store because it arrives in the
+    # same token as the email and would otherwise need a round trip to show
+    # a greeting.
+    def __init__(self, sub: str, email: str, source: str, name: str = ""):
         self.sub = sub
         self.email = email
         self.source = source
+        self.name = name
 
     def as_dict(self) -> dict:
-        return {"sub": self.sub, "email": self.email, "source": self.source}
+        return {"sub": self.sub, "email": self.email,
+                "source": self.source, "name": self.name}
 
 
 # ---------------------------------------------------------------------------
@@ -191,7 +206,9 @@ class CognitoVerifier(TokenVerifier):
         sub = claims.get("sub")
         if not sub:
             return None
-        return Identity(sub, claims.get("email", ""), "cognito")
+        # Cognito carries a display name in its own standard claims.
+        return Identity(sub, claims.get("email", ""), "cognito",
+                        claims.get("name") or claims.get("given_name") or "")
 
 
 class DevVerifier(TokenVerifier):
@@ -253,16 +270,24 @@ class DevVerifier(TokenVerifier):
     def _key(email: str) -> str:
         return "user:" + email.strip().lower()
 
-    async def sign_up(self, email: str, password: str) -> Identity:
+    async def sign_up(self, email: str, password: str,
+                      name: str = "") -> Identity:
         email = email.strip().lower()
         if "@" not in email or len(email) < 5:
             raise AuthError(400, "That does not look like an email address.")
         if len(password) < 8:
             raise AuthError(400, "Use at least 8 characters.")
+        # Bounded and whitespace-collapsed before storage. It goes into a JWT
+        # that travels on every request, so an unbounded display string is a
+        # header-size problem as well as a rendering one; and it is echoed
+        # back into the page, so it must not be able to carry a newline into
+        # a header or a 10 KB blob into a greeting.
+        name = " ".join((name or "").split())[:NAME_MAX_CHARS]
         key = self._key(email)
         record = {
             "sub": secrets.token_hex(16),
             "email": email,
+            "name": name,
             "password": await self._encode_async(password),
             "created_at": str(int(time.time())),
         }
@@ -272,7 +297,7 @@ class DevVerifier(TokenVerifier):
         if not created:
             raise AuthError(409, "That email already has an account.")
         await self.redis.hset(key, mapping=record)
-        return Identity(record["sub"], email, "dev")
+        return Identity(record["sub"], email, "dev", name)
 
     async def sign_in(self, email: str, password: str) -> Identity:
         record = await self.redis.hgetall(self._key(email))
@@ -281,7 +306,8 @@ class DevVerifier(TokenVerifier):
         ok = await self._check_async(password, record.get("password", ""))
         if not record or not ok:
             raise AuthError(401, "Email or password is incorrect.")
-        return Identity(record["sub"], record["email"], "dev")
+        return Identity(record["sub"], record["email"], "dev",
+                        record.get("name", ""))
 
     # -- tokens -------------------------------------------------------------
     def issue(self, identity: Identity) -> dict:
@@ -290,6 +316,7 @@ class DevVerifier(TokenVerifier):
             {
                 "sub": identity.sub,
                 "email": identity.email,
+                "name": identity.name,
                 "iat": now,
                 "exp": now + TOKEN_TTL_S,
                 "iss": "capstone-dev",
@@ -306,7 +333,8 @@ class DevVerifier(TokenVerifier):
                                 issuer="capstone-dev")
         except Exception:
             return None
-        return Identity(claims["sub"], claims.get("email", ""), "dev")
+        return Identity(claims["sub"], claims.get("email", ""), "dev",
+                        claims.get("name", ""))
 
 
 def make_verifier(mode: str, redis, dev_secret: Optional[str] = None) -> TokenVerifier:

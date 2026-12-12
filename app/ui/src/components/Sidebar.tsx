@@ -175,10 +175,18 @@ export function Sidebar({
                   aria-hidden
                   className="flex size-6 shrink-0 items-center justify-center rounded-full bg-ink text-[10px] font-medium text-paper"
                 >
-                  {user.email.slice(0, 1).toUpperCase()}
+                  {(user.name || user.email).slice(0, 1).toUpperCase()}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-soft">
-                  {user.email}
+                {/* Name over email when there is one, with the email kept as
+                    the tooltip. The name is what the greeting uses, so the
+                    two surfaces agree about who you are; the email is still
+                    the thing that identifies the account, which is why it
+                    stays reachable rather than being replaced outright. */}
+                <span
+                  className="min-w-0 flex-1 truncate text-[12.5px] text-ink-soft"
+                  title={user.email}
+                >
+                  {user.name || user.email}
                 </span>
                 <button
                   type="button"

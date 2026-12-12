@@ -18,6 +18,9 @@ export interface User {
   sub: string;
   email: string;
   source: string;
+  /** Optional display name. Never an identity -- billing and the ops
+   *  allow-list key off `sub` and the verified email. See auth.Identity. */
+  name?: string;
 }
 
 export interface AuthState {
@@ -66,13 +69,21 @@ export interface AuthResult {
   user?: User;
 }
 
-async function submit(path: string, email: string, password: string): Promise<AuthResult> {
+async function submit(
+  path: string,
+  email: string,
+  password: string,
+  name?: string,
+): Promise<AuthResult> {
   let res: Response;
   try {
     res = await fetch(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email, password }),
+      // `name` is omitted rather than sent empty on the login path: the
+      // server ignores it there, and a field that only means something on
+      // one of two endpoints should not appear on both.
+      body: JSON.stringify(name === undefined ? { email, password } : { email, password, name }),
     });
   } catch {
     return { ok: false, error: "Could not reach the server. Check your connection." };
@@ -93,8 +104,8 @@ async function submit(path: string, email: string, password: string): Promise<Au
   return { ok: true, user: body.user as User };
 }
 
-export const signUp = (email: string, password: string) =>
-  submit("/v1/auth/signup", email, password);
+export const signUp = (email: string, password: string, name = "") =>
+  submit("/v1/auth/signup", email, password, name);
 
 export const signIn = (email: string, password: string) =>
   submit("/v1/auth/login", email, password);

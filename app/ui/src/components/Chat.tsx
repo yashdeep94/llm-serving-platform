@@ -17,7 +17,7 @@ import {
 import * as chats from "../lib/chats";
 import { sendChat } from "../lib/stream";
 import { fetchAuthState, signOut, type User } from "../lib/auth";
-import { opsAvailable, refreshOps } from "../lib/ops";
+import { capabilities, refreshCapabilities, type Capabilities } from "../lib/capabilities";
 import { useOverlayKeys } from "../lib/overlay";
 import { CopyButton } from "./CopyButton";
 import { ArtifactCard } from "./ArtifactCard";
@@ -38,6 +38,46 @@ const SUGGESTIONS = [
   "Why does a queue need a maximum depth?",
   "What is a KV cache, and why does it set the capacity limit?",
 ];
+
+/**
+ * "Good morning" / "Good afternoon" / "Good evening", from the READER's
+ * clock.
+ *
+ * Deliberately the browser's local time and not the server's. The service
+ * runs in one region and the person reading may not be in it; a greeting
+ * that insists it is morning at someone's 9pm is worse than no greeting,
+ * and this is the first line on the screen. `new Date()` is the reader's
+ * own timezone by definition, so there is nothing to configure.
+ *
+ * Boundaries are the conventional ones: < 12 morning, < 18 afternoon, then
+ * evening. No "good night" -- it reads as a farewell on a screen someone has
+ * just opened.
+ */
+function greeting(now: Date = new Date()): string {
+  const h = now.getHours();
+  if (h < 12) return "Good morning";
+  if (h < 18) return "Good afternoon";
+  return "Good evening";
+}
+
+/**
+ * The name to greet, or "" to greet nobody by name.
+ *
+ * Falls back from the chosen display name to the local part of the email,
+ * because an account created before the name field existed still has one and
+ * "Good morning, yash" beats "Good morning" for someone who is signed in.
+ * Only used for display -- see Identity.name on the server, which is not an
+ * identity and is never billed against.
+ */
+function displayName(user: { name?: string; email?: string } | null): string {
+  if (!user) return "";
+  const name = (user.name || "").trim();
+  if (name) return name.split(/\s+/)[0];
+  const local = (user.email || "").split("@")[0];
+  // An email local part can be anything; only use it when it reads like a
+  // name rather than like an identifier (no dots, digits or underscores).
+  return /^[a-z]{2,20}$/i.test(local) ? local : "";
+}
 
 /** The three-dot wait indicator. Pure decoration would be a nice-to-have;
  *  this is the only thing on screen between pressing send and the first
@@ -107,7 +147,11 @@ export function Chat() {
   const [authResolved, setAuthResolved] = useState(false);
   /** True only when the deployment has a table AND the caller is signed in. */
   const [syncOn, setSyncOn] = useState(false);
-  const [opsLink, setOpsLink] = useState(false);
+  const [caps, setCaps] = useState<Capabilities | null>(null);
+  const opsLink = !!caps?.ops;
+  // Empty string when nobody is signed in, which the greeting renders as a
+  // bare "Good morning" rather than a dangling comma.
+  const who = displayName(user);
   /** The file open in the side panel. While it is open, what the user types
    *  revises THAT file rather than starting a new one. */
   const [openArtifact, setOpenArtifact] = useState<Artifact | null>(null);
@@ -323,8 +367,8 @@ export function Chat() {
   // operations console is reachable is a fact about the CALLER, so signing in
   // or out can turn the header link on or off.
   useEffect(() => {
-    refreshOps();
-    opsAvailable().then(setOpsLink);
+    refreshCapabilities();
+    capabilities().then(setCaps);
   }, [user?.sub]);
 
   useEffect(() => {
@@ -804,11 +848,20 @@ export function Chat() {
             <div className="flex min-h-full flex-col justify-center px-4 py-6 sm:py-10 md:px-6">
               <div className="mx-auto w-full max-w-[52rem]">
                 <h2 className="font-serif text-[1.625rem] leading-tight text-ink sm:text-[2rem]">
-                  What should we work through?
+                  {greeting()}
+                  {who ? `, ${who}` : ""}
                 </h2>
                 <p className="mt-2 max-w-[44ch] text-[13.5px] leading-relaxed text-ink-soft sm:mt-2.5 sm:text-[14px]">
-                  Running Qwen3-14B on a single GPU. Responses stream as they are
-                  generated, and you can stop one at any time.
+                  {/* The model name comes from /v1/capabilities. It was
+                      hardcoded here, so changing the model left this line
+                      naming the previous one. Until the answer arrives the
+                      sentence simply omits it rather than flashing a guess
+                      that may be wrong. */}
+                  {caps?.model
+                    ? `Running ${caps.model} on a single GPU. `
+                    : "Running on a single GPU. "}
+                  Responses stream as they are generated, and you can stop one
+                  at any time.
                 </p>
                 <ul className="mt-5 grid gap-2 sm:mt-7 sm:grid-cols-2">
                   {SUGGESTIONS.map((s) => (
