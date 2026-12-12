@@ -58,6 +58,8 @@ import artifacts as artifactmod
 import auth as authmod
 import analytics
 import limits
+import tracing
+import remote_builder
 import remote_limits
 import pipeline as pipe
 import tools
@@ -145,6 +147,11 @@ SYSTEM_PROMPT = os.environ.get(
 # ----------------------------------------------------------------------------
 def log(**fields):
     fields["component"] = "gateway"
+    # Correlation goes on EVERY line, from one place. Adding it per call site
+    # guarantees the line you actually need during an incident is the one that
+    # was missed. Empty outside a request, which is correct -- the metrics
+    # poller is not part of anyone's trace.
+    fields.update(tracing.log_fields())
     fields["ts"] = round(time.time(), 3)
     print(json.dumps(fields), flush=True)
 
@@ -432,6 +439,11 @@ search_provider: tools.SearchProvider = tools.make_search_provider()
 # Where usage events go. Built at import like the other strategies; the Valkey
 # handle is attached in lifespan, because at import there is not one yet.
 analytics_sink: analytics.AnalyticsSink = analytics.NoopSink()
+# None means build in process -- the default, and what the monolith does.
+# Set BUILDER_URL and document assembly moves to its own container. See
+# remote_builder.py, and experiments/README.md for why this is the split
+# worth making when the limiter's was not.
+builder_client = remote_builder.make_builder_client()
 
 # The admission chain. ORDER IS THE DESIGN -- see pipeline.py. Both /v1/chat
 # and /v1/agent run this same list, so the two endpoints cannot drift apart.
@@ -560,6 +572,8 @@ async def lifespan(app: FastAPI):
     yield
     poller.cancel()
     await analytics_sink.close()
+    if builder_client is not None:
+        await builder_client.close()
     await client.aclose()
     await limiter.close()
 
@@ -582,10 +596,19 @@ app = FastAPI(title="INFO7375 LLM Gateway", lifespan=lifespan)
 #   browser silently drops.
 @app.middleware("http")
 async def owner_cookie(request: Request, call_next):
+    # Trace first: anything this middleware logs should already be correlated,
+    # and the ALB's header is on the request before we touch it.
+    tracing.begin(request.headers.get(tracing.TRACE_HEADER))
+
     existing = request.cookies.get(limits.OWNER_COOKIE)
     owner_id = existing if existing and existing.isalnum() else limits.new_owner_id()
     request.state.owner_id = owner_id
     response = await call_next(request)
+    # Echoed so a caller can quote its own trace id in a bug report, and so
+    # the browser devtools network tab is enough to find the server logs.
+    value = tracing.header_value()
+    if value:
+        response.headers[tracing.TRACE_HEADER] = value
     if owner_id != existing:
         forwarded_proto = request.headers.get("x-forwarded-proto", request.url.scheme)
         response.set_cookie(
@@ -860,7 +883,7 @@ async def chat(req: ChatRequest, request: Request):
         finish_metrics(stats, status)
         answer = "".join(parts)
         visible, _ = artifactmod.extract(answer)
-        files = await collect_artifacts(
+        files, degraded = await collect_artifacts(
             stats["artifact_owner"], answer, stats["wants_file"],
             [m.model_dump() for m in req.messages])
         body = {"text": visible if files else answer, "blocked": False,
@@ -870,6 +893,8 @@ async def chat(req: ChatRequest, request: Request):
         # and the load test never asks.
         if files:
             body["artifacts"] = files
+        if degraded:
+            body["artifacts_degraded"] = True
         return body
     finally:
         finish_metrics(stats, status)
@@ -991,11 +1016,15 @@ async def stream_events(req: ChatRequest, stats: dict):
     tail = splitter.finish()
     if tail:
         yield sse({"type": "delta", "text": tail})
-    files = await collect_artifacts(
+    files, degraded = await collect_artifacts(
         stats["artifact_owner"], splitter.full, stats["wants_file"],
         [m.model_dump() for m in req.messages])
     if files:
         yield sse({"type": "artifacts", "artifacts": files})
+    if degraded:
+        # The fences are already stripped from what the user has read. Say so,
+        # and hand back the source text so the work is not lost.
+        yield sse({"type": "artifacts_degraded", "source": splitter.full})
     yield sse({"type": "done", **public_stats(stats)})
 
 
@@ -1206,7 +1235,8 @@ async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
 
 
 async def collect_artifacts(owner: str, answer: str, asked: bool,
-                            messages: Optional[List[dict]] = None) -> List[dict]:
+                            messages: Optional[List[dict]] = None
+                            ) -> Tuple[List[dict], bool]:
     """Build and store whatever files the answer contained.
 
     `asked` is the gate, and it is checked HERE as well as in the prompt. The
@@ -1214,9 +1244,18 @@ async def collect_artifacts(owner: str, answer: str, asked: bool,
     one, but being told nothing has never stopped a model from trying -- and a
     document the user did not ask for is, at best, a surprise download and, at
     worst, an instruction that arrived inside an uploaded file rather than
-    from the user. Unasked-for blocks are dropped on the floor."""
+    from the user. Unasked-for blocks are dropped on the floor.
+
+    The second return value is `degraded`: True only when files were asked
+    for, the answer did contain them, and the BUILDER could not be reached.
+    It is not the same as an empty list. Without it the streaming path would
+    strip the file fences out of the visible text and then send nothing in
+    their place, so a builder outage would read to the user as a model that
+    promised three files and produced none -- the exact silent failure that
+    made the extracted limiter the wrong call (experiments/README.md,
+    Result 3). Failing closed is correct; failing closed quietly is not."""
     if not asked:
-        return []
+        return [], False
     messages = messages or []
     _, specs = artifactmod.extract(answer)
     if not specs:
@@ -1225,20 +1264,27 @@ async def collect_artifacts(owner: str, answer: str, asked: bool,
         # rather than silently producing nothing.
         specs = artifactmod.salvage(answer, messages)
     if not specs:
-        return []
-    # OFF THE EVENT LOOP. DocxBuilder.build measured 43 ms, PptxBuilder
-    # 23 ms -- and this runs inside the SSE generator, so every concurrent
-    # stream delivers zero tokens for that whole span. The work is pure CPU
-    # in a C extension that releases the GIL, which is exactly the case
-    # to_thread exists for.
-    records = await asyncio.to_thread(artifactmod.build_all, specs)
-    zipped = artifactmod.bundle(records)
-    if zipped:
-        records.append(zipped)
+        return [], False
+    if builder_client is not None:
+        # FAILS CLOSED. None means the builder is unreachable, which is not
+        # the same as "nothing was buildable" -- an outage must not be logged
+        # as the model having produced no files.
+        records = await builder_client.build_all(specs)
+        if records is None:
+            log(event="builder_unavailable", specs=len(specs))
+            return [], True
+    else:
+        # OFF THE EVENT LOOP. DocxBuilder.build measured 43 ms, PptxBuilder
+        # 23 ms -- and this runs inside the SSE generator, so every concurrent
+        # stream delivers zero tokens for that whole span.
+        records = await asyncio.to_thread(artifactmod.build_all, specs)
+        zipped = artifactmod.bundle(records)
+        if zipped:
+            records.append(zipped)
     stored = await store_artifacts(owner, records)
     log(event="artifacts_built", count=len(stored),
         names=[r.get("name") for r in stored])
-    return stored
+    return stored, False
 
 
 @app.get("/v1/artifacts")
@@ -1743,11 +1789,14 @@ async def agent(req: AgentRequest, request: Request):
             tail = splitter.finish()
             if tail:
                 yield sse({"type": "delta", "text": tail})
-            built = await collect_artifacts(owner, splitter.full,
-                                            stats["wants_file"],
-                                            [m.model_dump() for m in req.messages])
+            built, degraded = await collect_artifacts(
+                owner, splitter.full, stats["wants_file"],
+                [m.model_dump() for m in req.messages])
             if built:
                 yield sse({"type": "artifacts", "artifacts": built})
+            if degraded:
+                yield sse({"type": "artifacts_degraded",
+                           "source": splitter.full})
             yield sse({"type": "done", **public_stats(stats),
                        "cut_off": stats.get("finish_reason") == "length"})
         finally:

@@ -207,7 +207,7 @@ for different components, and the rule that reconciles them is:
 |---|---|---|
 | inference | separate tier (already) | resource boundary: GPU vs CPU, different scaling axes |
 | limiter | **keep in process** | 5 calls per request; its death is silent (Result 3) and costs the system its only capacity protection |
-| artifact builder | **extract** | +123% p50 on chat when shared (Result 4); its failure is loud and local — one file fails, chat is untouched |
+| artifact builder | **extract** — done, see Result 5 | +123% p50 on chat when shared (Result 4); its failure is loud and local — one file fails, chat is untouched |
 | analytics | **extract, async** | off the hot path entirely, already fire-and-forget |
 
 The limiter and the builder look alike — both are modules, both extractable —
@@ -222,6 +222,124 @@ none matters of taste:
 * its failure stops being silent — a `/health` that degrades when the limiter
   is unreachable would change this calculus entirely, and costs far less than
   the split
+
+Result 5 builds and measures the recommended half of this table.
+
+---
+
+## Result 5 — the hybrid, built and measured
+
+Results 1–4 compared a monolith against a *fully* split microservice stack.
+That stack was a probe, not a proposal. Result 5 measures what the verdict
+actually recommends: the builder extracted, the limiter kept in process.
+
+```bash
+docker compose --profile hybrid up -d --build
+```
+
+`gateway-hybrid` is the same image as `gateway`, with one variable set:
+`BUILDER_URL=http://builder:8000`. Nothing else differs, so the two are
+directly comparable.
+
+### It costs idle chat nothing
+
+300 requests, 8 workers, engine delay removed, no files asked for:
+
+| variant | p50 | p95 | rps |
+|---|---|---|---|
+| monolith | 21.6 | 23.0 | 367.9 |
+| hybrid | 22.0 | 23.6 | 360.9 |
+
++0.4 ms. Compare the full split's **+29 ms** (Result 1). The difference is
+where the hop sits: the limiter is called 5x on *every* request, the builder
+0x on a request that asks for no file — which is almost all of them.
+
+### It buys back the tail when files ARE being built
+
+Chat load (300 requests, 8 workers) measured while a second generator asks
+for documents (600 requests, 4 workers) against the same gateway. Three
+interleaved repeats, medians:
+
+| | p50 | p95 | p99 | rps |
+|---|---|---|---|---|
+| chat alone | 21.6 | 23.0 | — | 367.9 |
+| **monolith**, builder in-process | 43.1 | 57.2 | 69.7 | 180.8 |
+| **hybrid**, builder extracted | **34.4** | **41.2** | **43.6** | **226.2** |
+| hybrid vs monolith | −20% | −28% | **−37%** | **+25%** |
+
+The win grows as you move out the tail: −20% at p50, −37% at p99. That is the
+shape you want, because the tail is what a user notices.
+
+Honest about what it does not do: the hybrid does not return chat to its
+21.6 ms baseline. It gets to 34.4 ms, not 22. The gateway still terminates
+the SSE stream and still base64s the document bytes back from the builder.
+Extraction moved the *rendering*, not the plumbing.
+
+### The mechanism, in CPU
+
+`docker stats` under identical artifact load, sampled three times:
+
+| load target | gateway CPU | builder CPU |
+|---|---|---|
+| monolith | **135% – 143%** | 0.04% |
+| hybrid | 72% (peak) | **127%** |
+
+In the monolith, the process pegging a core and a half is the same process
+serving chat. In the hybrid, the rendering moved and the chat process does
+not go above 72%.
+
+### It fails closed, and loudly
+
+The builder stopped, same request:
+
+| | monolith | hybrid, builder down |
+|---|---|---|
+| answer delivered | yes | **yes** |
+| artifacts | 4 | 0 |
+| request time | 6.89 s | **6.97 s** |
+| log line | `artifacts_built` | **`builder_unavailable`** |
+
+No added latency, because a stopped container refuses the connection rather
+than hanging. The contrast with Result 3 is the whole argument: the limiter
+died **silently** and kept serving; the builder's death produces a named log
+line with a trace id attached.
+
+Loud in the logs was not enough, though. The streaming path strips the file
+fences out of the visible answer, so the first version of this shipped the
+user 259 characters reading *"I have put together three files for you"* above
+nothing at all. `collect_artifacts` now returns `(records, degraded)` — and
+`degraded` is **not** the same as an empty list. On a builder outage the
+stream emits `artifacts_degraded` carrying the unstripped source, and the user
+gets the full 1,571 characters plus a line saying the files could not be
+built. Failing closed is correct. Failing closed quietly is not.
+
+### Tracing across the hop
+
+One request, one `X-Amzn-Trace-Id`, grepped out of both services:
+
+```
+builder-1          event=built            trace=5cd9366ac6c7 span=1351fffed2e93c83
+gateway-hybrid-1   event=request_complete trace=5cd9366ac6c7 span=de798b7a54f11e07
+gateway-hybrid-1   event=artifacts_built  trace=5cd9366ac6c7 span=de798b7a54f11e07
+```
+
+Same root, different spans, and the response header carries
+`Parent=de798b7a54f11e07` — the gateway's own span, which is what X-Ray
+expects. The moment a request crosses a process boundary, "check the logs"
+stops meaning anything without this.
+
+### A fourth measurement bug
+
+The first noisy-neighbour run showed **no degradation at all**, which was
+wrong. The artifact load generator ran at the default `--max-tokens 96`;
+the file-producing answer is ~400 tokens, so every reply was cut off
+mid-fence, nothing parsed as a document, and `artifacts_built` appeared in
+the gateway log exactly **zero** times. The load generator was measuring
+chat and reporting it as artifact load.
+
+Same lesson as the other three: check the shape before reading the
+percentile. `p50 12.5 ms` for document generation should have been
+unbelievable on its face.
 
 ---
 

@@ -320,6 +320,21 @@ export function Chat() {
             patchMessage(sid, placeholder.id, (m) => ({ ...m, sources })),
           onTruncated: (files: string[]) =>
             patchMessage(sid, placeholder.id, (m) => ({ ...m, truncated: files })),
+          onArtifactsDegraded: (source: string) => {
+            // Cancel the pending flush and drop what it was holding FIRST.
+            // `source` is the whole answer, so an in-flight chunk landing
+            // after this would append a duplicate tail to it.
+            if (frame) cancelAnimationFrame(frame);
+            frame = 0;
+            pending = "";
+            // Replace the visible text with the source. The stripped version
+            // reads as "here are your three files" above nothing at all.
+            patchMessage(sid, placeholder.id, (m) => ({
+              ...m,
+              content: source || m.content,
+              artifactsDegraded: true,
+            }));
+          },
           onArtifacts: (artifacts: Artifact[]) => {
             patchMessage(sid, placeholder.id, (m) => ({ ...m, artifacts }));
             // A revision replaces what the panel is showing. Swapping it
@@ -745,6 +760,13 @@ export function Chat() {
                         <p className="reveal-in mt-2 text-[12px] text-signal">
                           This answer reached its length limit and stopped
                           here. Ask for the rest, or for a shorter version.
+                        </p>
+                      )}
+
+                      {m.artifactsDegraded && (
+                        <p className="reveal-in mt-2 text-[12px] text-signal">
+                          Files could not be built for this turn. The content
+                          is above -- ask again and it will be rebuilt.
                         </p>
                       )}
 

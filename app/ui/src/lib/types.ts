@@ -52,6 +52,8 @@ export interface Message {
   truncated?: string[];
   /** Files this turn produced. */
   artifacts?: Artifact[];
+  /** The build service was unreachable, so the promised files do not exist. */
+  artifactsDegraded?: boolean;
 }
 
 export interface TurnStats {

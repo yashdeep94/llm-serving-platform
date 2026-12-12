@@ -40,6 +40,10 @@ export interface StreamHandlers {
   onTruncated?: (files: string[]) => void;
   /** Files the turn produced, sent just before `done`. */
   onArtifacts?: (artifacts: Artifact[]) => void;
+  /** The build service was down. `source` is the answer with its file
+   *  fences still in it, because the visible text has had them stripped
+   *  and the user would otherwise be left with a promise and nothing else. */
+  onArtifactsDegraded?: (source: string) => void;
 }
 
 export interface SendOptions {
@@ -207,6 +211,8 @@ export async function sendChat(
             }
           } else if (event.type === "artifacts") {
             handlers.onArtifacts?.((event.artifacts ?? []) as Artifact[]);
+          } else if (event.type === "artifacts_degraded") {
+            handlers.onArtifactsDegraded?.(String(event.source ?? ""));
           } else if (event.type === "sources") {
             handlers.onSources?.((event.sources ?? []) as Source[]);
           } else if (event.type === "done") {

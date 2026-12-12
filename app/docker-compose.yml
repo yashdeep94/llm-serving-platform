@@ -210,3 +210,54 @@ services:
     depends_on:
       valkey:
         condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  # THE HYBRID. Not an experiment -- this is the recommended shape.
+  #
+  # Document building leaves the gateway because the measurements said to:
+  # sharing a process with chat cost chat +123% p50 and 28 rejected requests
+  # (experiments/README.md, Result 4). The limiter deliberately STAYS in the
+  # gateway, because extracting it bought a silent loss of capacity control
+  # and nothing else.
+  #
+  #   docker compose --profile hybrid up -d --build
+  # --------------------------------------------------------------------------
+  builder:
+    profiles: ["hybrid"]
+    build:
+      context: .
+      dockerfile: services/builder/Dockerfile
+    environment:
+      MAX_SPECS_PER_CALL: "8"
+      TRACE_SAMPLE_RATE: "${TRACE_SAMPLE_RATE:-1.0}"
+
+  # The same gateway image, told to send building elsewhere. One environment
+  # variable, so monolith and hybrid stay directly comparable.
+  gateway-hybrid:
+    profiles: ["hybrid"]
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    ports:
+      - "8020:8000"
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      INFERENCE_URL: "http://inference:8080"
+      REDIS_URL: "redis://valkey:6379"
+      BUILDER_URL: "http://builder:8000"
+      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      INFERENCE_READ_TIMEOUT_S: "60"
+      MAX_NUM_SEQS: "8"
+      QUEUE_DEPTH_MAX: "4"
+      MAX_OUTPUT_TOKENS: "2048"
+      ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-8000}"
+      SAFETY_MODE: "off"
+      ENABLE_THINKING: "false"
+      EMIT_METRICS: "false"
+      EXPOSE_DEBUG: "true"
+      OPS_ADMINS: ""
+      ANALYTICS_MODE: "${ANALYTICS_MODE:-log}"
+      TRACE_SAMPLE_RATE: "${TRACE_SAMPLE_RATE:-1.0}"
