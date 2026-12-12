@@ -92,6 +92,14 @@ docker compose up --build
 <http://localhost:8000> for the chat, <http://localhost:8000/ops> for the
 operator console.
 
+The shipped production shape — document building in its own service — is one
+profile away, and runs beside the default stack on port 8020 so the two can be
+compared directly:
+
+```bash
+docker compose --profile hybrid up -d --build
+```
+
 **[CONTRIBUTING.md](CONTRIBUTING.md)** covers the three ways to run it
 locally, including how to point the gateway at a **smaller model** if your
 machine cannot hold a 14B one, and which settings have to change with it.
@@ -106,13 +114,25 @@ decisions, all with diagrams.
 
 ```
 app/services/gateway/   the gateway: pipeline, limiter, artifacts, tools
+app/services/builder/   document building, extracted because it is heavy
+app/services/worker/    analytics consumer: Redis Streams -> partitioned lake
+app/services/limiter/   the extracted limiter the measurements REJECTED,
+                        kept so the claim can be re-run rather than believed
 app/ui/                 the React SPA
 app/cdk/                the AWS stack
 app/tests/              one file, no framework to learn
-app/dev/                mock engine and load generator
+app/dev/                mock engine
+app/experiments/        the architecture bake-off: load generator, A/B runner,
+                        and the numbers that chose the shape
 design/                 how the design was arrived at, and what was rejected
 evidence/               screenshots of each behaviour checked by hand
 ```
+
+**[app/experiments/README.md](app/experiments/README.md)** is worth reading
+next. Monolith, microservices, event-driven and serverless were not argued
+about — they were built in Docker and load-tested against each other, and two
+of the conclusions are the opposite of what the design documents originally
+claimed.
 
 The `design/` folder is the part most projects do not keep: the cost model, the
 options that were considered and dropped, and the corrections made when

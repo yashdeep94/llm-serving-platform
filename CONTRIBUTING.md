@@ -114,6 +114,42 @@ Drive load at it:
 With the committed settings it sheds hard and the ops console shows the queue
 riding its ceiling.
 
+### The other shapes, as compose profiles
+
+The architecture was chosen by building the alternatives and load-testing
+them, not by arguing. They are all still here, so any claim in
+`app/experiments/README.md` can be re-run rather than believed:
+
+| profile | what comes up | port | why it exists |
+|---|---|---|---|
+| *(none)* | valkey, mock engine, gateway | 8000 | the monolith baseline |
+| `hybrid` | the above + `builder` + `gateway-hybrid` | 8020 | **the shipped production shape** |
+| `micro` | the above + `limiter` + `gateway-micro` | 8010 | the full split, which the measurements rejected |
+| `events` | + `worker` | — | the async analytics tail |
+| `bench` | the load generator | — | runs *inside* the Docker network |
+
+Each gateway variant is the **same image**, differing only by
+`BUILDER_URL` / `LIMITER_URL`. That is what makes the numbers comparable:
+nothing differs except the thing under test. They also bind different ports,
+so two shapes can run side by side and be hit alternately.
+
+```bash
+docker compose --profile hybrid up -d --build
+docker compose --profile hybrid run --rm bench bench.py \
+  --url http://gateway-hybrid:8000 --requests 300 --workers 8 --label hybrid
+```
+
+> **Run the load generator inside the network, not from the host.** On macOS,
+> Docker Desktop's port forwarder intermittently refuses connection bursts,
+> which cost a full afternoon of chasing imaginary gateway crashes. `bench`
+> is a container on `app_default` for that reason alone.
+
+> **Check the outcome shape before reading any percentile.** A p50 is
+> meaningless if the run was `{"ok": 1, "rate_limited": 199}` or if the
+> answers were truncated before they produced anything. Both happened, both
+> produced believable-looking numbers, and `app/experiments/README.md` records
+> all four measurement bugs for the next person.
+
 ---
 
 ## B. Ollama — a real model

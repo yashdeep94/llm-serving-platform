@@ -176,7 +176,7 @@ services:
   # experiments/Dockerfile for why that is not a convenience.
   #   docker compose run --rm bench
   bench:
-    profiles: ["micro", "bench"]
+    profiles: ["micro", "hybrid", "bench"]
     build:
       context: .
       dockerfile: experiments/Dockerfile
