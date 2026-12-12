@@ -116,7 +116,98 @@ THINKING = ("The user is asking about system behaviour under load. I should "
             "from it, and keep the answer concrete.")
 
 
+# Replies reached by keyword rather than by hash.
+#
+# The hashed replies cover ordinary prose, which is most of the UI. Two
+# surfaces they can never reach are the diagram renderer and the artifact
+# pipeline, because neither fires unless the answer contains the exact shape
+# that triggers it -- a ```mermaid fence, or a ```file name="..." block. A
+# canned answer that happens to contain neither leaves both untestable on a
+# laptop, which is where they are hardest to get right: the diagram is lazily
+# loaded, and the file panel has five preview kinds and a layout that changes
+# at the large breakpoint.
+#
+# So: say "diagram" and get a diagram, ask for files and get files.
+DIAGRAM_REPLY = """Here is the request path, end to end.
+
+```mermaid
+flowchart TD
+    A[Browser] -->|POST /v1/agent| B[Gateway]
+    B --> C{Pipeline}
+    C -->|output budget| D[Reject 400]
+    C -->|rate limit| E[Reject 429]
+    C -->|admission| F[Reject 503]
+    C -->|admitted| G[vLLM]
+    G -->|SSE| A
+    F -.->|lease expires| C
+```
+
+The five stages run in **cost order** -- the cheapest check that can reject a
+request runs first, so a request that was never going to be served spends as
+little as possible before finding out.
+
+Note that the lease at the bottom expires on its own. Nothing has to remember
+to release it, which is what makes the capacity number self-healing."""
+
+FILE_REPLY = """I have put together three files for you.
+
+The headline number is that the KV cache binds before compute does, so the
+capacity story is about memory, not FLOPs.
+
+```file name="capacity-review.docx"
+# Capacity Review
+
+## Summary
+
+The **KV cache** is the binding constraint. Compute sits idle while new
+sequences wait for cache blocks, which is why adding GPU does nothing for
+throughput once the cache is full.
+
+## Measurements
+
+| Concurrency | p50 latency | Tokens/sec |
+|---|---|---|
+| 1 | 180 ms | 35.3 |
+| 8 | 410 ms | 142.0 |
+| 32 | 2140 ms | 148.6 |
+
+## Recommendation
+
+1. Cap `--max-num-seqs` at the point throughput stops rising.
+2. Shed beyond that, with a retry hint, rather than queueing.
+3. Alarm on KV cache usage, not on CPU.
+```
+
+```file name="measurements.csv"
+concurrency,p50_ms,p95_ms,tokens_per_sec,kv_cache_pct
+1,180,240,35.3,4
+2,195,280,68.1,9
+4,230,390,121.4,18
+8,410,720,142.0,37
+16,980,1600,147.2,71
+32,2140,3900,148.6,96
+```
+
+```file name="throughput.svg"
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180">
+  <rect width="320" height="180" fill="#fbfaf7"/>
+  <polyline points="20,160 60,120 100,80 140,55 180,45 260,42" fill="none" stroke="#1a2238" stroke-width="2"/>
+  <line x1="20" y1="160" x2="300" y2="160" stroke="#8a92a3"/>
+  <line x1="20" y1="20" x2="20" y2="160" stroke="#8a92a3"/>
+  <text x="160" y="176" font-family="serif" font-size="11" text-anchor="middle" fill="#4a5160">concurrency</text>
+</svg>
+```
+
+The curve flattens hard after 16. Ask me to change any of these and I will
+regenerate the file."""
+
+
 def pick(prompt: str) -> str:
+    low = prompt.lower()
+    if "diagram" in low or "mermaid" in low or "flowchart" in low:
+        return DIAGRAM_REPLY
+    if "file" in low or "document" in low or "report" in low or "spreadsheet" in low:
+        return FILE_REPLY
     h = int(hashlib.sha256(prompt.encode("utf-8")).hexdigest(), 16)
     return REPLIES[h % len(REPLIES)]
 
