@@ -48,6 +48,7 @@ The alternative (fail closed) turns a cache outage into a total outage.
 """
 import json
 import os
+import secrets
 import time
 import uuid
 from typing import Optional, Tuple
@@ -379,7 +380,36 @@ class Limiter:
             await self.redis.aclose()
 
 
-def client_identity(request) -> Tuple[str, bool]:
+# ---------------------------------------------------------------------------
+# Identity: TWO questions, not one
+# ---------------------------------------------------------------------------
+# There used to be a single `client_identity` here, and both the rate limiter
+# and the artifact store keyed off it. That conflated two questions that want
+# OPPOSITE properties:
+#
+#   "who do I CHARGE?"  must be hard to change. If a caller can mint a fresh
+#                       identity at will, the quota is advisory. So anonymous
+#                       callers are billed by source IP -- awkward to change,
+#                       which is exactly the point.
+#
+#   "who OWNS this?"    must be hard to COLLIDE. An IP is shared by everyone
+#                       behind one NAT, so keying ownership on it put a whole
+#                       office into one bucket: each of them could list and
+#                       download the others' generated documents. Measured on
+#                       the local stack -- a browser with cleared storage and
+#                       no history showed eight files belonging to a different
+#                       session on the same IP.
+#
+# Billing wants few identities, ownership wants many. One key cannot be both,
+# so there are two. The anonymous owner key is a random id in an httpOnly
+# cookie: a browser cannot read it, clearing it loses your own files rather
+# than gaining anyone else's, and it NEVER touches the quota -- so the obvious
+# attack (clear the cookie for a fresh allowance) buys nothing.
+OWNER_COOKIE = "capstone_owner"
+OWNER_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
+
+
+def billing_identity(request) -> Tuple[str, bool]:
     """Who is being charged, and is that identity trustworthy?
 
     The class stack trusted `user_id` from the request body -- free text any
@@ -404,3 +434,39 @@ def client_identity(request) -> Tuple[str, bool]:
     if xff:
         return xff.split(",")[-1].strip(), False
     return (request.client.host if request.client else "unknown"), False
+
+
+def owner_identity(request) -> Tuple[str, bool]:
+    """Whose files are these?
+
+    Signed in: the verified `sub`, so the files follow the account to any
+    device. Anonymous: the per-browser cookie id, minted by the middleware in
+    main.py and already on request.state by the time any route runs.
+
+    The `anon:` prefix is not decoration. Owner keys from the two tiers share
+    one keyspace in Valkey, and a signed-in `sub` is also a hex string -- the
+    prefix makes it impossible for a minted cookie value to ever name a real
+    account's bucket.
+    """
+    sub = getattr(request.state, "auth_sub", None)
+    if sub:
+        return sub, True
+    anon = getattr(request.state, "owner_id", None)
+    if anon:
+        return "anon:{}".format(anon), False
+    # No middleware ran -- a direct ASGI call in a test, or a route mounted
+    # outside the app. Fall back to the billing key rather than to a value
+    # that would be shared by every such caller.
+    return "anon:{}".format(billing_identity(request)[0]), False
+
+
+def new_owner_id() -> str:
+    """An opaque per-browser id. 128 bits, so collisions are not a thing."""
+    return secrets.token_hex(16)
+
+
+# The old name, kept pointing at BILLING on purpose.
+#
+# Ownership was the behaviour that changed, so anything still calling the old
+# name should get the old semantics rather than silently acquiring new ones.
+client_identity = billing_identity

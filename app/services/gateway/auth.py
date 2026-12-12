@@ -48,7 +48,53 @@ COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID", "")
 # -- Dev --------------------------------------------------------------------
 # Random per process when unset: a fixed default would be a published signing
 # key, and anyone could mint a token for any account.
+#
+# PER PROCESS IS WRONG THE MOMENT THERE IS MORE THAN ONE.
+#
+# With two gateway tasks behind the ALB, a token signed by task A does not
+# verify on task B -- and resolve_identity treats a token it cannot verify as
+# "anonymous", by design, so the failure is SILENT. The user is signed out at
+# random, on roughly half their requests, with their files and their larger
+# budget disappearing and reappearing. Nothing logs an error, because from the
+# gateway's point of view nothing went wrong.
+#
+# So the secret is shared through the state that is already shared. See
+# resolve_dev_secret: the first task to start writes one, every other task
+# reads it, and they converge without a coordinator. This is the same lesson
+# as the token bucket -- state that must agree across tasks does not live in
+# a task.
+#
+# Production does not need any of this: Cognito tokens are RS256 and verified
+# against a published JWKS, so there is no shared secret to agree on at all.
 DEV_SECRET = os.environ.get("DEV_AUTH_SECRET") or secrets.token_hex(32)
+DEV_SECRET_KEY = "auth:dev:secret"
+
+
+async def resolve_dev_secret(redis, fallback: str) -> str:
+    """The signing secret every gateway task must agree on.
+
+    SETNX is the whole mechanism: whichever task gets there first wins, the
+    rest read what it wrote. No election, no ordering requirement, no window
+    in which two tasks believe different things -- the write is atomic, so the
+    race has exactly one winner.
+
+    An explicit DEV_AUTH_SECRET still takes priority and is never stored; an
+    operator who sets one has said what they want.
+
+    If Valkey cannot be reached the process keeps its own secret. That is not
+    a silent downgrade: the dev user store is in Valkey too, so a gateway that
+    cannot reach it cannot authenticate anyone anyway.
+    """
+    if os.environ.get("DEV_AUTH_SECRET"):
+        return os.environ["DEV_AUTH_SECRET"]
+    if redis is None:
+        return fallback
+    try:
+        await redis.setnx(DEV_SECRET_KEY, fallback)
+        stored = await redis.get(DEV_SECRET_KEY)
+        return stored or fallback
+    except Exception:
+        return fallback
 TOKEN_TTL_S = int(os.environ.get("AUTH_TOKEN_TTL_S", "86400"))
 
 PBKDF2_ROUNDS = 240_000
@@ -263,14 +309,19 @@ class DevVerifier(TokenVerifier):
         return Identity(claims["sub"], claims.get("email", ""), "dev")
 
 
-def make_verifier(mode: str, redis) -> TokenVerifier:
-    """Factory, matching make_safety_filter and make_rate_limiter."""
+def make_verifier(mode: str, redis, dev_secret: Optional[str] = None) -> TokenVerifier:
+    """Factory, matching make_safety_filter and make_rate_limiter.
+
+    `dev_secret` is passed in rather than read from the module so that the
+    caller can resolve the CLUSTER-wide one first -- see resolve_dev_secret.
+    Defaulting to this process's own is only correct for a single task.
+    """
     if mode == "off":
         return NoopVerifier()
     if mode == "dev":
         if redis is None:
             raise ValueError("AUTH_MODE=dev needs REDIS_URL for the user store")
-        return DevVerifier(redis, DEV_SECRET)
+        return DevVerifier(redis, dev_secret or DEV_SECRET)
     if mode == "cognito":
         return CognitoVerifier(COGNITO_REGION, COGNITO_USER_POOL_ID,
                                COGNITO_CLIENT_ID)

@@ -56,7 +56,9 @@ from pydantic import BaseModel, Field
 
 import artifacts as artifactmod
 import auth as authmod
+import analytics
 import limits
+import remote_limits
 import pipeline as pipe
 import tools
 
@@ -203,7 +205,7 @@ def emit_metrics(**values):
 # only identity the old signature could see was `user_id` out of the request
 # BODY, which any caller sets to any string. Billing a forgeable identity is
 # not rate limiting. The FastAPI Request carries the source IP and, later, the
-# verified JWT claim -- see limits.client_identity.
+# verified JWT claim -- see limits.billing_identity.
 class RateLimiter:
     async def check(self, req: "ChatRequest", request: Request,
                     charge: int) -> Optional[JSONResponse]:
@@ -241,7 +243,7 @@ class TokenBucketRateLimiter(RateLimiter):
     and never overcharged once it is done."""
 
     async def check(self, req, request, charge):
-        identity, authed = limits.client_identity(request)
+        identity, authed = limits.billing_identity(request)
         allowed, remaining, retry = await limiter.charge(identity, authed, charge)
         if allowed:
             return None
@@ -279,7 +281,7 @@ class TokenBucketRateLimiter(RateLimiter):
         )
 
     async def refund(self, request, unused):
-        identity, authed = limits.client_identity(request)
+        identity, authed = limits.billing_identity(request)
         await limiter.refund(identity, authed, unused)
 
 
@@ -411,8 +413,14 @@ def make_rate_limiter() -> RateLimiter:
 # queue we are willing to let form behind it; the queue depth is derived from
 # the ALB idle timeout in design/13_final-design.md §4, not picked. The lease
 # TTL is the longest a request can legitimately hold a slot.
-limiter = limits.Limiter(
-    redis_url=limits.REDIS_URL,
+# Simple Factory over the two DEPLOYMENT shapes, not two algorithms.
+#
+# Unset LIMITER_URL and this is the in-process Limiter -- the monolith, and
+# the default. Set it and the identical logic is reached over HTTP in its own
+# container. Nothing else in this file changes either way, which is what makes
+# the two shapes comparable under load rather than merely arguable. See
+# remote_limits.py and experiments/.
+limiter = remote_limits.make_limiter(
     max_inflight=MAX_NUM_SEQS + limits.QUEUE_DEPTH_MAX,
     lease_ttl_s=INFERENCE_READ_TIMEOUT_S + 30,
 )
@@ -421,6 +429,9 @@ rate_limiter: RateLimiter = make_rate_limiter()
 # the Valkey connection, neither of which should happen at import time.
 verifier: authmod.TokenVerifier = authmod.NoopVerifier()
 search_provider: tools.SearchProvider = tools.make_search_provider()
+# Where usage events go. Built at import like the other strategies; the Valkey
+# handle is attached in lifespan, because at import there is not one yet.
+analytics_sink: analytics.AnalyticsSink = analytics.NoopSink()
 
 # The admission chain. ORDER IS THE DESIGN -- see pipeline.py. Both /v1/chat
 # and /v1/agent run this same list, so the two endpoints cannot drift apart.
@@ -510,13 +521,20 @@ async def lifespan(app: FastAPI):
     )
     global verifier
     try:
-        verifier = authmod.make_verifier(AUTH_MODE, limiter.redis)
+        # The secret is resolved BEFORE the verifier is built, because every
+        # task has to agree on it. See authmod.resolve_dev_secret.
+        dev_secret = await authmod.resolve_dev_secret(
+            limiter.redis, authmod.DEV_SECRET)
+        verifier = authmod.make_verifier(AUTH_MODE, limiter.redis, dev_secret)
     except Exception as exc:
         # Refuse to start rather than silently fall back to anonymous-only.
         # A deploy that believes it has auth but does not is worse than one
         # that will not boot.
         log(event="auth_init_failed", mode=AUTH_MODE, error=str(exc))
         raise
+
+    global analytics_sink
+    analytics_sink = analytics.make_sink(analytics.ANALYTICS_MODE, limiter.redis)
 
     poller = asyncio.create_task(poll_inference_metrics())
     log(
@@ -541,11 +559,45 @@ async def lifespan(app: FastAPI):
     )
     yield
     poller.cancel()
+    await analytics_sink.close()
     await client.aclose()
     await limiter.close()
 
 
 app = FastAPI(title="INFO7375 LLM Gateway", lifespan=lifespan)
+
+
+# A browser that has never been here gets an owner id, and keeps it.
+#
+# This is the ONLY place the cookie is minted, so there is one answer to "what
+# owns this file" rather than one per route. It runs ahead of every route, and
+# it runs on every response -- including errors, because a request that failed
+# still identified the browser that made it.
+#
+# httpOnly: no script on this origin can read it, which matters because the
+#   SPA is served from the same origin as the API. SameSite=Lax rather than
+#   Strict so the cookie survives arriving from an external link.
+# secure: only over TLS, and only when the request itself came over TLS --
+#   locally that is plain http, and a `secure` cookie there is a cookie the
+#   browser silently drops.
+@app.middleware("http")
+async def owner_cookie(request: Request, call_next):
+    existing = request.cookies.get(limits.OWNER_COOKIE)
+    owner_id = existing if existing and existing.isalnum() else limits.new_owner_id()
+    request.state.owner_id = owner_id
+    response = await call_next(request)
+    if owner_id != existing:
+        forwarded_proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        response.set_cookie(
+            limits.OWNER_COOKIE,
+            owner_id,
+            max_age=limits.OWNER_COOKIE_MAX_AGE,
+            httponly=True,
+            samesite="lax",
+            secure=forwarded_proto == "https",
+            path="/",
+        )
+    return response
 
 
 # ----------------------------------------------------------------------------
@@ -750,7 +802,7 @@ async def chat(req: ChatRequest, request: Request):
     stats = new_stats(req, ctx)
     stats["wants_file"] = artifactmod.wants_file(
         [m.model_dump() for m in req.messages])
-    stats["artifact_owner"] = limits.client_identity(request)[0]
+    stats["artifact_owner"] = limits.owner_identity(request)[0]
 
     if req.stream:
         # NOTE: settle() runs inside stream_events' finally, NOT here. This
@@ -866,6 +918,20 @@ async def settle(stats: dict) -> None:
     if stats.get("settled"):
         return
     stats["settled"] = True
+
+    # One usage event per request, from the one place both the streaming and
+    # the non-streaming path are guaranteed to reach. Emitting from the route
+    # handlers instead would mean two call sites that drift, and the streaming
+    # one returns long before the request is actually over.
+    #
+    # Scheduled, never awaited: see analytics.py on why the response must not
+    # wait for a row in a report.
+    try:
+        analytics_sink.emit(analytics.usage_event(
+            stats, stats.get("outcome", "ok")))
+    except Exception:
+        pass
+
     ctx = stats.get("ctx")
     if ctx is None:
         return
@@ -1179,7 +1245,7 @@ async def collect_artifacts(owner: str, answer: str, asked: bool,
 async def list_artifacts(request: Request):
     """Everything this caller has generated that has not expired yet."""
     await resolve_identity(request)
-    owner, _ = limits.client_identity(request)
+    owner, _ = limits.owner_identity(request)
     if limiter.redis is None:
         return {"artifacts": [], "enabled": False}
     out = []
@@ -1212,7 +1278,7 @@ async def preview_artifact(artifact_id: str, request: Request):
     from can -- and that is also the thing a follow-up edit acts on, so the
     panel is showing the user exactly what the next revision will change."""
     await resolve_identity(request)
-    owner, _ = limits.client_identity(request)
+    owner, _ = limits.owner_identity(request)
     if limiter.redis is None:
         raise HTTPException(status_code=503, detail="storage unavailable")
     record = tools.unpack(await limiter.redis.get(_artifact_key(owner, artifact_id)))
@@ -1274,7 +1340,7 @@ async def download_artifact(artifact_id: str, request: Request):
     the RFC 5987 form: an unescaped quote or newline in a filename is header
     injection."""
     await resolve_identity(request)
-    owner, _ = limits.client_identity(request)
+    owner, _ = limits.owner_identity(request)
     if limiter.redis is None:
         raise HTTPException(status_code=503, detail="storage unavailable")
     raw = await limiter.redis.get(_artifact_key(owner, artifact_id))
@@ -1339,7 +1405,7 @@ async def quota(request: Request):  # noqa: D401
     caller's own bucket, keyed by the identity they are already being charged
     under, so it leaks nothing about anyone else."""
     await resolve_identity(request)
-    identity, authed = limits.client_identity(request)
+    identity, authed = limits.billing_identity(request)
     state = await limiter.peek(identity, authed)
     if state is None:
         # Limiting is off (no Redis, or disabled). Say so rather than invent a
@@ -1392,7 +1458,7 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
     if limiter.redis is None:
         raise HTTPException(status_code=503, detail="file storage unavailable")
     await resolve_identity(request)
-    owner, _ = limits.client_identity(request)
+    owner, _ = limits.owner_identity(request)
 
     # Check the declared size BEFORE reading. `await file.read()` pulls the
     # whole body into one bytes object, so enforcing the limit afterwards
@@ -1540,7 +1606,7 @@ async def agent(req: AgentRequest, request: Request):
     if rejection is not None:
         return rejection
 
-    owner, _ = limits.client_identity(request)
+    owner, _ = limits.owner_identity(request)
     query = next((m.content for m in reversed(req.messages)
                   if m.role == "user"), "")
     stats = new_stats(req, ctx)
