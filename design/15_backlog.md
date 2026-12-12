@@ -355,27 +355,97 @@ in the table above that the side-call design was closing for free.
 
 ---
 
-## 5. Deploy blockers — open, and the user deploys
+## 5. Deploy blockers — closed, except one that is a decision
 
-Carried forward unresolved. These are not optimizations; the stack does not run
-on real hardware without them.
+Nine of the eleven are fixed and `cdk synth` is clean with no warnings.
+`tests/test_gateway.py` still reports `PASS 166 FAIL 0`; nothing under
+`services/` was touched.
 
-| | Blocker | Note |
+| | Blocker | Status |
 |---|---|---|
-| 1 | **Inference is still `ecs.FargateTaskDefinition`** | Fargate has no GPU. The GPU tier needs EC2 + an ASG capacity provider. The single largest gap. |
-| 2 | **No ElastiCache, no `REDIS_URL`** | 0 matches in `stack.py`. Every limiter and store path assumes one. |
-| 3 | **No autoscaling** | 0 matches. |
-| 4 | **Health check grace 240s vs a 5–8 min cold start** | The task is killed while the model is still loading, forever. |
-| 5 | No ECS deployment circuit breaker | A bad image rolls forward and stays. |
-| 6 | Deregistration delay hardcoded twice | Two sources of truth, already drifting. |
-| 7 | **No HTTPS** | Synth produces `:80` and `:8080`, no certificate. `design/13` §2 draws `:443 ← ACM`; it is marked NOT BUILT. |
-| 8 | No `.dockerignore` | Build context includes `.venv` and `node_modules`. |
-| 9 | Builder service absent from CDK | Runs in compose, exists nowhere in the stack. |
-| 10 | CDK gateway build context vs `COPY ui/package.json` | Paths disagree. |
-| 11 | `MODEL_KEY` vs `fetch.py`'s required `MODEL_PREFIX` | One name, two spellings. |
+| 1 | Inference on `ecs.FargateTaskDefinition` | **Fixed.** `Ec2TaskDefinition` + `Ec2Service` on a `g6.xlarge` ASG, joined through an `AsgCapacityProvider`. `network_mode=AWS_VPC` kept, so the ENI, the security group and the ALB's IP targeting are unchanged. |
+| 2 | No ElastiCache, no `REDIS_URL` | **Fixed.** Single-node `cache.t4g.micro` in the private subnets, ingress from the gateway SG only. |
+| 3 | No autoscaling | **Fixed.** Gateway 2→4 on 60% CPU, out at 60 s, in at 300 s. |
+| 4 | Health grace 240 s vs a 5–8 min cold start | **Fixed.** 900 s for the engine; the gateway gets its own 60 s. |
+| 5 | No deployment circuit breaker | **Fixed** on the gateway, with rollback. Deliberately **not** on inference — see below. |
+| 6 | Dereg delay hardcoded twice | **Fixed.** One `dereg_delay_s`. |
+| 7 | No HTTPS | **Open, and now a decision rather than an omission.** See below. |
+| 8 | No `.dockerignore` | **Fixed**, and it mattered more than it looked. |
+| 9 | Builder absent from CDK | **Not a blocker.** `BUILDER_URL` unset means in-process assembly; the builder container is an optional Bulkhead demo. |
+| 10 | Gateway build context vs `COPY ui/package.json` | **Fixed.** Builds from `app/` with `file=services/gateway/Dockerfile`. |
+| 11 | `MODEL_KEY` vs `MODEL_PREFIX` | **Fixed**, plus a synth-time guard. |
 
-**Still needs Yash to run:** the `L-DB2E81BA` / `L-3819A6DF` quota requests, and
-the HF download + `aws s3 sync`.
+### Three things found while fixing the others
+
+**A launch configuration, not a launch template.** CDK emits
+`AWS::AutoScaling::LaunchConfiguration` by default. AWS closed launch
+configurations to new use on **2024-10-01**: an account that has never
+created one cannot create one. The stack would have failed at that resource
+with an error naming a thing nobody asked for. Fixed with
+`@aws-cdk/aws-autoscaling:generateLaunchTemplateInsteadOfLaunchConfig` in
+`cdk.json` — which is also the only path that can carry IMDSv2 settings.
+
+**The root disk.** The ECS AMI defaults to 30 GB. The vLLM CUDA image is
+~15 GB and the AWQ weights another ~10 GB, both landing there. It fills
+during the image pull, and the failure reads as a task-launch error rather
+than "out of space". Now 200 GB gp3, encrypted.
+
+**`cdk.out` was inside the gateway's build context.** CDK derives the ECR
+asset id by hashing the context, so a directory that changes on every synth
+meant a full UI rebuild and an ECR push for a deploy that changed nothing.
+
+### Why the circuit breaker is on one service and not the other
+
+A rollback needs a previous task definition that was known good. The thing
+most likely to fail on the inference tier is the **first** deploy, where
+there is nothing to roll back to and where rolling back destroys the logs
+that say why. One task, one instance: read the log and redeploy. The gateway
+is the opposite — it deploys often, fails fast, and has a good version
+behind it.
+
+### Blocker 7: no HTTPS, decided rather than deferred
+
+An ACM public certificate requires a validated domain, and there is none.
+Three options were real:
+
+1. **Leave `:80`.**
+2. **CloudFront in front of the ALB**, which supplies HTTPS on a free
+   `*.cloudfront.net` certificate with no domain at all.
+3. **Import a self-signed certificate**, which serves `:443` and shows every
+   visitor a full browser interstitial — worse than plain HTTP.
+
+**Option 2 is the one that fails on a number.** CloudFront's origin response
+timeout defaults to **30 s**, and above **60 s** it needs a Service Quotas
+increase; the CDK `HttpOrigin` property is capped at 60 s in the library
+regardless. Now put the stack's own arithmetic beside it — the same
+assertion `stack.py` refuses to synth without:
+
+```
+max_inflight   = max_num_seqs 8 + queue_depth_max 30  = 38
+worst queued   = 38 / 0.83 req/s                      = 45.8 s
++ generation                                           =  9.6 s
+worst admitted request                                 = 55.4 s
+```
+
+For `stream:false` — which is exactly what the graded Artillery run sends —
+the gateway emits no bytes until generation finishes, so that 55.4 s is one
+unbroken silence. CloudFront's default would cut it at 30 s, and even an
+approved increase to 60 s leaves **4.6 seconds** of margin on a number that
+was measured, not guaranteed. The result would be 504s on the deepest
+admitted requests: precisely the failure mode admission control was built to
+convert into a 429, reintroduced one layer further out.
+
+**Decision: ship on `:80`.** The honest version for Q&A is that HTTPS here
+needs a domain, and that the no-domain workaround puts a 30-second timeout
+in front of a path that can legitimately take 55. The two are separable —
+with a domain this is an ACM certificate, a `:443` listener and a redirect,
+roughly fifteen lines — so the gap is a missing prerequisite, not a missing
+design.
+
+What this does cost, and is worth saying first rather than being asked:
+traffic to the demo is in clear text, so anything typed into the chat is
+readable on the path, and the browser will mark the page not secure during
+the peer vote.
 
 ---
 

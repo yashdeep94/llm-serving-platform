@@ -69,6 +69,27 @@ DEFAULTS = {
     "inference_instance_type": "g6.xlarge",  # SPEC: 1x NVIDIA L4 (24 GB), 4
                                       # vCPU, 16 GiB. The card design/13
                                       # measured ~166 tok/s at 8-way on.
+                                      #
+                                      # CONSTRAINED BY QUOTA, not by taste.
+                                      # L-DB2E81BA (On-Demand G/VT) was
+                                      # granted at 8 vCPUs, and the unit is
+                                      # vCPUs, not instances. One g6.xlarge
+                                      # spends 4 of those 8. That is the
+                                      # whole budget worth knowing:
+                                      #   g6.xlarge  x1 = 4  -> fits, 4 spare
+                                      #   g6.xlarge  x2 = 8  -> fits exactly
+                                      #   g6.2xlarge x1 = 8  -> fits exactly,
+                                      #                         same ONE L4,
+                                      #                         more host CPU
+                                      #   g6.4xlarge x1 = 16 -> REFUSED
+                                      # A refusal does not look like a
+                                      # refusal: the ASG logs
+                                      # VcpuLimitExceeded in its activity
+                                      # history, CloudFormation sees no
+                                      # event at all and waits on service
+                                      # stabilization for ~3 hours before
+                                      # rolling back. Check the quota before
+                                      # changing this line, not after.
     "inference_gpu_count": "1",       # SPEC: cards given to the engine
                                       # container. The task is placed only on
                                       # an instance that has this many free.
@@ -383,6 +404,11 @@ class LlmServingStack(Stack):
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
             instance_type=ec2.InstanceType(ctx("inference_instance_type")),
             machine_image=ecs.EcsOptimizedImage.amazon_linux2023(ecs.AmiHardwareType.GPU),
+            # max == desired, deliberately. At max 1 the ASG replaces an
+            # unhealthy instance by terminating first and launching second,
+            # so it never holds two at once -- which is a brief outage, and
+            # is also what keeps the tier inside an 8 vCPU quota without
+            # having to reason about overlap during a replacement.
             min_capacity=0,
             max_capacity=ctx_int("inference_count"),
             desired_capacity=ctx_int("inference_count"),
