@@ -32,11 +32,26 @@ import { Sources } from "./Sources";
 
 const MAX_TOKENS = 512;
 
+/**
+ * Starters for the empty screen.
+ *
+ * These used to be four questions about this system's own internals -- token
+ * buckets, queue depth, KV cache. They answered well, because the system
+ * prompt knows about all of it, but they framed the product as a demo of
+ * itself: the first thing a new reader was offered was a quiz on the
+ * infrastructure they are standing on. Nobody opens an assistant wanting to
+ * discuss its admission control.
+ *
+ * General, and phrased as the reader's own errand rather than as a topic --
+ * "Draft an email", not "Email drafting". One each from the four things
+ * people actually arrive with: write something, understand something, decide
+ * something, fix something.
+ */
 const SUGGESTIONS = [
-  "What happens when more requests arrive than the GPU can serve?",
-  "Explain how a token bucket differs from a request rate limit.",
-  "Why does a queue need a maximum depth?",
-  "What is a KV cache, and why does it set the capacity limit?",
+  "Draft an email I've been putting off",
+  "Explain something in plain language",
+  "Talk through a decision I'm stuck on",
+  "Find what's wrong with this code",
 ];
 
 /**
@@ -203,6 +218,7 @@ export function Chat() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
 
   const active = useMemo(
     () => sessions.find((s) => s.id === activeId) ?? sessions[0],
@@ -399,6 +415,13 @@ export function Chat() {
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     stickRef.current = distance < 80;
     setShowJump(!stickRef.current);
+    // The header rule exists to stop text sliding out from under the header
+    // with nothing between the two. Until something is actually scrolled up
+    // there, it divides a surface from itself -- a hard line across the top
+    // of an otherwise empty white screen, and the most prominent mark on the
+    // first thing anyone sees. So it is drawn only once there is content
+    // behind it to separate.
+    setScrolled(el.scrollTop > 2);
   }, []);
 
   const scrollToBottom = useCallback((smooth = false) => {
@@ -808,7 +831,20 @@ export function Chat() {
         <div aria-live="polite" aria-atomic="true" className="sr-only">
           {streaming ? "Generating a response." : announcement}
         </div>
-        <header className="flex items-center gap-2 border-b border-rule px-3 py-2.5 md:px-5">
+        <header
+          className={`flex items-center gap-2 border-b px-3 py-2.5 transition-colors
+                      duration-200 md:px-5 ${
+                        // `&& !isEmpty` is belt and braces. Switching from a
+                        // scrolled conversation to a new one shrinks the
+                        // content, and clearing `scrolled` then depends on
+                        // the browser firing a scroll event as it clamps
+                        // scrollTop to 0. Chrome does; relying on it would
+                        // leave a stray rule across the top of the welcome
+                        // screen if any engine did not. The empty screen has
+                        // nothing to scroll, so it can simply never draw it.
+                        scrolled && !isEmpty ? "border-rule" : "border-transparent"
+                      }`}
+        >
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
@@ -824,7 +860,14 @@ export function Chat() {
           {opsLink && (
             <a
               href="/ops"
-              className="touch-target rounded px-2 py-1 text-[12px] text-ink-faint transition hover:text-ink"
+              // A destination, not a caption. As bare faint text at 12px in
+              // the corner this was indistinguishable from the metadata
+              // elsewhere on the header, and it is the only link in the
+              // product surface that leaves it. A hairline and a radius say
+              // "this is a control" without raising its volume.
+              className="touch-target rounded-lg border border-rule px-2.5 py-1 text-[12px]
+                         text-ink-soft transition duration-150 hover:border-ink/30
+                         hover:text-ink"
             >
               Operations
             </a>
@@ -845,33 +888,66 @@ export function Chat() {
             // 1920x1080: a 357px hero pinned to the top of a 670px
             // scrollport with ~310px of dead space under it. This is the
             // first frame anyone sees.
-            <div className="flex min-h-full flex-col justify-center px-4 py-6 sm:py-10 md:px-6">
+            // JUSTIFY-END, NOT CENTER, AND THE REASON IS THE COMPOSER.
+            // Centred, this block sat ~340px above an input that is pinned
+            // to the bottom of the window, so the first screen was a
+            // headline floating alone with the one control you need out of
+            // reach beneath it. Gemini and Claude solve that by lifting the
+            // composer into the middle of the page -- which then has to
+            // teleport to the bottom the moment you send, remounting and
+            // taking the keyboard focus with it.
+            //
+            // Anchoring the hero to the bottom instead gets the same thing
+            // their layout is actually buying -- greeting, starters and
+            // input as ONE adjacent cluster the eye reads straight down --
+            // while the composer never moves at all. The empty space
+            // collects above the greeting, which is where a large quiet
+            // margin belongs on a page set in a serif anyway.
+            <div className="flex min-h-full flex-col justify-end px-4 pb-1 pt-10 md:px-6">
               <div className="mx-auto w-full max-w-[52rem]">
-                <h2 className="font-serif text-[1.625rem] leading-tight text-ink sm:text-[2rem]">
+                {/* The one orchestrated entrance in the app. Everything else
+                    animates to mark an event; this runs once, on the first
+                    screen, and the starters follow the greeting in sequence
+                    so the cluster assembles downward towards the composer
+                    rather than appearing all at once. */}
+                <h2
+                  className="hero-in font-serif text-[1.75rem] leading-tight tracking-[-0.01em]
+                             text-ink sm:text-[2.125rem]"
+                >
                   {greeting()}
                   {who ? `, ${who}` : ""}
                 </h2>
-                <p className="mt-2 max-w-[44ch] text-[13.5px] leading-relaxed text-ink-soft sm:mt-2.5 sm:text-[14px]">
-                  {/* The model name comes from /v1/capabilities. It was
-                      hardcoded here, so changing the model left this line
-                      naming the previous one. Until the answer arrives the
-                      sentence simply omits it rather than flashing a guess
-                      that may be wrong. */}
-                  {caps?.model
-                    ? `Running ${caps.model} on a single GPU. `
-                    : "Running on a single GPU. "}
-                  Responses stream as they are generated, and you can stop one
-                  at any time.
-                </p>
-                <ul className="mt-5 grid gap-2 sm:mt-7 sm:grid-cols-2">
-                  {SUGGESTIONS.map((s) => (
+                {/* The model name used to be here ("Running Qwen3-14B on a
+                    single GPU"). Which model is serving is an operator's
+                    fact, not a reader's: it cannot be acted on, it dates the
+                    screen the day the model changes, and it is the first
+                    thing anyone saw. MODEL_LABEL still reaches the client on
+                    /v1/capabilities -- the operations console is where it
+                    belongs. */}
+                <ul className="mt-5 flex flex-wrap gap-2 sm:mt-6">
+                  {SUGGESTIONS.map((s, i) => (
                     <li key={s}>
                       <button
                         type="button"
                         onClick={() => void send(s)}
-                        className="h-full w-full rounded-lg border border-rule bg-paper-sunk/40
-                                   px-3.5 py-3 text-left text-[13px] leading-snug text-ink-soft
-                                   transition hover:border-ink/25 hover:text-ink"
+                        // 70ms apart: close enough to read as one movement,
+                        // far enough that the order is legible. The delay is
+                        // inline because it is per-item data, not a style --
+                        // and prefers-reduced-motion drops the animation
+                        // outright, which makes the delay moot rather than
+                        // leaving items invisible.
+                        style={{ animationDelay: `${90 + i * 70}ms` }}
+                        // A FILL, NOT AN OUTLINE. Four outlined chips sat
+                        // directly above an outlined composer, so the first
+                        // screen was five boxes of the same weight and
+                        // nothing on it read as the thing to use. The tint
+                        // separates them from white paper without adding a
+                        // line, and deepening it on hover is a clearer
+                        // affordance than darkening a border was.
+                        className="hero-in rounded-xl bg-paper-sunk px-3.5 py-2 text-left
+                                   text-[13px] leading-snug text-ink-soft transition
+                                   duration-150 hover:-translate-y-px hover:bg-rule/45
+                                   hover:text-ink active:translate-y-0 active:scale-[0.98]"
                       >
                         {s}
                       </button>
@@ -1102,6 +1178,36 @@ export function Chat() {
           onRemoveAttachment={(id) =>
             setAttachments((prev) => prev.filter((a) => a.file_id !== id))
           }
+        />
+
+        {/* THE COMPOSER NEVER MOVES IN THE DOM. THIS MOVES THE FLOOR.
+            On the empty screen the input should sit with the greeting as one
+            cluster, the way Gemini's and Claude's do -- but they get there by
+            rendering the composer in the middle of the page and relocating it
+            to the bottom on the first send, which remounts it and takes the
+            keyboard focus out of a box the reader was just typing in.
+
+            A spacer below it does the same job from the other side. Empty, it
+            grows and lifts the composer off the bottom edge; on the first
+            message it collapses and the composer settles back down. Same
+            element throughout: no remount, no lost focus, no reflow of the
+            conversation, and because flex-grow is an animatable property the
+            whole thing is one 340ms movement rather than a cut.
+
+            GROW 0.6, NOT 1. The hero sits at the BOTTOM of the scroll area
+            above, so that half of the split has to carry the greeting and the
+            starters as well as its share of the blank paper. An even split
+            put ~165px above the greeting against ~315px below the composer --
+            still lopsided, just the other way up. 0.6 lands them within about
+            20px of each other at the window heights this is read at.
+
+            aria-hidden: it is 300px of nothing, and a screen reader landing
+            on an unlabelled region between the composer and the end of the
+            document learns only that something is there. */}
+        <div
+          aria-hidden="true"
+          className="shrink-0 transition-[flex-grow] duration-[340ms] ease-[cubic-bezier(0.32,0.72,0,1)]"
+          style={{ flexGrow: isEmpty ? 0.6 : 0, flexBasis: 0 }}
         />
       </main>
 

@@ -28,30 +28,58 @@
   --font-serif: "Newsreader Variable", ui-serif, Georgia, serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
-  /* Product surface: paper and ink. */
-  --color-paper: #fbfaf7;
-  --color-paper-sunk: #f2f1ec;
-  /* 1.80:1 against paper, raised from #e2e0d8 at 1.27:1. This one token
-     draws every card, the composer, the panel, the sidebar and the header
-     edge, so it is the whole structure of the interface. A 1.27:1 hairline
-     survives a laptop screen and disappears on a projector in a lit room --
-     the layout flattens into floating text exactly when a room full of
-     people is looking at it. Still a hairline, now a visible one. */
-  --color-rule: #bfbdb5;
-  --color-ink: #1a2238;
+  /* Product surface: paper and ink.
+
+     THE READING SURFACE IS WHITE, AND THE WHOLE PALETTE IS ONE HUE FAMILY.
+     Both of those were wrong before and they were wrong together. Paper was
+     #fbfaf7, a warm beige, and ink was #1a2238, a cool navy -- a warm ground
+     under cold text, with warm-grey rules over the top. Put this app beside
+     Gemini or HuggingChat and the mismatch is what you see first: theirs
+     read as clean white, ours read as grey and slightly dirty, because every
+     surface sat inside a narrow muddy band between #fbfaf7 and #f2f1ec with
+     nothing actually bright anywhere on the screen.
+
+     So: paper is pure white, the sunk surface carries the only tint, and ink
+     moved to a warm near-black (#1c1a17) that belongs to the same hue family
+     as the tint. The serif, not the beige, is what makes this app look like
+     paper -- and the serif reads better on white than it did on cream.
+
+     Every ratio below was re-measured against the new paper, and every one
+     of them is at or above the floor the old value was chosen to hit. */
+  --color-paper: #ffffff;
+  /* The sidebar, cards, code chips and the composer well. 1.12:1 against
+     paper -- deliberately slight, because it now carries structure that used
+     to be drawn with borders. */
+  --color-paper-sunk: #f4f2ed;
+  /* 1.84:1 against paper, which clears the 1.80:1 this token was raised to
+     when it was #bfbdb5 on cream (and well clear of the #e2e0d8 hairline at
+     1.27:1 before that). The argument for that floor has not changed: this
+     draws the composer, the cards, the panel and the header edge, and a
+     hairline that survives a laptop screen disappears on a projector in a
+     lit room -- the layout flattens into floating text exactly when a room
+     full of people is looking at it.
+
+     What DID change is how often it is used. A visible rule round every chip,
+     down the sidebar and under the header turned the first screen into a
+     form; structure now comes from --color-paper-sunk where a fill will do,
+     and the rule is kept for edges that genuinely divide two surfaces. */
+  --color-rule: #c4bfb2;
+  --color-ink: #1c1a17;
   /* The user's own message bubble. Its own token because in dark mode
      --color-ink inverts to near-white, which made the bubble the brightest
      object on the screen -- brighter than the answer, which is the thing
      actually meant to be read, and a glare source at night. */
-  --color-bubble: #1a2238;
-  --color-bubble-ink: #fbfaf7;
-  --color-ink-soft: #5b6478;
-  /* 4.55:1 on --color-paper. The previous #8a92a3 measured 2.99:1, under
-     the 4.5 AA needs at these sizes -- and this one token carries the
+  --color-bubble: #1c1a17;
+  --color-bubble-ink: #faf9f6;
+  /* 7.77:1 on paper. */
+  --color-ink-soft: #56524b;
+  /* 5.37:1 on paper and 4.80:1 on the sunk surface, so it clears 4.5 AA on
+     BOTH -- the old #6d7381 was chosen at 4.55:1 against paper alone, and
+     this token also sits on the sidebar and inside cards. It carries the
      composer placeholder, the keyboard hint, artifact metadata, source
-     hostnames and the Operations link, which read as DISABLED rather than
-     quiet. Hue preserved; only lightness moved. */
-  --color-ink-faint: #6d7381;
+     hostnames and the Operations link, all of which read as DISABLED rather
+     than quiet when they go under. */
+  --color-ink-faint: #6f6a61;
 
   /* Scrim. Its own token because it must NOT follow the theme. This was
      `bg-ink/25` and `color-mix(... --color-ink ...)`, which is correct in
@@ -98,27 +126,32 @@
    code block is a confident dark slab; in dark mode it was invisible but for
    its 1px border. A reader should know a region is code without reading it. */
 @media (prefers-color-scheme: dark) {
-  .prose-answer pre { background: #171d26; }
+  .prose-answer pre { background: #1f1e1b; }
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-paper: #10141b;
-    --color-paper-sunk: #181e27;
-    --color-rule: #3b424d;
-    --color-ink: #e7eaf0;
-    --color-bubble: #222a38;
-    --color-bubble-ink: #e7eaf0;
-    --color-ink-soft: #9aa3b4;
-    /* 5.30:1 on paper, 4.81:1 on paper-sunk, raised from #6f7889 at
-       4.15/3.77. The note above the LIGHT value of this token records
-       raising it to 4.55:1 for exactly this reason -- and only the light
-       value was changed; the dark one was never re-measured. Same token,
-       same argument, same fix: it carries the composer placeholder, the
-       "Enter sends" hint, artifact metadata, source hostnames and the
-       Operations link, all of which read as DISABLED when they are merely
-       quiet. */
-    --color-ink-faint: #808a9c;
+    /* Warm neutral, not cool navy. These used to be a blue-black family
+       (#10141b / #e7eaf0) under a warm cream light theme, so the app changed
+       temperature as well as polarity when the system flipped. Now both
+       themes sit on the same warm axis and dark mode is simply the light
+       one inverted. Ratios re-measured against the new paper; each is at or
+       above what the cool value it replaced measured. */
+    --color-paper: #141413;
+    --color-paper-sunk: #1d1c1a;
+    /* 1.85:1 on paper, against 1.82:1 for the #3b424d it replaces. */
+    --color-rule: #47423a;
+    --color-ink: #ece9e3;
+    --color-bubble: #2a2824;
+    --color-bubble-ink: #ece9e3;
+    /* 6.92:1 on paper. */
+    --color-ink-soft: #a39e95;
+    /* 5.04:1 on paper, 4.65:1 on paper-sunk -- clears 4.5 AA on both, as
+       the light value of this token does. It carries the composer
+       placeholder, the "Enter sends" hint, artifact metadata, source
+       hostnames and the Operations link, all of which read as DISABLED when
+       they are merely quiet. */
+    --color-ink-faint: #8b857b;
     --color-signal: #e0a141;
     --color-signal-dim: #2e2413;
     --color-alarm: #e2705f;
@@ -129,7 +162,7 @@
     border: 1px solid var(--color-rule);
   }
   .prose-answer code {
-    background: #222a35;
+    background: #26241f;
   }
 }
 
@@ -603,6 +636,35 @@ textarea:focus-visible {
   animation: settle 260ms ease-out both;
 }
 
+/* THE ONE ENTRANCE THAT RUNS ON LOAD.
+   The rule above this section says nothing animates on load, and that holds
+   everywhere a reader returns to: a conversation they are mid-way through
+   should be there the instant it paints, not assemble itself while they
+   wait. The empty screen is the exception, because there is nothing on it to
+   delay -- no answer to read, no scroll position to restore -- and it is the
+   only screen whose job is to be inviting rather than to get out of the way.
+
+   Longer and softer than `settle` (420ms against 200ms, and 10px against 4):
+   `settle` marks an event that already happened, so it has to resolve before
+   the reader looks for the thing; this one IS the thing being looked at, and
+   at 200ms it read as a flicker rather than as an arrival. The curve is
+   decelerating with no overshoot -- the greeting should come to rest, not
+   bounce. Chat.tsx staggers the starters off this same animation with an
+   inline delay. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.hero-in {
+  animation: rise 420ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
 /* Waiting for the first token.
    Three dots carrying a wave, which is the one piece of idle motion the app
    allows besides the caret -- and for the same reason: it is the only
@@ -718,6 +780,12 @@ textarea:focus-visible {
      rather than shortened -- the app simply arrives already settled. */
   .turn-in,
   .reveal-in,
+  /* The staggered delays on the starters are carried inline, so dropping
+     this animation has to drop them with it -- `both` plus a 300ms delay
+     and no animation would hold them at opacity 0 permanently. `animation:
+     none` discards the delay along with the keyframes, which is exactly
+     why this is switched off rather than shortened. */
+  .hero-in,
   .panel-in,
   .panel-in-right,
   .scrim-in,

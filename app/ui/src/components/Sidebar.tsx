@@ -50,14 +50,29 @@ export function Sidebar({
   };
 
   return (
-    <div className="flex h-full flex-col border-r border-rule bg-paper-sunk/45">
+    <div
+      // NO border-r. With paper at pure white and this panel carrying the
+      // tint, the fill already draws the edge -- the border was a third line
+      // in the same 40px of screen as the header rule and the New chat
+      // button, and it is the first thing that made the app look like a form
+      // rather than a surface.
+      className="flex h-full flex-col bg-paper-sunk"
+    >
       <div className="flex items-center gap-2 px-3 pb-2 pt-3.5">
         <button
           type="button"
           onClick={onNew}
-          className="flex flex-1 items-center gap-2 rounded-lg border border-rule
-                     bg-paper px-2.5 py-2 text-[13px] font-medium text-ink
-                     transition hover:border-ink/30"
+          // THE ONE FILLED CONTROL IN THE SIDEBAR. It used to be an
+          // outlined box on paper -- the same border, radius, type size and
+          // weight as the conversation row directly beneath it, so the
+          // action and the list of past chats were visually the same kind
+          // of thing and nothing on the panel read as primary. Filling it
+          // in ink settles that in one step, and costs no colour: the rule
+          // this app follows is that HUE is reserved for scarcity, not that
+          // contrast is.
+          className="flex flex-1 items-center gap-2 rounded-xl bg-ink px-3 py-2.5
+                     text-[13px] font-medium text-paper transition duration-150
+                     hover:bg-ink/90 active:scale-[0.99]"
         >
           <Plus size={14} />
           New chat
@@ -113,8 +128,13 @@ export function Sidebar({
                   </div>
                 ) : (
                   <div
-                    className={`group flex items-center gap-1 rounded-lg px-1 transition ${
-                      active ? "bg-paper shadow-[0_0_0_1px] shadow-rule" : "hover:bg-rule/40"
+                    // The active row is a filled surface, not a ringed one.
+                    // The 1px ring made it a second outlined box competing
+                    // with New chat above; now that New chat is solid ink,
+                    // the list can be quiet -- paper for the row you are in,
+                    // nothing at all for the rest.
+                    className={`group flex items-center gap-1 rounded-lg px-1 transition duration-150 ${
+                      active ? "bg-paper" : "hover:bg-paper/70"
                     }`}
                   >
                     <button

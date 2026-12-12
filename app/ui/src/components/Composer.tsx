@@ -116,7 +116,19 @@ export function Composer({
     (value.trim().length > 0 || attachments.length > 0) && !streaming && !disabled;
 
   return (
-    <div className="pad-safe-bottom border-t border-rule bg-paper px-4 pt-3.5">
+    // NO TOP RULE. There was a full-width `border-t border-rule` here, and it
+    // never divided anything: the conversation lives in a separate scrolling
+    // element that ENDS where this begins, so content is already clipped at
+    // that boundary and has never passed under it. The line only marked an
+    // edge the layout enforces anyway.
+    //
+    // On cream paper it was easy to miss. On white, with the header rule now
+    // drawn only when something is scrolled up against it, it was the last
+    // hard edge-to-edge line on the screen and the heaviest mark in the
+    // product surface. The composer's own well -- tinted, rounded, bordered --
+    // already reads as a distinct object sitting on the page, which is the
+    // job the rule was supposed to be doing.
+    <div className="pad-safe-bottom bg-paper px-4 pt-3.5">
       <div className="mx-auto w-full max-w-[52rem]">
         {editingFile && (
           // Without this the composer looks identical whether the next
@@ -173,8 +185,13 @@ export function Composer({
         )}
 
         <div
-          className="flex items-end gap-2 rounded-xl border border-rule bg-paper-sunk/60
-                     px-3 py-2.5 transition focus-within:border-ink/35"
+          // Keeps its border: this one is a text field, and an input needs a
+          // declared edge in a way a suggestion chip does not. Rounded a step
+          // further and sat on the full tint rather than 60% of it, so that
+          // on white paper it reads as the deepest, most deliberate object on
+          // the screen -- which is what it is.
+          className="flex items-end gap-2 rounded-2xl border border-rule bg-paper-sunk
+                     px-3.5 py-3 transition focus-within:border-ink/35"
         >
           <textarea
             ref={ref}
