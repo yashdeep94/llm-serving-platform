@@ -2,16 +2,22 @@
 
 WHY THIS IS A SEPARATE STACK, and not six more lines in stack.py.
 
-Its lifetime is not the serving stack's. The serving stack is torn down
-between demos -- it rents a GPU by the hour, so leaving it up is a real bill
--- and a user's generated documents must not go with it. Two stacks is the
-only way to say that in CloudFormation: `cdk destroy LlmServingStack` cannot
-reach a resource it does not own.
+Its lifetime is not the serving stack's. The serving stack rents a GPU by
+the hour, so it is torn down between sessions -- several times a week. The
+store does not have to be, and separating them means `cdk destroy
+LlmServingStack` CANNOT touch the bucket or the table, whatever anyone
+types. That separation is structural and holds regardless of the knob below.
 
-RemovalPolicy.RETAIN says the rest. Destroying even THIS stack leaves the
-bucket and the table standing, to be removed by hand. That is deliberate
-asymmetry: the cost of an accidental `cdk destroy` is two orphaned resources
-costing cents, against losing everything anyone has uploaded.
+WHAT THE KNOB CHOOSES is only what happens when you destroy the STORAGE
+stack, which is a thing you do on purpose:
+
+    artifact_removal_policy=destroy  (default)  bucket and table go with it
+    artifact_removal_policy=retain              they survive, removed by hand
+
+Destroy is the default because that is the real usage: deploy, demo,
+destroy. A RETAINed store on that cycle is not safety, it is a pile of
+orphaned buckets nobody remembers creating, each one still billing. Flip to
+retain the moment a file in there belongs to someone who would miss it.
 
 WHAT IT REPLACES. With ARTIFACT_BUCKET unset the gateway falls back to
 ValkeyBlobStore, which writes the file BYTES into the cache with SETEX
@@ -31,7 +37,7 @@ already: metadata expired at 24 h while the bytes lived 30 days, leaving 29
 days of objects nobody could reach and everybody paid for.
 
 Deploy:
-    cdk deploy LlmServingStorageStack
+    cdk deploy LlmServingStorageStack  [-c artifact_removal_policy=retain]
     cdk deploy LlmServingStack \
       -c artifact_bucket=<BucketName output> \
       -c artifact_table=<TableName output>
@@ -49,8 +55,23 @@ from aws_cdk import (
 from constructs import Construct
 
 # SPEC: the single retention number. Overridable, and read by the serving
-# stack from the same default so the two cannot disagree.
+# stack from the same default so the two cannot disagree. This is the
+# per-ITEM lifetime -- how long one artifact lives. Not to be confused with
+# artifact_removal_policy below, which is the lifetime of the STORE.
 DEFAULT_RETENTION_DAYS = "30"
+
+# SPEC: what `cdk destroy` does to the bucket and the table.
+#
+#   destroy (default) -- they go with the stack. Right for this project:
+#                        the whole cycle is deploy, demo, destroy, and a
+#                        RETAINed store just leaves orphans to find and
+#                        delete by hand later.
+#   retain            -- they survive `cdk destroy`, to be removed
+#                        deliberately. Right the moment anyone other than
+#                        us puts a file in.
+#
+# Flip it with: cdk deploy LlmServingStorageStack -c artifact_removal_policy=retain
+DEFAULT_REMOVAL_POLICY = "destroy"
 
 
 class ArtifactStorageStack(Stack):
@@ -62,14 +83,33 @@ class ArtifactStorageStack(Stack):
             or DEFAULT_RETENTION_DAYS
         )
 
+        policy_name = str(
+            self.node.try_get_context("artifact_removal_policy")
+            or DEFAULT_REMOVAL_POLICY
+        ).strip().lower()
+        if policy_name not in ("destroy", "retain"):
+            raise ValueError(
+                "artifact_removal_policy must be 'destroy' or 'retain', "
+                "got {!r}.".format(policy_name))
+        destroying = policy_name == "destroy"
+        removal_policy = RemovalPolicy.DESTROY if destroying else RemovalPolicy.RETAIN
+
         bucket = s3.Bucket(
             self,
             "ArtifactBucket",
-            # SPEC: RETAIN, and auto_delete_objects deliberately NOT set.
-            # auto_delete_objects attaches a Lambda that empties the bucket on
-            # stack deletion, which is precisely the behaviour this stack
-            # exists to prevent.
-            removal_policy=RemovalPolicy.RETAIN,
+            removal_policy=removal_policy,
+            # NOT independent of the line above, which is the trap here.
+            #
+            # RemovalPolicy.DESTROY on its own does NOT delete a bucket that
+            # has objects in it -- S3 refuses, CloudFormation reports
+            # "The bucket you tried to delete is not empty", and the whole
+            # destroy fails partway with the stack in DELETE_FAILED. Since
+            # the point of destroy mode is not having to tidy up by hand,
+            # the emptying Lambda has to come with it.
+            #
+            # Under retain it must be absent: it would be a Lambda whose only
+            # job is to delete exactly what retain exists to keep.
+            auto_delete_objects=destroying,
             encryption=s3.BucketEncryption.S3_MANAGED,
             # SPEC: no public access, ever. These files are one user's
             # uploads and one user's generated documents. The gateway reads
@@ -126,9 +166,15 @@ class ArtifactStorageStack(Stack):
             # invisible to a caller. Worth saying out loud, because "TTL
             # means gone" is the usual assumption and it is wrong.
             time_to_live_attribute="ttl",
+            # Tied to the same knob on purpose. Point-in-time recovery is
+            # the ability to restore the table to any second in the last 35
+            # days -- which is worth paying for only if the table is meant
+            # to outlive a demo. On a table that is destroyed with its stack
+            # it is a continuous backup of something already agreed to be
+            # disposable.
             point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
-                point_in_time_recovery_enabled=True),
-            removal_policy=RemovalPolicy.RETAIN,
+                point_in_time_recovery_enabled=not destroying),
+            removal_policy=removal_policy,
         )
 
         CfnOutput(self, "ArtifactBucketName", value=bucket.bucket_name)

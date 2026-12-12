@@ -15,12 +15,25 @@ Two stacks, on purpose, with different lifetimes.
 
 | Stack | Holds | Lifetime |
 |---|---|---|
-| `LlmServingStorageStack` | artifact S3 bucket, artifact DynamoDB table | **Deploy once, leave up.** Both are `RemovalPolicy.RETAIN`. Costs cents. |
-| `LlmServingStack` | VPC, ALBs, ECS cluster, GPU ASG, gateway, ElastiCache, dashboard | **Torn down between sessions.** Rents a GPU by the hour. |
+| `LlmServingStorageStack` | artifact S3 bucket, artifact DynamoDB table | Deploy once per cycle. Costs cents. |
+| `LlmServingStack` | VPC, ALBs, ECS cluster, GPU ASG, gateway, ElastiCache, dashboard | **Torn down after every session.** Rents a GPU by the hour. |
 
 They are deliberately **not** linked by a CDK dependency. The serving stack
 takes the bucket and the table by name, so `cdk destroy LlmServingStack`
-cannot reach them.
+cannot reach them — whatever you type, destroying the expensive stack never
+touches the store. That is structural.
+
+**What happens when you destroy the STORAGE stack is a knob**, defaulting to
+the demo cycle:
+
+```
+artifact_removal_policy=destroy    default, bucket and table go with it
+artifact_removal_policy=retain     they survive, to be removed by hand
+```
+
+Under `destroy` an emptying Lambda is attached, because `RemovalPolicy.DESTROY`
+alone does not delete a bucket with objects in it — S3 refuses and the
+destroy fails partway with the stack in `DELETE_FAILED`.
 
 ---
 
@@ -125,10 +138,16 @@ pip install -r ../requirements-dev.txt
 cdk synth > /dev/null && echo "synth OK"
 ```
 
-Storage first, once, ever:
+Storage first:
 
 ```bash
 cdk deploy LlmServingStorageStack --require-approval never
+```
+
+Keeping the artifacts across a teardown instead:
+
+```bash
+cdk deploy LlmServingStorageStack --require-approval never -c artifact_removal_policy=retain
 ```
 
 Take its two outputs and pass them to the serving stack:
@@ -229,14 +248,28 @@ Open the UI at `$BASE_URL`.
 
 ## 8. Teardown
 
+Between sessions — the serving stack only. This is the one that costs money:
+the GPU instance, the NAT gateway and the two ALBs.
+
 ```bash
 cd "app/cdk" && source .venv/bin/activate
-cdk destroy LlmServingStack --force
+cdk destroy LlmServingStack
 ```
 
-**Only the serving stack.** The storage stack stays. The GPU instance, the
-NAT gateway and the two ALBs are what cost money; the bucket and table are
-cents.
+After the presentation, everything:
+
+```bash
+cdk destroy LlmServingStack
+cdk destroy LlmServingStorageStack
+```
+
+On the default `destroy` policy the second command takes the bucket and the
+table with it, emptying the bucket on the way. If you deployed the storage
+stack with `-c artifact_removal_policy=retain`, that command leaves both
+standing and you delete them by hand.
+
+`--force` only skips the `y/n` prompt. It has no effect on removal policies:
+a RETAINed resource survives it, and a DESTROY resource goes either way.
 
 Verify the expensive things actually went:
 
