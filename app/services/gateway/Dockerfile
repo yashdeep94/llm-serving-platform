@@ -27,7 +27,14 @@ FROM --platform=linux/amd64 python:3.12-slim
 WORKDIR /app
 COPY services/gateway/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY services/gateway/main.py services/gateway/limits.py ./
+# The WHOLE service directory, not a list of modules.
+#
+# It used to name main.py and limits.py explicitly. Every module added after
+# that -- pipeline, tools, auth, artifacts -- was silently left out of
+# the image, so the container died on import while the tests, which run from
+# the source tree, stayed green. A list of files that has to be edited by hand
+# whenever a file is added is a list that will be wrong.
+COPY services/gateway/ ./
 COPY --from=ui /ui/dist /app/ui
 ENV UI_DIR=/app/ui
 EXPOSE 8000

@@ -250,8 +250,8 @@ app/
     limits.py      token bucket (Lua) and admission leases
     artifacts.py   file generation — the gate, the parsers, the builders
     tools.py       web search, the search router, upload text extraction
-    safety.py      incremental output scanning
     auth.py        dev and Cognito token verification
+                   (the safety scanner is a class in main.py)
   ui/src/
     components/    Chat, Composer, Answer, Diagram, ArtifactPanel, Ops
     lib/           SSE client, session storage, auth, types
@@ -271,6 +271,6 @@ These are load-bearing, not decoration:
   verifiers. Each is swapped by configuration.
 - **Factory Method** — `artifacts.make_builder`, `tools.make_search_provider`,
   `safety.new_scan`.
-- **Null Object** — `NoopSearch` and the off-mode safety scanner, so no caller
+- **Null Object** — `NoopSearch` and the off-mode safety filter, so no caller
   needs to check whether the feature is enabled.
 - **Protection Proxy** — `ops_allowed` in front of every `/debug` route.

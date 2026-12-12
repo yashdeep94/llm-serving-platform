@@ -7,12 +7,12 @@ For what the pieces are and why, read **[../ARCHITECTURE.md](../ARCHITECTURE.md)
 For getting it running, read **[../CONTRIBUTING.md](../CONTRIBUTING.md)**.
 
 ```
-services/gateway/        FastAPI gateway — the pipeline, limiter, artifacts, tools
+services/gateway/        FastAPI gateway — main, pipeline, limits, artifacts, tools, auth
 services/inference/      vLLM server image and entrypoint
 services/model_fetcher/  init container, S3 -> task volume
 ui/                      React SPA, built and served by the gateway
 cdk/                     app.py and stack.py — SPEC values, overridable with -c
-tests/test_gateway.py    95 checks; no GPU, no Redis server, no Docker
+tests/test_gateway.py    94 checks; no GPU, no Redis server, no Docker
 dev/                     mock engine and load generator, development only
 scripts/                 seed the model to S3, measure throughput, break scenarios
 load-test/               Artillery definitions for the graded load test

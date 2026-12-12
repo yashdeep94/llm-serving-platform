@@ -1,0 +1,8 @@
+# Build context is app/, so without this the whole UI tree and the local
+# virtualenv are sent to the daemon on every build.
+**/__pycache__
+**/*.pyc
+.venv
+ui/node_modules
+ui/dist
+models
