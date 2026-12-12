@@ -1,0 +1,36 @@
+# Everything needed to run this project LOCALLY, in one venv:
+#
+#     python3 -m venv .venv
+#     .venv/bin/pip install -r requirements-dev.txt
+#
+# That covers the test suite, the load generator, the bench harness, and
+# running any service directly with uvicorn instead of through Docker.
+#
+# WHY THIS FILE EXISTS. The install line used to be written out by hand in
+# README.md, CONTRIBUTING.md and the test module's own docstring -- three
+# copies of a list that changes. It had already drifted once: boto3 became a
+# gateway dependency when artifacts moved to S3, and none of the three said
+# so, which is why a local venv could run the suite while silently skipping
+# the half of it that needs boto3 to even construct a store. One file, three
+# pointers.
+#
+# The SERVICE images do not use this file. Each Dockerfile installs the
+# runtime requirements for the thing it is building and nothing else -- see
+# services/*/Dockerfile -- because a test dependency has no business in a
+# production image. This file is the superset a developer wants.
+
+# The gateway's runtime dependencies. The builder service deliberately
+# installs this same file (services/builder/Dockerfile), because it runs the
+# same document-assembly code and a separate list would be a second thing to
+# forget.
+-r services/gateway/requirements.txt
+
+# An in-process Redis that executes real Lua, so the token bucket and the
+# admission leases are tested as written rather than mocked. [lua] is not
+# optional: without it the scripts do not run and the limiter tests pass
+# vacuously.
+fakeredis[lua]>=2.21
+
+# The CDK app, so `cdk synth` works without a second venv. Not needed to run
+# the tests, but needed to check a stack change compiles before deploying.
+-r cdk/requirements.txt

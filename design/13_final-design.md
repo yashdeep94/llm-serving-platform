@@ -17,7 +17,7 @@ Supersedes the open questions in `04_decisions.md` §3 and the CPU framing in `r
 | **Topology** | **Synchronous two-tier + event tail** | Artillery grades a **synchronous** HTTP response. Async on the request path measures enqueue latency. |
 | **Gateway** | **Fargate, FastAPI**, min 2 tasks | Cheap, already built, keeps the graded request contract intact. |
 | **Shared state** | **Redis / Valkey** — limiter + admission counters | **Required for correctness** once the gateway scales past one task (§4) |
-| **Admission threshold** | **queue depth 30** — derived so `queued_wait < 60 s` | Converts the ALB's **504** into our **429**. The thesis as arithmetic (§4) |
+| **Admission threshold** | **38 in flight** = batch 8 + queue 30 — derived so `wait + generation < 120 s`, and asserted at synth | Converts the ALB's **504** into our **429**. The thesis as arithmetic (§4) |
 | **Anonymous limit** | **300 tok/s refill, **10,000** burst** | 3× the collapse test, so **capacity binds before the limiter** (§11.2a) |
 | **Network** | Private subnets, NAT, **+ free S3 Gateway Endpoint** | The endpoint removes ~$0.82/cold-start in NAT data charges (§13) |
 | **Scaling** | **Two independent policies**, different signals | The 8× asymmetry between tiers *is* the thesis (§4) |
@@ -48,7 +48,7 @@ flowchart TB
 
     subgraph VPC["VPC — 2 AZs (forced: ALB needs 2), 1 NAT"]
         direction TB
-        ALB["<b>Public ALB</b> · idle timeout 60 s<br/>━━━━━━━━━━━━━<br/><b>:443 HTTPS</b> ← ACM cert<br/>  default → gateway<br/><b>:80 HTTP</b><br/>  rule: /v1/* · /health · /debug/* → <b>gateway</b><br/>  default → 301 HTTPS<br/><i>Artillery POSTs over :80 unredirected</i>"]
+        ALB["<b>Public ALB</b> · idle timeout 120 s<br/>━━━━━━━━━━━━━<br/><b>:443 HTTPS</b> ← ACM cert <i>(NOT BUILT)</i><br/>  default → gateway<br/><b>:80 HTTP</b><br/>  rule: /v1/* · /health · /debug/* → <b>gateway</b><br/>  default → 301 HTTPS<br/><i>Artillery POSTs over :80 unredirected</i>"]
 
         subgraph GWT["<b>Gateway tier</b> · Fargate · min 2, max 6"]
             GW["FastAPI :8000<br/>① token bucket, per user<br/>② admission control, bounded<br/>③ output budget — max_tokens cap<br/>④ safety filter<br/>⑤ EMF metrics<br/>───────────────<br/><b>+ serves the SPA as static files</b><br/><i>one origin · no CORS · no CDN</i>"]
@@ -257,9 +257,9 @@ order to **measure the 45 s** that makes the contrast real.
 
 ### 🎯 Sizing admission control — derived from the ALB timeout
 
-`alb_idle_timeout_s` is **60 s**, and for `stream:false` the gateway sends **zero bytes** until
-generation finishes. So anything queued longer than that is killed by the ALB as a **504** —
-in the **baseline** config, not just Scenario C.
+`alb_idle_timeout_s` is **120 s** — raised from 60, see below — and for `stream:false` the
+gateway sends **zero bytes** until generation finishes. So anything queued longer than that is
+killed by the ALB as a **504** — in the **baseline** config, not just Scenario C.
 
 > ### The constraint
 > ```
@@ -275,28 +275,72 @@ in the **baseline** config, not just Scenario C.
 |---|---|
 | generation at full load | 200 tok ÷ (166 ÷ 8) ≈ **9.6 s** |
 | max sustainable rate | 166 ÷ 200 ≈ **0.83 req/s** |
-| budget | 60 − 9.6 − 10 margin ≈ **40 s** |
-| **queue_depth_max** | 40 × 0.83 ≈ 33 → **set 30** |
+| in flight at the cap | `max_num_seqs` 8 + `queue_depth_max` 30 = **38** |
+| worst queued wait | 38 ÷ 0.83 ≈ **46 s** |
+| worst total | 46 + 9.6 ≈ **56 s**, against a 120 s timeout |
 
-**Beyond 30 queued → 429 + `Retry-After`.**
+**Beyond 38 in flight → 429 + `Retry-After`.**
 
-> ### ❓ "Why not just raise the ALB idle timeout?" — expect this question
-> **We can.** `alb_idle_timeout_s` is a `-c` knob and ALB accepts **1–4000 s**. We do not, for two
-> reasons:
+> ### ⚠️ The version of this table that shipped did not hold, and the load test showed it
 >
-> 1. **60 s is Break Scenario C's lever.** The professor's scenario sets it to **15** to demonstrate
->    timeout failures. Moving the baseline moves a SPEC value that is part of the graded exercise.
-> 2. **Raising it hides the problem rather than fixing it.** A 180 s timeout means a user waits
->    three minutes. That is not a working system — it is an unbounded queue with a longer fuse.
+> Two mistakes, and they compounded.
+>
+> **The formula counted the queue but not the batch.** `queue_depth_max` is not the number of
+> requests waiting — the gateway computes `max_inflight = MAX_NUM_SEQS + QUEUE_DEPTH_MAX`, so the
+> last admitted request waits behind *both*. The old row divided 30 by 0.83 and got 36 s; the real
+> wait was always `(seqs + queue) ÷ rate`.
+>
+> **Neither number was actually set on the deployed stack.** The CDK passed no `MAX_NUM_SEQS` and
+> no `QUEUE_DEPTH_MAX`, so the gateway used its own defaults — 32 and 30 — and admitted **62** in
+> flight. Meanwhile the engine's `--max-num-seqs` came from `entrypoint.sh`'s default of 32, not
+> from `inference_slots`, because the CDK was still passing `LLAMA_PARALLEL` to a container that
+> has run vLLM since the engine swap and reads no `LLAMA_*` variable at all.
+>
+> So the shipped arithmetic was: **62 ÷ 0.83 = 75 s of queue, plus 9.6 s of generation = 84 s,
+> against a 60 s idle timeout.** A 24-second overrun. The deepest admitted requests were killed by
+> the ALB as **504s** — the exact failure admission control exists to convert into a 429. The load
+> test was recording timeouts where the design claimed shedding.
+>
+> **The fix is that the rule is no longer prose.** `app/cdk/stack.py` refuses to synthesize if
+> `(max_num_seqs + queue_depth_max) ÷ max_sustainable_rps + generation_time_s` is not comfortably
+> under `alb_idle_timeout_s`, and names the slack when it fails. The old configuration is now
+> rejected with its own numbers. One `max_num_seqs` knob feeds both the engine and the gateway,
+> so the batch size the GPU runs and the batch size admission believes in cannot drift apart
+> again.
+
+> ### ❓ "You raised the ALB idle timeout — isn't that just hiding the 504s?" — expect this question
+> **It would be, on its own.** This section used to answer the opposite question and argue for
+> keeping 60 s. The honest answer now is better, because the reason for raising it is not the
+> 504s:
+>
+> 1. **The timeout was equal to `inference_read_timeout_s`.** Both were 60. Two timers on the same
+>    deadline race, and when the ALB won, the client got a 504 the gateway never logged and never
+>    counted — a failure invisible to our own metrics. Ours has to fire first so a timeout is our
+>    error, with our reason attached. That alone required them to differ.
+> 2. **The queue is still bounded, and now actually at the number we claim.** Raising the timeout
+>    without touching admission *would* be an unbounded queue with a longer fuse. Admission still
+>    sheds at 38 in flight; what changed is that 38 is now enforced on the deployed stack instead
+>    of 62, and the relationship between the two is a build-time assertion rather than a sentence
+>    in this document.
+> 3. **120 s is margin, not permission.** The worst admitted request takes ~56 s. The headroom
+>    exists so that a slower-than-measured GPU degrades into *our* 429s rather than the ALB's
+>    504s — the whole thesis of this section.
+>
+> **Break Scenario C still works**: `alb_idle_timeout_s` is a `-c` knob and the scenario sets it
+> to 15 explicitly, so the baseline value does not interfere with it.
 >    **The 60 s ceiling is what forces the admission threshold to exist**, and the threshold is the
 >    graded feature.
 >
-> **The answer to give:** *"We could have raised the idle timeout and made the 504s disappear. We
-> didn't, because the timeout isn't the bug — the unbounded queue is. We set admission so every
-> accepted request finishes inside the timeout we were given, and shed the rest with a 429."*
+> **The answer to give:** *"The timeout isn't the bug — the unbounded queue is. We found the
+> baseline admitting 62 requests in front of a 60-second timeout, which is 84 seconds of work on
+> a 60-second connection, so the deepest ones died as 504s instead of being shed as 429s. We set
+> admission so every accepted request finishes inside the timeout, gave the timeout enough margin
+> to sit clear of our own, and made the arithmetic a build-time assertion so it can't drift back."*
 >
-> **Escape hatch** if measured generation is far slower than 9.6 s and there is no time to re-tune:
-> raise to **120, not 180**, keep it a documented `-c` override, and still drop to 15 for Scenario C.
+> **This escape hatch has been taken.** It said: *if measured generation is far slower than 9.6 s,
+> raise to 120, not 180, keep it a `-c` override, and still drop to 15 for Scenario C.* 120 is now
+> the baseline — for the reasons above rather than for slow generation — and Scenario C still
+> overrides to 15.
 > *(A known alternative — trickling legal leading whitespace before the JSON body to reset the idle
 > timer — works, but it is the same keepalive hack flagged as a smell in §5. Admission first.)*
 
@@ -1186,7 +1230,7 @@ call frequency*. Both are in the final shape.
 | 🔴 **Auth on `/v1/chat` breaks the TA's Artillery run** | **grade-ending** | Anonymous = **per-IP bucket**, signed-in = per-user bucket. **Never require a JWT on the graded endpoint** (§11.2) |
 | 🔴 **No TLS** → `navigator.clipboard` undefined, "Not Secure" during the peer vote | high | Domain + ACM + HTTPS listener. ~1 h (§11.1) |
 | 🔴 **A blanket HTTP→HTTPS 301 breaks Artillery's POST** (301/302 convert POST→GET; ALB cannot do 307/308) | **grade-ending** | **Path-based `:80` rules** — forward `/v1/*`, redirect only the SPA (§17) |
-| 🔴 **Queued `stream:false` requests exceed the 60 s ALB idle timeout → 504s** | **high** | Set the admission threshold so `max_queued_wait < 60 s`. Turns 504s into 429s (§17) |
+| 🔴 **Queued `stream:false` requests exceed the ALB idle timeout → 504s** | **high** — *this happened: 62 admitted against 60 s* | Admission threshold set so `wait + generation < alb_idle_timeout`, timeout raised to 120 s, and `cdk synth` now fails if the two disagree (§4) |
 | 🔴 **Limiter / admission state kept in-process** while the gateway scales | **correctness** | Redis/Valkey, with **TTL or lease** — never a bare INCR/DECR |
 | **Qwen3-14B-AWQ unverified** under vLLM 0.35.0 | high | Verify the checkpoint loads **before** building around it |
 | ECS-on-EC2 GPU friction — AMI, capacity provider, driver matching | medium | **Fallback: a plain EC2 ASG running vLLM in Docker via userdata, registered to an ALB target group.** ~⅓ the CDK. Start with ECS; drop to this if it fights you on day one. |
@@ -1231,13 +1275,18 @@ to `/v1/chat` would arrive as a GET and return **405. Every request fails.**
 > **Hand them the `https://` target as well — but do not depend on them using it.**
 
 **2. Admission control must shed BEFORE the ALB idle timeout.**
-`alb_idle_timeout_s` is 60 s and, for `stream:false`, the gateway sends **zero bytes** until
-generation finishes. Any request queued longer than 60 s is killed by the ALB as a **504** — in the
-**baseline** config, not just Scenario C.
+`alb_idle_timeout_s` is 120 s (raised from 60 — see §4) and, for `stream:false`, the gateway sends
+**zero bytes** until generation finishes. Any request queued longer than that is killed by the ALB
+as a **504** — in the **baseline** config, not just Scenario C.
 
 ```
-max_admitted_queue_wait  <  alb_idle_timeout  (60 s)
+(max_num_seqs + queue_depth_max) ÷ max_sustainable_rps
+    + generation_time  <  alb_idle_timeout
 ```
+
+The batch counts, not just the queue: the gateway admits `MAX_NUM_SEQS + QUEUE_DEPTH_MAX`, so the
+last request in waits behind both. `app/cdk/stack.py` refuses to synthesize when this does not
+hold.
 
 > Little's Law turns that into a queue depth. Set the admission threshold from it and **504s become
 > 429s** — an infrastructure failure that reads as a bug becomes our design working on purpose.

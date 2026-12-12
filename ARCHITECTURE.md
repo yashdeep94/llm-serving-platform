@@ -86,6 +86,86 @@ appends and moves on; if the append fails the user never finds out. The engine
 loads 9 GB of weights at start and that is why its cold start is 5–8 minutes
 while the gateway's is 45 seconds — the two tiers are split along that gap.
 
+### 3. Where it actually runs — the VPC
+
+The two pictures above are logical: who calls whom. This one is physical:
+what sits in which subnet, and what can reach the internet. They answer
+different questions, and the second one is the security question.
+
+```mermaid
+flowchart TB
+    USER["Browser · Artillery"]
+
+    subgraph vpc["VPC · 10.0.0.0/16 · 2 availability zones"]
+        direction TB
+
+        subgraph pub["PUBLIC subnets ×2 — routed to the internet gateway"]
+            direction TB
+            ALB["<b>Public ALB</b><br/>:80 HTTP only ⚠️<br/>the only thing with<br/>an inbound route"]
+            NAT["NAT gateway ×1<br/>outbound only"]
+        end
+
+        subgraph priv["PRIVATE subnets ×2 — egress via NAT, no inbound route"]
+            direction TB
+            GW["<b>Gateway tasks</b> ×2<br/>Fargate · no public IP"]
+            IALB["Internal ALB<br/>scheme: internal"]
+            INF["<b>Inference task</b> ×1<br/>vLLM · one L4 GPU<br/>no public IP"]
+        end
+
+        S3EP(["S3 gateway endpoint<br/>a route, not an ENI"])
+    end
+
+    AWS["S3 · DynamoDB<br/>CloudWatch · Cognito"]
+    NET["The open internet<br/>web search"]
+
+    USER -->|":80"| ALB
+    ALB -->|":8000"| GW
+    GW -->|":8080"| IALB
+    IALB --> INF
+    INF -.->|"model download"| S3EP
+    GW -.->|"artifacts · chats"| S3EP
+    S3EP -.-> AWS
+    GW -.->|"search only"| NAT
+    NAT -.-> NET
+
+    style ALB fill:#7a2d2d,color:#fff
+    style INF fill:#2d4a22,color:#fff
+    style pub fill:#fbeeee
+    style priv fill:#eef2fb
+```
+
+**What this says, and one thing it admits.**
+
+| | where | reachable from the internet? |
+|---|---|---|
+| Public ALB | public subnet | **yes, inbound** — `:80` open, and deliberately: the graded load test POSTs over `:80` unredirected |
+| ⚠️ **`:443`** | **does not exist** | the stack synthesizes **two** listeners, `:80` on the public ALB and `:8080` on the internal one. There is no certificate and no HTTPS listener, so the token in `Authorization` and every prompt crosses the internet in clear text. `design/13` §2 draws `:443 HTTPS ← ACM cert`; that is the intent, not the stack. It needs a domain and an ACM certificate, which is why it has not been done |
+| NAT gateway | public subnet | outbound only |
+| Gateway tasks | private subnet | no. No public IP, no inbound route; only the ALB's security group may reach `:8000` |
+| Internal ALB | private subnet | no. `internet_facing=False`, and `open=False` on the listener — only the gateway's security group may reach `:8080` |
+| Inference task | private subnet | no, and nothing outside the VPC can address the GPU at all |
+| S3, DynamoDB | outside the VPC | reached from inside; S3 now via the gateway endpoint rather than the NAT |
+
+**The inference tier is private, not isolated, and the difference is worth
+being precise about.** A *private* subnet has a default route to the NAT, so
+the GPU task technically could reach the internet — it simply never does. An
+*isolated* subnet has no such route, so it could not. Today nothing in this
+stack is isolated.
+
+The S3 gateway endpoint is the first step toward closing that, and the one
+with no downside: it is a route table entry rather than an ENI, so it costs
+nothing per hour and nothing per gigabyte, and it takes the model download —
+an entire quantised 14B, the largest transfer this stack ever makes — off
+the NAT where it was billed per gigabyte.
+
+Finishing the job means moving the inference tier to a subnet with no NAT
+route, which then needs **interface** endpoints for everything the task
+still talks to: ECR API and ECR Docker (to pull the image), CloudWatch Logs
+(to log), and SSM Messages (for `execute-command`). Those are ENIs — roughly
+$7/month each per AZ — which is the actual reason it has not been done yet
+on a stack that is torn down between demos, and is a more honest reason than
+pretending the current layout is isolation.
+
 ### Why these boundaries and not others
 
 The split is not a matter of taste — it was measured. A full microservice

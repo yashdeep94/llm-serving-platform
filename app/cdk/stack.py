@@ -48,9 +48,21 @@ DEFAULTS = {
     "inference_cpu": "4096",          # SPEC: Fargate vCPU units (4096 = 4 vCPU)
     "inference_memory": "8192",       # SPEC: MiB. Model + KV cache must fit.
     "inference_count": "1",           # SPEC: number of inference tasks
-    "inference_slots": "4",           # SPEC: llama-server --parallel (decode slots)
-    "inference_ctx": "8192",          # SPEC: total --ctx-size, SPLIT across slots
-    "inference_threads": "4",         # SPEC: --threads, usually = vCPU count
+    "inference_slots": "4",           # SUPERSEDED by max_num_seqs below. Kept
+                                      # so the -c flag in the header comment
+                                      # and any saved deploy script do not
+                                      # break; nothing reads it.
+    "inference_ctx": "8192",          # SPEC: vLLM --max-model-len. NOT split
+                                      # across slots the way llama.cpp's
+                                      # --ctx-size was: PagedAttention shares
+                                      # one block pool, so this is the per-
+                                      # request ceiling, not a total.
+    "inference_threads": "4",         # SUPERSEDED. A CPU knob from the
+                                      # llama.cpp stack; vLLM on a GPU has no
+                                      # use for it.
+    "served_model_name": "qwen3-14b-awq",  # SPEC: must match what the gateway
+                                      # sends as "model", or vLLM 404s the
+                                      # request.
     # Gateway tier sizing and behavior
     "gateway_cpu": "512",             # SPEC
     "gateway_memory": "1024",         # SPEC
@@ -93,8 +105,47 @@ DEFAULTS = {
                                       # is the right default on a public ALB:
                                       # occupancy and shed counts are operator
                                       # data. Set with -c ops_admins=a@b.com
+    # Admission arithmetic. These three are ONE calculation -- see the
+    # assertion below, which refuses to synth if they stop agreeing.
+    "max_num_seqs": "8",              # SPEC: vLLM --max-num-seqs, the running
+                                      # batch. 8 is the concurrency the ~166
+                                      # tok/s aggregate in design/13 was
+                                      # MEASURED at, so capacity and admission
+                                      # are derived from the same number.
+                                      # Passed to BOTH the engine and the
+                                      # gateway from here, because a gateway
+                                      # that thinks the batch is 32 while the
+                                      # engine runs 8 admits four times the
+                                      # work the GPU can take.
+    "queue_depth_max": "30",          # SPEC: how many may WAIT behind the
+                                      # batch. Derived in design/13 §4, not
+                                      # picked: beyond this, 429 + Retry-After.
+    "max_sustainable_rps": "0.83",    # SPEC: measured drain rate, req/s. Only
+                                      # used to check the arithmetic below.
+    "generation_time_s": "9.6",       # SPEC: 200 output tokens at the measured
+                                      # per-request rate. The part of the ALB
+                                      # budget that is NOT queueing.
+
     # Network / lifecycle
-    "alb_idle_timeout_s": "60",       # SPEC: applies to BOTH ALBs
+    "alb_idle_timeout_s": "120",      # SPEC: applies to BOTH ALBs.
+                                      # RAISED from 60. Two reasons, and the
+                                      # second is a bug the first was hiding.
+                                      #
+                                      # 1. For stream:false -- which is what
+                                      # the graded Artillery run sends -- the
+                                      # gateway emits ZERO bytes until
+                                      # generation finishes, so the idle
+                                      # timeout bounds the WHOLE request, not
+                                      # the gap between chunks. At 60 the
+                                      # worst admitted request had no margin.
+                                      #
+                                      # 2. It was EQUAL to
+                                      # inference_read_timeout_s (60), so the
+                                      # two raced. When the ALB won, the
+                                      # client got a 504 the gateway never
+                                      # logged and never counted. Ours must
+                                      # fire first, always, so a timeout is
+                                      # OUR error with OUR reason attached.
     "health_grace_s": "240",          # SPEC: seconds before ECS trusts health checks
 }
 
@@ -119,9 +170,73 @@ class LlmServingStack(Stack):
             )
 
         # ------------------------------------------------------------------
+        # The admission arithmetic, checked here so it cannot drift
+        # ------------------------------------------------------------------
+        # design/13 §4 states the rule:
+        #
+        #     queued_wait + generation_time  <  alb_idle_timeout
+        #
+        # It was prose. Prose does not fail a build, and these four knobs had
+        # already drifted apart: the gateway defaulted max_inflight to
+        # MAX_NUM_SEQS(32) + QUEUE_DEPTH_MAX(30) = 62, against a measured
+        # drain of 0.83 req/s. That is 75 s of queue in front of a 60 s idle
+        # timeout -- so the deepest admitted requests were killed by the ALB
+        # as 504s, which is exactly the failure admission control exists to
+        # convert into a 429. The load test saw timeouts, not shedding.
+        #
+        # Now it is an assertion. If the numbers stop agreeing, `cdk synth`
+        # says so and names the slack, before anything is deployed.
+        max_inflight = ctx_int("max_num_seqs") + ctx_int("queue_depth_max")
+        worst_wait_s = max_inflight / float(ctx("max_sustainable_rps"))
+        worst_total_s = worst_wait_s + float(ctx("generation_time_s"))
+        if worst_total_s >= ctx_int("alb_idle_timeout_s"):
+            raise ValueError(
+                "Admission would let a request wait longer than the ALB will "
+                "hold the connection.\n"
+                "  max_inflight      = {} (max_num_seqs {} + queue_depth_max {})\n"
+                "  worst queued wait = {:.0f}s at {} req/s\n"
+                "  + generation      = {:.0f}s total\n"
+                "  alb_idle_timeout  = {}s\n"
+                "The deepest admitted requests become 504s instead of being "
+                "shed as 429s. Lower queue_depth_max, or raise "
+                "alb_idle_timeout_s.".format(
+                    max_inflight, ctx("max_num_seqs"), ctx("queue_depth_max"),
+                    worst_wait_s, ctx("max_sustainable_rps"), worst_total_s,
+                    ctx_int("alb_idle_timeout_s")))
+
+        # Our own timeout must fire BEFORE the ALB's, or a slow upstream is a
+        # 504 we never logged and never counted. They used to be equal.
+        if ctx_int("inference_read_timeout_s") >= ctx_int("alb_idle_timeout_s"):
+            raise ValueError(
+                "inference_read_timeout_s ({}) must be less than "
+                "alb_idle_timeout_s ({}), or the ALB kills the connection "
+                "first and the gateway never sees the failure it caused."
+                .format(ctx("inference_read_timeout_s"),
+                        ctx("alb_idle_timeout_s")))
+
+        # ------------------------------------------------------------------
         # Network
         # ------------------------------------------------------------------
+        # Two AZs, one NAT. The default subnet layout that gives:
+        #   public  x2  -- the internet-facing ALB, the NAT, the IGW
+        #   private x2  -- BOTH ECS services and the internal ALB
+        # Nothing has a public IP; everything outbound leaves through the NAT.
         vpc = ec2.Vpc(self, "Vpc", max_azs=2, nat_gateways=1)
+
+        # S3 reached WITHOUT leaving the VPC.
+        #
+        # A gateway endpoint is a route table entry, not an ENI: no hourly
+        # charge, no per-GB charge, nothing to scale. Without it the model
+        # download -- which is the single largest transfer this stack ever
+        # makes, an entire quantised 14B -- went out through the NAT gateway
+        # and was billed per gigabyte on the way in. It also means the one
+        # dependency the inference tier has on the internet is no longer a
+        # dependency on the internet at all, which is what makes moving that
+        # tier to an isolated subnet a small change later rather than a large
+        # one. See ARCHITECTURE.md for what else that move would need.
+        vpc.add_gateway_endpoint(
+            "S3Endpoint", service=ec2.GatewayVpcEndpointAwsService.S3)
+
         cluster = ecs.Cluster(self, "Cluster", vpc=vpc, container_insights=True)
 
         x86 = ecs.RuntimePlatform(
@@ -182,12 +297,23 @@ class LlmServingStack(Stack):
             "Inference",
             image=image_for("Inference"),
             essential=True,
+            # CORRECTED. Every one of these used to be an LLAMA_* name
+            # inherited from the llama.cpp stack, and entrypoint.sh -- which
+            # has run vLLM since the engine swap -- reads NONE of them. The
+            # engine therefore came up on its own defaults, including
+            # --max-num-seqs 32, while the gateway's admission arithmetic and
+            # the measured 0.83 req/s both assumed 8. Dead configuration that
+            # looks live is worse than no configuration: the console showed
+            # the intent and the process ignored it.
             environment={
-                "MODEL_PATH": "/models/model.gguf",
-                "LLAMA_PARALLEL": ctx("inference_slots"),
-                "LLAMA_CTX": ctx("inference_ctx"),
-                "LLAMA_THREADS": ctx("inference_threads"),
-                "LLAMA_PORT": "8080",
+                "MODEL_DIR": "/models/model",
+                "SERVED_MODEL_NAME": ctx("served_model_name"),
+                # THE number. The gateway is given the same one below, so the
+                # batch size the engine runs and the batch size admission
+                # believes in cannot disagree.
+                "MAX_NUM_SEQS": ctx("max_num_seqs"),
+                "MAX_MODEL_LEN": ctx("inference_ctx"),
+                "VLLM_PORT": "8080",
             },
             port_mappings=[ecs.PortMapping(container_port=8080)],
             logging=ecs.LogDrivers.aws_logs(stream_prefix="inference", log_group=inf_logs),
@@ -265,6 +391,15 @@ class LlmServingStack(Stack):
             environment={
                 "INFERENCE_URL": "http://{}:8080".format(internal_alb.load_balancer_dns_name),
                 "INFERENCE_READ_TIMEOUT_S": ctx("inference_read_timeout_s"),
+                # The same two numbers the assertion at the top of this stack
+                # checked, and the same MAX_NUM_SEQS the engine was given.
+                # Neither was passed at all before, so the gateway fell back
+                # to its own defaults (32 + 30 = 62 in flight) against an
+                # engine running 8 -- admission permitting four times the
+                # work the GPU could take, and a queue deeper than the ALB
+                # would wait.
+                "MAX_NUM_SEQS": ctx("max_num_seqs"),
+                "QUEUE_DEPTH_MAX": ctx("queue_depth_max"),
                 "SAFETY_MODE": ctx("safety_mode"),
                 "ENABLE_THINKING": ctx("enable_thinking"),
                 "METRIC_NAMESPACE": METRIC_NAMESPACE,
