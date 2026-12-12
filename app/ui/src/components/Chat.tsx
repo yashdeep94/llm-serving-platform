@@ -3,14 +3,18 @@ import { ArrowDown, Check, Menu, PanelLeft, Pencil, RefreshCw, X } from "lucide-
 import type { Artifact, Attachment, Failure, Message, Session, Source, TurnStats } from "../lib/types";
 import {
   assistantPlaceholder,
+  clearStoredSessions,
   emptySession,
   loadActiveId,
   loadSessions,
   saveActiveId,
   saveSessions,
+  setStorageOwner,
+  storageOwner,
   titleFrom,
   userMessage,
 } from "../lib/sessions";
+import * as chats from "../lib/chats";
 import { sendChat } from "../lib/stream";
 import { fetchAuthState, signOut, type User } from "../lib/auth";
 import { opsAvailable, refreshOps } from "../lib/ops";
@@ -90,6 +94,17 @@ export function Chat() {
 
   const [user, setUser] = useState<User | null>(null);
   const [authEnabled, setAuthEnabled] = useState(false);
+  /**
+   * Whether /v1/auth/me has answered yet.
+   *
+   * `user === null` cannot carry this: it means both "anonymous" and "we
+   * have not asked". The storage namespace depends on the answer, so acting
+   * on the wrong one would read an empty account store on every page load
+   * and flash an empty sidebar at a signed-in user.
+   */
+  const [authResolved, setAuthResolved] = useState(false);
+  /** True only when the deployment has a table AND the caller is signed in. */
+  const [syncOn, setSyncOn] = useState(false);
   const [opsLink, setOpsLink] = useState(false);
   /** The file open in the side panel. While it is open, what the user types
    *  revises THAT file rather than starting a new one. */
@@ -169,11 +184,46 @@ export function Chat() {
    * while tokens arrive.
    */
   const lastSave = useRef(0);
+  /** id -> the `updatedAt` last sent to the server, so a push is only ever
+   *  made for a conversation that actually changed. */
+  const pushed = useRef<Map<string, number>>(new Map());
+  /**
+   * The identity whose local copy should be wiped once we leave it.
+   *
+   * Set only while sync is confirmed on, so the purge is conditional on the
+   * server actually holding a copy. With sync off, localStorage IS the
+   * conversation and clearing it on sign-out would be data loss wearing a
+   * privacy costume -- the two cases genuinely differ.
+   *
+   * Why a ref consumed by the identity effect, rather than a line in the
+   * sign-out handler where it obviously belongs: purging there raced the
+   * autosave and lost. Sign-out clears the user, but the 700 ms throttled
+   * write is still pointed at the old namespace for a few more milliseconds,
+   * so it recreated the key the handler had just deleted. Measured, not
+   * theorised -- the key was still there afterwards. The purge has to happen
+   * AFTER storage has been repointed, and that only happens in one place.
+   */
+  const purgeOnLeave = useRef<string | null>(null);
   useEffect(() => {
     const since = Date.now() - lastSave.current;
     const write = () => {
       lastSave.current = Date.now();
       saveSessions(sessions);
+      if (!syncOn) return;
+      for (const s of sessions) {
+        // Never mid-answer. At a 700 ms floor a sixty-second answer would
+        // be eighty-five PUTs of a conversation that is still growing, for
+        // one useful result. The flag clears when the stream ends, which
+        // re-runs this effect with the finished turn.
+        if (s.messages.some((m) => m.streaming)) continue;
+        // An empty conversation is a placeholder, not content. Every boot
+        // makes one, so syncing them would put a row in the table per device
+        // per visit and litter the sidebar on the others with "New chat".
+        if (!s.messages.length) continue;
+        if (pushed.current.get(s.id) === s.updatedAt) continue;
+        pushed.current.set(s.id, s.updatedAt);
+        void chats.push(s);
+      }
     };
     if (since >= SAVE_INTERVAL_MS) {
       write();
@@ -181,10 +231,82 @@ export function Chat() {
     }
     const t = window.setTimeout(write, SAVE_INTERVAL_MS - since);
     return () => window.clearTimeout(t);
-  }, [sessions]);
+  }, [sessions, syncOn]);
   useEffect(() => {
     if (activeId) saveActiveId(activeId);
   }, [activeId]);
+
+  /**
+   * Follow the identity: swap the store, then catch up with the server.
+   *
+   * The two halves are deliberately in one effect and in this order. Storage
+   * is namespaced by `sub`, so pointing it at the new identity has to happen
+   * BEFORE any further write -- otherwise the next autosave files one
+   * account's conversations under another's key, which is the bug this whole
+   * change exists to fix.
+   *
+   * `cancelled` matters more than usual here. Signing in and straight back
+   * out, or a slow /v1/chats, would otherwise let a response for the old
+   * identity land in state that now belongs to the new one.
+   */
+  useEffect(() => {
+    if (!authResolved) return;
+    const sub = user?.sub ?? null;
+    let cancelled = false;
+
+    // Everything the OUTGOING identity had, read before the namespace moves.
+    const carried = sub && !storageOwner() ? loadSessions() : [];
+    if (setStorageOwner(sub)) {
+      const leaving = purgeOnLeave.current;
+      if (leaving && leaving !== sub) {
+        clearStoredSessions(leaving);
+        purgeOnLeave.current = null;
+      }
+      const mine = loadSessions();
+      const stored = loadActiveId();
+      const list = mine.length ? mine : [emptySession()];
+      pushed.current.clear();
+      setSessions(list);
+      setActiveId(
+        stored && list.some((x) => x.id === stored) ? stored : list[0].id,
+      );
+    }
+    if (!sub) {
+      setSyncOn(false);
+      return;
+    }
+
+    void (async () => {
+      const { enabled, chats: remote } = await chats.pull();
+      if (cancelled) return;
+      setSyncOn(enabled);
+      if (!enabled) return;
+      purgeOnLeave.current = sub;
+      void chats.retryPendingDeletes(sub);
+      const tombs = new Set(chats.tombstones(sub).keys());
+      setSessions((prev) => {
+        const merged = chats.reconcile(prev, remote, tombs);
+        // Adoption, once, and only into an account that has nothing.
+        //
+        // Someone chats anonymously, likes it, signs up -- and watching that
+        // conversation disappear is a bad first minute. Carrying it over is
+        // safe only when there is provably nothing to overwrite: no chats on
+        // the server AND none in this account's local store. Any other case
+        // risks handing one person's conversations to another, so it does
+        // not merge.
+        const empty =
+          !remote.length && merged.every((x) => x.messages.length === 0);
+        const adopted =
+          empty && carried.some((x) => x.messages.length > 0) ? carried : [];
+        const next = adopted.length ? chats.reconcile(adopted, [], tombs) : merged;
+        return next.length ? next : [emptySession()];
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authResolved, user?.sub]);
 
   // Re-asked whenever the identity changes, not once per page: whether the
   // operations console is reachable is a fact about the CALLER, so signing in
@@ -200,7 +322,11 @@ export function Chat() {
         setAuthEnabled(s.enabled);
         setUser(s.user);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      // Resolved either way. A failed /v1/auth/me means anonymous, and
+      // leaving this false would freeze storage in "not asked yet" forever,
+      // so a network blip at boot would silently stop every write.
+      .finally(() => setAuthResolved(true));
   }, []);
 
   // ---------------------------------------------------------------------
@@ -493,8 +619,13 @@ export function Chat() {
       const list = next.length ? next : [emptySession()];
       setSessions(list);
       if (id === activeId) setActiveId(list[0].id);
+      // Locally first, server after. A delete must feel instant and must
+      // work offline; chats.remove writes a tombstone so a request that
+      // never lands cannot resurrect the conversation on the next pull.
+      pushed.current.delete(id);
+      if (syncOn) void chats.remove(user?.sub ?? null, id);
     },
-    [sessions, activeId],
+    [sessions, activeId, syncOn, user?.sub],
   );
 
   const messages = active?.messages ?? [];
@@ -523,6 +654,7 @@ export function Chat() {
       sessions={sessions}
       activeId={activeId}
       quotaKey={quotaKey}
+      syncOn={syncOn}
       user={user}
       authEnabled={authEnabled}
       onSignIn={() => {
@@ -532,6 +664,7 @@ export function Chat() {
       onSignOut={() => {
         signOut();
         setUser(null);
+        setSyncOn(false);
         setQuotaKey((k) => k + 1);
       }}
       onSelect={(id) => {

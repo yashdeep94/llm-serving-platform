@@ -58,6 +58,7 @@ import artifacts as artifactmod
 import auth as authmod
 import analytics
 import artifact_store
+import chat_store
 import meta_store
 import limits
 import tracing
@@ -449,6 +450,10 @@ blob_store: artifact_store.BlobStore = artifact_store.BlobStore()
 # and it moves to DynamoDB, which is what lets the metadata TTL and the S3
 # lifecycle agree on ONE retention number. See meta_store.py.
 metadata_store = meta_store.make_meta_store()
+# None means conversations stay in the browser -- the default. Set
+# ARTIFACT_TABLE and a SIGNED-IN user's chats follow the account instead of
+# the browser profile. Anonymous callers are never synced. See chat_store.py.
+conversation_store = chat_store.make_chat_store()
 # None means build in process -- the default, and what the monolith does.
 # Set BUILDER_URL and document assembly moves to its own container. See
 # remote_builder.py, and experiments/README.md for why this is the split
@@ -570,6 +575,9 @@ async def lifespan(app: FastAPI):
     global blob_store
     blob_store = artifact_store.make_blob_store(
         limiter.redis, artifactmod.ARTIFACT_TTL_S)
+
+    global conversation_store
+    conversation_store = chat_store.make_chat_store()
 
     global metadata_store
     metadata_store = meta_store.make_meta_store()
@@ -1561,6 +1569,112 @@ async def download_artifact(artifact_id: str, request: Request):
     )
 
 
+# ----------------------------------------------------------------------------
+# Conversations
+# ----------------------------------------------------------------------------
+# Signed-in only, and the client is TOLD rather than left to infer it. See
+# chat_store.py for why anonymous owners are not synced and why last-writer-
+# wins per chat is the reconciliation this build makes.
+class ChatMessage(BaseModel):
+    id: str = Field(min_length=1, max_length=128)
+    role: str = Field(min_length=1, max_length=16)
+    content: str = Field(max_length=200_000)
+
+
+class ChatSession(BaseModel):
+    """What the client stores, validated before it is believed.
+
+    Everything here arrives from a browser and goes into a shared table, so
+    every field is bounded. `messages` is capped at a count AND each content
+    at a length; the byte budget is enforced again in chat_store.fit, because
+    a thousand short messages also exceeds an item."""
+
+    id: str = Field(min_length=1, max_length=128)
+    title: str = Field(default="New chat", max_length=200)
+    createdAt: float = 0.0
+    updatedAt: float = 0.0
+    messages: List[ChatMessage] = Field(default_factory=list, max_length=2000)
+
+
+async def _chat_owner(request: Request) -> Optional[str]:
+    """The verified `sub`, or None.
+
+    Deliberately NOT limits.owner_identity: that falls back to the anonymous
+    cookie, and a cookie is a browser, not an account. Syncing to it would
+    write a row for every visitor and restore nothing on a second device.
+    One function so the three routes cannot disagree about who may sync."""
+    await resolve_identity(request)
+    return getattr(request.state, "auth_sub", None)
+
+
+@app.get("/v1/chats")
+async def list_chats(request: Request):
+    """This account's conversations, newest first.
+
+    `enabled` is the point of the response shape. A client that cannot tell
+    "sync is off" from "you have no chats yet" will either show an empty
+    sidebar to someone who has history, or promise sync that is not
+    configured. Both have happened in this project to other flags, which is
+    why this one answers explicitly."""
+    if conversation_store is None:
+        return {"chats": [], "enabled": False, "reason": "not_configured"}
+    owner = await _chat_owner(request)
+    if owner is None:
+        return {"chats": [], "enabled": False, "reason": "anonymous"}
+    try:
+        return {"chats": await conversation_store.list(owner), "enabled": True}
+    except Exception as exc:
+        # Degraded, not broken. The browser copy is authoritative for the
+        # tab the user is in, so a sync outage must not empty their sidebar.
+        log(event="chat_list_failed", error=type(exc).__name__)
+        return {"chats": [], "enabled": True, "degraded": True}
+
+
+@app.put("/v1/chats/{chat_id}")
+async def put_chat(chat_id: str, body: ChatSession, request: Request):
+    """Upsert one conversation.
+
+    The id in the PATH wins over the id in the body. They should agree, and a
+    client that disagrees with itself is not a client to trust with a sort
+    key -- taking the path value means a caller cannot write to an id other
+    than the one they addressed."""
+    if conversation_store is None:
+        raise HTTPException(status_code=501, detail="chat sync is not configured")
+    owner = await _chat_owner(request)
+    if owner is None:
+        raise HTTPException(status_code=401, detail="sign in to sync chats")
+    record = body.model_dump()
+    record["id"] = chat_id
+    if not record.get("updatedAt"):
+        record["updatedAt"] = time.time()
+    try:
+        await conversation_store.put(owner, record)
+    except Exception as exc:
+        log(event="chat_put_failed", error=type(exc).__name__, chat=chat_id)
+        raise HTTPException(status_code=503, detail="could not save")
+    return {"ok": True, "id": chat_id}
+
+
+@app.delete("/v1/chats/{chat_id}")
+async def delete_chat(chat_id: str, request: Request):
+    """Forget one conversation.
+
+    Idempotent on purpose: deleting a chat that is already gone is a success,
+    not a 404. The client deletes locally first and tells the server after,
+    so a retry after a dropped response is the NORMAL case, not an error."""
+    if conversation_store is None:
+        raise HTTPException(status_code=501, detail="chat sync is not configured")
+    owner = await _chat_owner(request)
+    if owner is None:
+        raise HTTPException(status_code=401, detail="sign in to sync chats")
+    try:
+        await conversation_store.delete(owner, chat_id)
+    except Exception as exc:
+        log(event="chat_delete_failed", error=type(exc).__name__, chat=chat_id)
+        raise HTTPException(status_code=503, detail="could not delete")
+    return {"ok": True, "id": chat_id}
+
+
 @app.get("/v1/capabilities")
 async def capabilities(request: Request):
     """What this deployment offers, so the UI can ask instead of guess.
@@ -1585,6 +1699,11 @@ async def capabilities(request: Request):
         "ops": await ops_allowed(request),
         "auth": AUTH_MODE != "off",
         "web_search": search_provider.available,
+        # Whether THIS deployment can keep chats on the account at all. The
+        # caller still has to be signed in -- /v1/chats answers that -- but
+        # the UI needs this one to decide whether "your chats follow your
+        # account" is a promise it is allowed to make in the sign-in dialog.
+        "chat_sync": conversation_store is not None,
     }
 
 
@@ -2098,6 +2217,8 @@ async def debug_config(request: Request):
         "artifacts_durable": bool(
             blob_store.durable and metadata_store is not None
             and metadata_store.durable),
+        "chat_store": (conversation_store.name
+                       if conversation_store is not None else "browser"),
     }
 
 

@@ -334,7 +334,13 @@ services:
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"
       EXPOSE_DEBUG: "true"
-      OPS_ADMINS: ""
+      # The only profile that runs with auth ON, because it is the only one
+      # where signing in buys anything: chat sync needs a verified `sub`, and
+      # an anonymous owner is a browser cookie rather than an account.
+      # The dev verifier shares its signing secret through Valkey, so this
+      # also exercises the multi-task path the CDK runs with gateway_count 2.
+      AUTH_MODE: "dev"
+      OPS_ADMINS: "${OPS_ADMINS:-ops@example.com}"
       ANALYTICS_MODE: "${ANALYTICS_MODE:-log}"
       AWS_ACCESS_KEY_ID: "localkey"
       AWS_SECRET_ACCESS_KEY: "localsecret"

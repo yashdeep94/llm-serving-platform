@@ -10,6 +10,7 @@ export function Sidebar({
   sessions,
   activeId,
   quotaKey,
+  syncOn,
   user,
   authEnabled,
   onSignIn,
@@ -25,6 +26,7 @@ export function Sidebar({
   sessions: Session[];
   activeId: string | null;
   quotaKey: number;
+  syncOn: boolean;
   user: User | null;
   authEnabled: boolean;
   onSignIn: () => void;
@@ -158,7 +160,7 @@ export function Sidebar({
           activeId={openArtifactId}
           onOpen={onOpenArtifact}
         />
-        <QuotaMeter refreshKey={quotaKey} />
+        <QuotaMeter refreshKey={quotaKey} syncOn={syncOn} />
         {/* The account row sits BELOW the budget meter on purpose: the meter is
             the thing that makes signing in worth doing, so it should be read
             first. An account prompt with no stated benefit is just friction. */}

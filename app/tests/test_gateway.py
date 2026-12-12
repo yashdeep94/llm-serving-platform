@@ -706,6 +706,108 @@ async def run():
     check("minted owner ids cannot contain a path separator",
           all(limits.new_owner_id().isalnum() for _ in range(50)))
 
+    # ------------------------------------------------------------------
+    print("\n=== 24. conversations sync to the ACCOUNT, never the browser ===")
+    import chat_store as CS
+
+    # fit() is the guard between "a conversation grows forever" and "a
+    # DynamoDB item is capped at 400 KB". Getting the direction wrong is the
+    # dangerous case: keeping the OLDEST messages would store the opening of
+    # a chat and drop everything the user actually just said.
+    msgs = [{"id": str(i), "role": "user", "content": "x" * 1000}
+            for i in range(50)]
+    kept = CS.fit(msgs, limit=10_000)
+    check("fit drops messages to stay under the cap", len(kept) < len(msgs))
+    check("fit keeps the NEWEST, not the oldest", kept[-1]["id"] == "49")
+    check("fit keeps them in order",
+          [m["id"] for m in kept] == sorted((m["id"] for m in kept), key=int))
+    check("fit never exceeds the budget",
+          len(json.dumps(kept, separators=(",", ":"))) <= 10_000 + 1100)
+    # A single message larger than the whole budget still has to come back --
+    # returning [] would silently erase the only thing in the conversation.
+    huge = [{"id": "1", "role": "user", "content": "y" * 50_000}]
+    check("one oversized message is kept rather than erased",
+          len(CS.fit(huge, limit=1_000)) == 1)
+    check("fit on an empty conversation is empty", CS.fit([]) == [])
+
+    saved_store = main.conversation_store
+    try:
+        # Not configured: the route must say so rather than 404, so the
+        # client can tell "this deployment has no sync" from "you have no
+        # chats". The UI shows a different sidebar for each.
+        main.conversation_store = None
+        body = (await gw.get("/v1/chats")).json()
+        check("sync off -> enabled false with a reason",
+              body["enabled"] is False and body["reason"] == "not_configured")
+        r = await gw.put("/v1/chats/abc", json={"id": "abc", "messages": []})
+        check("writing with no store is 501, not a silent success",
+              r.status_code == 501)
+
+        # Configured but anonymous. This is the case that MUST not sync: an
+        # anonymous owner is a per-browser cookie, so a row keyed on it
+        # restores nothing on a second device and costs a write per visitor.
+        class _Fake(CS.ChatStore):
+            name = "fake"
+            enabled = True
+
+            def __init__(self):
+                self.items = {}
+
+            async def put(self, owner, chat):
+                self.items[(owner, chat["id"])] = chat
+
+            async def list(self, owner, limit=200):
+                return [v for (o, _), v in self.items.items() if o == owner]
+
+            async def delete(self, owner, chat_id):
+                self.items.pop((owner, chat_id), None)
+
+        fake = _Fake()
+        main.conversation_store = fake
+        body = (await gw.get("/v1/chats")).json()
+        check("anonymous callers are told sync does not apply to them",
+              body["enabled"] is False and body["reason"] == "anonymous")
+        r = await gw.put("/v1/chats/abc", json={"id": "abc", "messages": []})
+        check("an anonymous write is refused with 401", r.status_code == 401)
+        check("nothing was written for the anonymous caller", not fake.items)
+
+        # Signed in. `dev` and its store come from section 21; pointing the
+        # app's global verifier at it is what makes resolve_identity see a
+        # real `sub` instead of treating every caller as anonymous.
+        saved_verifier = main.verifier
+        main.verifier = dev
+        chatter = await dev.sign_up("chats@example.com", "a-good-password")
+        token = dev.issue(chatter)["token"]
+        auth = {"authorization": "Bearer " + token}
+        r = await gw.put("/v1/chats/c1", json={
+            "id": "c1", "title": "Capacity", "updatedAt": 5.0,
+            "messages": [{"id": "m1", "role": "user", "content": "hi"}]},
+            headers=auth)
+        check("a signed-in write succeeds", r.status_code == 200)
+        body = (await gw.get("/v1/chats", headers=auth)).json()
+        check("sync on, and the chat comes back",
+              body["enabled"] is True and len(body["chats"]) == 1)
+        check("stored under the verified sub, not the browser cookie",
+              all(k[0] == chatter.sub for k in fake.items))
+
+        # The path id wins. A client whose body disagrees with its own URL
+        # must not be able to write to a key it did not address.
+        await gw.put("/v1/chats/c2", json={"id": "SOMEONE-ELSE",
+                                           "messages": []}, headers=auth)
+        ids = sorted(c["id"] for c in
+                     (await gw.get("/v1/chats", headers=auth)).json()["chats"])
+        check("the id in the path wins over the id in the body",
+              ids == ["c1", "c2"])
+
+        r = await gw.delete("/v1/chats/c1", headers=auth)
+        check("delete works", r.status_code == 200)
+        r = await gw.delete("/v1/chats/c1", headers=auth)
+        check("deleting an already-deleted chat is still a success, not 404",
+              r.status_code == 200)
+    finally:
+        main.conversation_store = saved_store
+        main.verifier = saved_verifier
+
     await gw.aclose()
     await main.client.aclose()
 
