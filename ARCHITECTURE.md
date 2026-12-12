@@ -52,7 +52,7 @@ flowchart TB
     GEN -->|"store + index"| VALKEY
 
     style ENGINE fill:#2d4a22,color:#fff
-    style gw fill:#eef2fb
+    style gw fill:#eef2fb,color:#1f2328
 ```
 
 **Read it top to bottom: that is the order a request happens in.** The
@@ -132,8 +132,8 @@ flowchart TB
 
     style ALB fill:#7a2d2d,color:#fff
     style INF fill:#2d4a22,color:#fff
-    style pub fill:#fbeeee
-    style priv fill:#eef2fb
+    style pub fill:#fbeeee,color:#1f2328
+    style priv fill:#eef2fb,color:#1f2328
 ```
 
 **What this says, and one thing it admits.**

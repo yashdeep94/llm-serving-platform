@@ -55,10 +55,10 @@ flowchart TB
         end
 
         RD[("<b>Redis / Valkey</b><br/>limiter + admission state<br/><i>mandatory once gateway > 1</i>")]
-        DDB[("<b>DynamoDB</b><br/>conversations<br/>PK = Cognito sub")]
+        DDB[("<b>DynamoDB</b><br/>conversations<br/>PK = verified identity sub<br/><i>dev verifier deployed; Cognito not provisioned</i>")]
         IALB["<b>Internal ALB</b> :8080<br/>health-gates traffic until<br/>the model has loaded"]
 
-        subgraph INF["<b>Inference tier</b> · ECS on EC2 · g6.xlarge · min 1, max 2"]
+        subgraph INF["<b>Inference tier</b> · ECS on EC2 · g6.xlarge · <b>pinned at 1</b> — no autoscaling, quota-bound"]
             direction TB
             MF["<b>ModelFetcher</b> init container<br/>ContainerDependency: SUCCESS"]
             VOL[("task volume /models")]
