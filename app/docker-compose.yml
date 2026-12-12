@@ -40,8 +40,13 @@ services:
     environment:
       SERVED_MODEL_NAME: "qwen3-14b-awq"
       MAX_NUM_SEQS: "8"          # small, so admission control is reachable
-      MOCK_TOKENS_PER_SEC: "40"
-      MOCK_TTFT_MS: "400"
+      # Overridable so the bake-off can run the SAME stack with the engine's
+      # artificial delay removed:
+      #   MOCK_TTFT_MS=0 MOCK_TOKENS_PER_SEC=100000 docker compose up -d inference
+      # With engine time near zero, whatever latency remains is the gateway
+      # path -- which is the only way an added network hop is visible at all.
+      MOCK_TOKENS_PER_SEC: "${MOCK_TOKENS_PER_SEC:-40}"
+      MOCK_TTFT_MS: "${MOCK_TTFT_MS:-400}"
 
   # The real thing. Needs an NVIDIA GPU and the container toolkit; it will not
   # start on a Mac. Model weights are expected at ./models/model.
@@ -84,10 +89,124 @@ services:
       MAX_NUM_SEQS: "8"          # must match the engine's
       QUEUE_DEPTH_MAX: "4"       # small locally, so shedding is easy to show
       MAX_OUTPUT_TOKENS: "2048"
-      ANON_REFILL_TPS: "300"
-      ANON_BURST_TOKENS: "8000"  # must cover one maximal request, or it bricks
+      # Overridable for the bake-off. The limiter is still CONSULTED on every
+      # request either way -- same Lua, same round trip -- it just always
+      # allows, so the measurement is the cost of asking rather than the cost
+      # of being refused. Both variants get the identical override.
+      ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-8000}"
       SAFETY_MODE: "off"
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"      # no CloudWatch locally
       EXPOSE_DEBUG: "true"
       OPS_ADMINS: ""             # with AUTH_MODE off there is nobody to check
+      # off | log | stream.  `log` is the default and the honest baseline --
+      # structured JSON to stdout, which in production is CloudWatch Logs.
+      # `stream` is the event-driven variant: append to a Valkey stream and
+      # let the worker drain it. See services/gateway/analytics.py.
+      ANALYTICS_MODE: "${ANALYTICS_MODE:-log}"
+
+  # --------------------------------------------------------------------------
+  # ARCHITECTURE BAKE-OFF. Local experiment; none of this is deployed.
+  #
+  # The question is whether splitting this gateway up pays for itself. Rather
+  # than argue it, both shapes are built and run under the same load. See
+  # experiments/README.md for the harness and the numbers it produced.
+  #
+  #   docker compose --profile micro up -d --build
+  #       the SAME gateway image, told to reach its limiter over HTTP
+  #
+  #   docker compose --profile fast up -d
+  #       the engine with its artificial delays removed, so that what is left
+  #       to measure is the gateway path rather than the mock's sleep()
+  # --------------------------------------------------------------------------
+  limiter:
+    profiles: ["micro"]
+    build:
+      context: .
+      dockerfile: services/limiter/Dockerfile
+    environment:
+      REDIS_URL: "redis://valkey:6379"
+      MAX_INFLIGHT: "12"          # must match the gateway's own arithmetic
+      LEASE_TTL_S: "90"
+      # The limits now live HERE, not in the gateway -- that is what moving
+      # the module into a service means. The first bake-off run missed this
+      # and the two variants ran different quotas: the monolith served 300/300
+      # while the microservice rejected 229 of them. The latency gap looked
+      # convincing and meant nothing, because the two sides were not doing the
+      # same work. Outcome shape is the first thing to check in a comparison,
+      # before any percentile.
+      ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-8000}"
+    depends_on:
+      valkey:
+        condition: service_healthy
+
+  # Byte-identical to `gateway` except for LIMITER_URL. That is the whole
+  # point: one environment variable is the difference between the two
+  # architectures, so a latency difference cannot be anything else.
+  gateway-micro:
+    profiles: ["micro"]
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    ports:
+      - "8010:8000"
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      INFERENCE_URL: "http://inference:8080"
+      REDIS_URL: "redis://valkey:6379"
+      LIMITER_URL: "http://limiter:8000"
+      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      INFERENCE_READ_TIMEOUT_S: "60"
+      MAX_NUM_SEQS: "8"
+      QUEUE_DEPTH_MAX: "4"
+      MAX_OUTPUT_TOKENS: "2048"
+      ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-8000}"
+      SAFETY_MODE: "off"
+      ENABLE_THINKING: "false"
+      EMIT_METRICS: "false"
+      EXPOSE_DEBUG: "true"
+      OPS_ADMINS: ""
+
+  # The load generator, on the network rather than on the laptop. See
+  # experiments/Dockerfile for why that is not a convenience.
+  #   docker compose run --rm bench
+  bench:
+    profiles: ["micro", "bench"]
+    build:
+      context: .
+      dockerfile: experiments/Dockerfile
+    environment:
+      MONOLITH_URL: "http://gateway:8000"
+      MICRO_URL: "http://gateway-micro:8000"
+      REPEATS: "${REPEATS:-3}"
+      WORKERS: "${WORKERS:-8}"
+      REQUESTS: "${REQUESTS:-300}"
+      MAX_TOKENS: "${MAX_TOKENS:-96}"
+    volumes:
+      - ./experiments/results:/results
+
+  # Drains the usage stream into a partitioned "lake". Stands in for Firehose
+  # writing Parquet to S3. See services/worker/main.py.
+  #   ANALYTICS_MODE=stream docker compose --profile events up -d
+  worker:
+    profiles: ["events"]
+    build:
+      context: .
+      dockerfile: services/worker/Dockerfile
+    environment:
+      REDIS_URL: "redis://valkey:6379"
+      ANALYTICS_STREAM: "events:usage"
+      ANALYTICS_GROUP: "lake"
+      BATCH_MAX: "${BATCH_MAX:-200}"
+      BATCH_SECONDS: "${BATCH_SECONDS:-10}"
+      LAKE_DIR: "/lake"
+    volumes:
+      - ./experiments/lake:/lake
+    depends_on:
+      valkey:
+        condition: service_healthy
