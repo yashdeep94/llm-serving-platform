@@ -77,7 +77,7 @@ flowchart TB
     end
 
     S3[("<b>S3 model bucket</b><br/>OUTSIDE the stack")]
-    EB["<b>EventBridge / SQS</b><br/><i>fire and forget</i>"]
+    EB["<b>EventBridge / SQS</b><br/>metering · audit · analytics<br/><i>fire and forget</i><br/><b>DESIGNED, NOT BUILT</b><br/>the Valkey stream above is<br/>what actually runs"]
     CW["CloudWatch<br/>EMF · dashboard · alarms<br/>ns INFO7375/LLM"]
 
     SPA -->|"SSE · abort on Stop"| ALB
@@ -96,9 +96,6 @@ flowchart TB
     RD -.->|"XREADGROUP"| WK
     WK -.->|"hour-partitioned JSONL"| S3
     GW -.->|off the request path| EB
-    EB --> M1["metering"]
-    EB --> M2["audit ledger"]
-    EB --> M3["analytics"]
     GW --> CW
     GW -.->|scrape /metrics| VL
     CW -.->|RequestsQueued| INF

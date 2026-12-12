@@ -25,56 +25,66 @@ request is admitted, not after.
 
 ## Deployment topology
 
+Two pictures rather than one, because the single most useful question about
+this system is **"does a user wait for this?"** — and drawn together, the
+things that answer yes and the things that answer no produced seventeen edges
+across fourteen boxes and were unreadable.
+
+### 1. The request path — everything a user waits for
+
 ```mermaid
 flowchart TB
-    subgraph client["Client"]
-        SPA["React SPA<br/>streaming chat + operator console"]
+    SPA["React SPA"] -->|"HTTPS · SSE"| ALB["Application Load Balancer"]
+    ALB --> PIPE
+
+    subgraph gw["Gateway · FastAPI · 2+ tasks"]
+        direction TB
+        PIPE["① Request pipeline<br/>budgets · bucket<br/>safety · admission"]
+        GEN["② Streaming generator<br/>splits prose from file blocks"]
+        PIPE --> GEN
     end
 
-    subgraph aws["AWS"]
-        ALB["Application Load Balancer"]
-
-        subgraph gw["Gateway — FastAPI (2+ tasks)"]
-            PIPE["Request pipeline<br/>budgets, bucket, safety, admission"]
-            GEN["Streaming generator<br/>splits prose from file blocks"]
-            LIM["Rate limiter + leases<br/><i>in process, on purpose</i>"]
-            STATIC["Serves the built SPA"]
-        end
-
-        BUILD["Builder — FastAPI<br/>docx xlsx pptx pdf html csv json<br/><i>stateless, CPU-heavy</i>"]
-        WORK["Analytics worker<br/><i>consumer group, at-least-once</i>"]
-
-        ENGINE["vLLM — Qwen3-14B-AWQ<br/>on one L4 GPU"]
-        VALKEY[("Valkey<br/>bucket, leases, files,<br/>artifacts, usage stream")]
-        COGNITO["Cognito<br/>user identity"]
-        CW["CloudWatch<br/>EMF metrics and logs"]
-        S3[("S3<br/>model weights, usage lake")]
-    end
-
-    WEB["Web search provider<br/>DuckDuckGo, Tavily or Brave"]
-
-    SPA -->|"HTTPS, SSE"| ALB
-    ALB --> gw
-    LIM <-->|"token bucket<br/>admission leases"| VALKEY
-    PIPE -->|"verify JWT"| COGNITO
-    GEN -->|"OpenAI-compatible<br/>chat completions"| ENGINE
-    GEN -->|"only when the model<br/>asks for it"| WEB
-    GEN -->|"POST /build<br/>trace header forwarded"| BUILD
-    BUILD -->|"built bytes"| GEN
+    PIPE -->|"bucket · leases"| VALKEY[("Valkey")]
+    PIPE -->|"verify JWT"| COGNITO["Cognito"]
+    GEN <-->|"always streamed"| ENGINE["vLLM<br/>Qwen3-14B-AWQ<br/>one L4 GPU"]
+    GEN <-->|"only when a file<br/>was asked for"| BUILD["Builder<br/>docx · xlsx<br/>pptx · pdf"]
+    GEN -->|"only when the<br/>model asks"| WEB["Web search"]
     GEN -->|"store + index"| VALKEY
-    GEN -.->|"usage event<br/>fire and forget"| VALKEY
-    VALKEY -.->|"XREADGROUP"| WORK
-    WORK -.-> S3
-    ENGINE -->|"/metrics"| PIPE
-    ENGINE -.->|"load weights at start"| S3
-    gw --> CW
-    BUILD --> CW
-    STATIC --> SPA
+
+    style ENGINE fill:#2d4a22,color:#fff
+    style gw fill:#eef2fb
 ```
 
-Solid arrows are on the request path; dotted arrows are not. The only thing a
-user waits for outside the gateway is the engine and, when they asked for a
-file, the builder.
+**Read it top to bottom: that is the order a request happens in.** The
+pipeline runs before the generator because every stage in it can refuse, and
+refusing before the GPU is touched is the whole point. Only two hops are on
+*every* request — the engine, and Valkey for the bucket. The builder and the
+web search are conditional, which is why extracting the builder cost idle
+chat 0.4 ms and extracting the limiter would have cost 29 ms.
+
+### 2. Off the request path — nothing here can make a user wait
+
+```mermaid
+flowchart TB
+    GW["Gateway"] -.->|"XADD · fire and forget"| STREAM[("Valkey<br/>events:usage")]
+    STREAM -.->|"XREADGROUP"| WORK["Analytics worker<br/>consumer group<br/>XACK after flush"]
+    WORK -.-> LAKE[("S3 · usage lake<br/>dt=… / hh=…")]
+
+    WEIGHTS[("S3 · model weights")] -.->|"loaded once at start"| ENGINE["vLLM engine"]
+    ENGINE -.->|"/metrics · polled"| GW
+    GW -.-> CW["CloudWatch<br/>EMF metrics · logs"]
+    BUILD["Builder"] -.-> CW
+    GW -.->|"serves the built SPA<br/>one origin · no CORS"| SPA["React SPA"]
+
+    style LAKE fill:#1e3a2a,color:#fff
+    style STREAM fill:#4a3728,color:#fff
+```
+
+**Every arrow here is dotted, and that is the claim being made.** An analytics
+event is worth strictly less than the answer it describes, so the request path
+appends and moves on; if the append fails the user never finds out. The engine
+loads 9 GB of weights at start and that is why its cold start is 5–8 minutes
+while the gateway's is 45 seconds — the two tiers are split along that gap.
 
 ### Why these boundaries and not others
 
@@ -111,26 +121,26 @@ it, and a rejection unwinds the stages behind it so nothing stays reserved.
 
 ```mermaid
 flowchart TD
-    REQ["POST /v1/chat or /v1/agent"] --> OB
+    REQ["POST /v1/chat<br/>or /v1/agent"] --> OB
 
-    OB{"OutputBudget<br/>max_tokens within ceiling?"}
+    OB{"① OutputBudget<br/>max_tokens within ceiling?"}
     OB -->|no| R400["400 output_budget"]
     OB -->|yes| IB
 
-    IB{"InputBudget<br/>will the prompt fit?"}
+    IB{"② InputBudget<br/>will the prompt fit?"}
     IB -->|no| R413["413 input_too_large"]
     IB -->|yes| RL
 
-    RL{"RateLimit<br/>token bucket in Valkey"}
+    RL{"③ RateLimit<br/>token bucket in Valkey"}
     RL -->|"costs more than<br/>the bucket holds"| R413b["413 request_too_large"]
     RL -->|"temporarily empty"| R429["429 rate_limited<br/>with retry_after_s"]
     RL -->|"reserve prompt + max_tokens"| SAFE
 
-    SAFE{"InputSafety<br/>scan the prompt"}
+    SAFE{"④ InputSafety<br/>scan the prompt"}
     SAFE -->|blocked| R400b["400 blocked"]
     SAFE -->|ok| ADM
 
-    ADM{"Admission<br/>take a lease"}
+    ADM{"⑤ Admission<br/>take a lease"}
     ADM -->|"engine full"| R429b["429 at_capacity"]
     ADM -->|"lease taken"| GEN["Stream from the engine"]
 
@@ -238,18 +248,25 @@ legitimately *contain* one — a ` ```mermaid ` diagram is the usual case.
 The gateway holds nothing in process memory that matters. Everything that
 outlives a request is in Valkey, so more than one gateway task can run.
 
-```mermaid
-flowchart LR
-    subgraph V["Valkey"]
-        B["bucket:&lt;identity&gt;:&lt;authed&gt;<br/><i>token balance, refilled by a Lua script</i>"]
-        L["admit:inflight<br/><i>sorted set, scored by lease expiry</i>"]
-        F["file:&lt;owner&gt;:&lt;id&gt;<br/><i>uploaded document text, 1h</i>"]
-        A["artifact:&lt;owner&gt;:&lt;id&gt;<br/><i>generated file bytes, 24h</i>"]
-        AL["artifacts:&lt;owner&gt;<br/><i>index, oldest evicted past 40</i>"]
-        DS["auth:dev:secret<br/><i>shared signing key, SETNX</i>"]
-        EV["events:usage<br/><i>stream, read by the worker</i>"]
-    end
-```
+This was a diagram. It is a table now, because seven labelled boxes with no
+arrows between them is a list drawn expensively — and a table has room for the
+column that actually matters, which is what happens when the key goes away.
+
+| Key | Structure | TTL | If it is lost or evicted |
+|---|---|---|---|
+| `bucket:<identity>:<authed>` | string, refilled by a Lua script | yes | **The limit stops applying.** The Lua reads `if tokens == nil then tokens = burst`, so an evicted bucket hands its owner a full balance — and the heaviest spender is the likeliest eviction under `volatile-lru`. |
+| `admit:inflight` | sorted set, scored by lease expiry | yes | **Admission resets to zero in-flight** while real requests are still generating, and the GPU is over-admitted. |
+| `file:<owner>:<id>` | extracted document *text*, not bytes | 1 h | An attachment silently stops being found; the model answers about a file it was never shown. |
+| `artifact:<owner>:<id>` | generated file bytes, base64 in JSON | 24 h | The download 404s. Up to ~2.7 MB per value, which is why these are the keys that cause the eviction above. |
+| `artifacts:<owner>` | sorted index, oldest dropped past 40 | yes | The sidebar list empties while the blobs stay, costing memory nobody can reach. |
+| `auth:dev:secret` | string, claimed with `SETNX` | **none** | **Every signed-in user is silently signed out.** The next task to start mints a fresh secret, every outstanding JWT fails to verify, and an unverifiable token is treated as anonymous *by design* — so nothing logs an error. |
+| `events:usage` | stream, read by the worker's consumer group | none | Analytics rows are lost. Nobody waiting on a request finds out, which is the intended trade. |
+
+Two things worth saying out loud from that last column. **Only two of the
+seven are cache** in the sense that losing them is free. And **the one with no
+TTL and the worst failure — `auth:dev:secret` — lives in a store whose own
+documentation says durability is not supported**, which is the strongest
+argument for moving account state to DynamoDB.
 
 **Identity is two questions, not one.** `limits.py` answers them separately
 because they want opposite things. *Billing* wants FEW identities — one noisy
