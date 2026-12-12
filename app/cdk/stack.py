@@ -53,14 +53,23 @@ DEFAULTS = {
     # Gateway tier sizing and behavior
     "gateway_cpu": "512",             # SPEC
     "gateway_memory": "1024",         # SPEC
-    "gateway_count": "2",             # SPEC: CHANGED from 1. Two is the
-                                      # smallest number that proves the tier
-                                      # is stateless, and the identity work
-                                      # is what made 2 safe: the dev auth
-                                      # secret is shared through Valkey, so a
-                                      # token minted on one task verifies on
-                                      # the other. At 1 a deploy is an outage
-                                      # and a crash is an outage.
+    "gateway_count": "2",             # SPEC: CHANGED from 1. At 1 a deploy is
+                                      # an outage and a crash is an outage.
+                                      #
+                                      # ⚠️ 2 IS ONLY SAFE ONCE REDIS_URL IS SET.
+                                      # The code shares the dev auth secret
+                                      # through Valkey (auth.resolve_dev_secret,
+                                      # SETNX) -- but THIS STACK PROVISIONS NO
+                                      # VALKEY AND SETS NO REDIS_URL, so
+                                      # resolve_dev_secret falls back to a
+                                      # per-process secret and a user who signs
+                                      # in via task A gets 401s from task B.
+                                      # The same gap turns the token bucket and
+                                      # admission control OFF entirely
+                                      # (limits.Limiter.redis is None), so two
+                                      # tasks admit twice the intended load.
+                                      # Add ElastiCache + REDIS_URL before
+                                      # deploying this, or set -c gateway_count=1.
     "inference_read_timeout_s": "60", # SPEC: max silence between upstream chunks
     "safety_mode": "off",             # SPEC: off | input | input_output
     "enable_thinking": "false",       # SPEC: Qwen3.5 thinking mode (Break bonus)

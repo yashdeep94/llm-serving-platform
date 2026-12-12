@@ -47,6 +47,8 @@ answer. That asymmetry is the whole design, and it is why `emit` returns None
 and has no error path a caller could accidentally handle.
 """
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import time
@@ -187,6 +189,36 @@ def make_sink(mode: str, redis) -> AnalyticsSink:
     return LogSink()
 
 
+# CHANGED. This used to be `"%08x" % (abs(hash(owner)) & 0xFFFFFFFF)`, which
+# was wrong in a way that still produced believable rows. Python salts str
+# hashing per interpreter unless PYTHONHASHSEED is set, so the SAME owner got
+# a DIFFERENT pseudonym in every gateway task and after every restart. With
+# two tasks behind an ALB that is two pseudonyms for one person in the same
+# hour, and the one thing the field exists for -- "count sessions, compare
+# them" -- is exactly what it could not do. Verified: three fresh
+# interpreters gave bb0d04d3, 3ed4bc75 and 2f5b3a6e for one input.
+#
+# HMAC rather than a bare digest: the owner space is guessable at the edges
+# (an IPv4 fallback is 2^32), and a bare SHA-256 of a small input is a lookup
+# table. The salt is OPTIONAL and the default is empty, which still fixes the
+# stability bug; setting it additionally makes pseudonyms unlinkable across
+# deployments, which is what you want if the lake is ever shared.
+PSEUDONYM_SALT = os.environ.get("PSEUDONYM_SALT", "").encode("utf-8")
+
+
+def owner_pseudonym(owner: str) -> str:
+    """A STABLE, non-reversible stand-in for an owner key.
+
+    Stable across processes, restarts and deploys -- that is the whole point.
+    Truncated to 16 hex digits: 64 bits, far past collision risk at this
+    scale, and short enough to read in a log line.
+    """
+    if not owner:
+        return ""
+    return hmac.new(PSEUDONYM_SALT, owner.encode("utf-8"),
+                    hashlib.sha256).hexdigest()[:16]
+
+
 def usage_event(stats: dict, outcome: str, extra: Optional[dict] = None) -> dict:
     """One row of the usage table.
 
@@ -202,9 +234,9 @@ def usage_event(stats: dict, outcome: str, extra: Optional[dict] = None) -> dict
         "ts": round(time.time(), 3),
         "outcome": outcome,
         "authenticated": bool(stats.get("authenticated")),
-        # Truncated SHA-ish: enough to group by, not enough to reverse into an
-        # IP or an account id.
-        "owner_hash": "%08x" % (abs(hash(owner)) & 0xFFFFFFFF) if owner else "",
+        # Enough to group by, not enough to reverse into an IP or an account
+        # id -- and STABLE, which the previous implementation was not.
+        "owner_hash": owner_pseudonym(owner),
         "output_tokens": stats.get("output_tokens", 0),
         "thinking_tokens": stats.get("thinking_tokens", 0),
         "ttft_ms": stats.get("ttft_ms"),

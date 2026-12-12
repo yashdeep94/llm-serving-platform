@@ -9,6 +9,25 @@ design is built out of the course rather than decorated with it.
 2. **Where the course's answer is the wrong answer here, that is recorded too** — the rejections are
    more informative than the uses.
 
+> ### ⚠️ Read this before using the table, 2026-12-12
+>
+> **This file maps the design space, not the shipped system.** It was written
+> while the architecture was still being chosen, and several rows describe
+> components that were designed, costed, and then deliberately not built —
+> Mediator, Observer/Command as a `message.completed` fan-out, Saga, the
+> transactional outbox, DLQ, the repository Proxy, Postgres and OpenSearch
+> are **not in the code**. `build_context` is a string concatenator, not a
+> Mediator; admission is a lease, not a Command.
+>
+> `ARCHITECTURE.md` is the accurate record of what exists. Where the two
+> disagree, `ARCHITECTURE.md` wins.
+>
+> The gap is not an embarrassment and should not be papered over: *"I costed
+> it against this workload and did not build it"* is a stronger answer than a
+> pattern wedged in to fill a row. But it has to be said **before** someone
+> asks to be shown the Saga, which is why this banner is here rather than a
+> quiet edit.
+
 ---
 
 ## Where each week lands

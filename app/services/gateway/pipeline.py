@@ -2,7 +2,8 @@
 
 WHY THIS FILE EXISTS
 --------------------
-The four checks in front of the model (output budget, rate limit, input safety,
+The five checks in front of the model (output budget, input budget, rate limit,
+input safety,
 admission) were written twice: once inline in /v1/chat and again in /v1/agent.
 Identical logic, two copies, and the second one already differed -- the agent
 path refunded the token reservation by hand, which is the sort of thing that
@@ -28,9 +29,24 @@ ORDERING IS A DESIGN DECISION, NOT AN ACCIDENT
 Stages run cheapest-first so work is rejected as early as possible:
 
     1. OutputBudget  one integer comparison, no I/O
-    2. RateLimit     one Redis round trip, no model involvement
-    3. InputSafety   a string scan
-    4. Admission     Redis, and the gate in front of the GPU
+    2. InputBudget   counts the prompt, no I/O
+    3. RateLimit     one Redis round trip, no model involvement
+    4. InputSafety   a string scan
+    5. Admission     Redis, and the gate in front of the GPU
+
+    CHEAPEST-FIRST HAS ONE DELIBERATE EXCEPTION, and it is stage 3 before
+    stage 4. A string scan is cheaper than a Redis round trip, so cost
+    ordering alone would put InputSafety first. The bucket goes first anyway
+    because it is the only stage that bounds the WORK OF EVERY STAGE BEHIND
+    IT: under a flood, a scan that runs before the bucket runs on every
+    request that arrives, and the thing it is scanning is attacker-controlled
+    input of attacker-chosen length.
+
+    The cost of that choice is real and worth naming: a prompt that trips the
+    safety filter has already paid a charge and will pay a refund, so probing
+    costs the system two Redis operations and costs the prober nothing. The
+    alternative -- not refunding a safety block, so probing is billed -- is
+    defensible and is the change to make if probing is ever observed.
 
 Getting this backwards is not hypothetical. An earlier version ran RateLimit
 before OutputBudget, so a request with max_tokens=99999 reserved its full

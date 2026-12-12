@@ -327,7 +327,7 @@ the project, and 12 digits is enough to grep one run.
 | Generated `.html` and `.svg` download as `application/octet-stream` | The SPA and downloads share an origin. An HTML file rendered inline would run script on that origin and could read the auth token out of localStorage. |
 | Spreadsheet cells starting `= + - @` get a leading apostrophe | Formula injection. The payload can arrive inside an uploaded document and be copied into a cell by the model. |
 | Identity comes from a verified token, never the request body | `user_id` in the body is whatever the caller typed. Billing a forgeable identity bills nobody. |
-| `/debug/*` returns 404, not 403, to anyone not in `OPS_ADMINS` | 403 confirms the route exists. Occupancy and shed counts tell a stranger exactly how little it takes to tip the service over. |
+| `/debug/*` returns 404, not 403, to anyone not in `OPS_ADMINS` | 403 confirms the route exists. Occupancy and shed counts tell a stranger exactly how little it takes to tip the service over. **⚠️ This holds only when `AUTH_MODE` is set.** `ops_allowed` short-circuits to `True` when `AUTH_MODE == "off"`, which is the default, and the CDK stack hardcodes `EXPOSE_DEBUG=true` and sets no `AUTH_MODE` — so on the deployed stack `/debug/*` answers anyone on the internet. The Protection Proxy is correct; its policy input is missing. |
 | Uploaded filenames are reduced to a bare name | They reach a `Content-Disposition` header and a Downloads folder. Path traversal and header injection are both removed at the boundary rather than trusted downstream. |
 
 ---
@@ -397,8 +397,14 @@ These are load-bearing, not decoration:
   `OutputScan` whose concrete class the subclass chose. The motivation is
   performance rather than style — see the quadratic-to-linear argument above
   `OutputScan` — which is why the polymorphism earns its keep.
-- **Null Object** — `NoopSearch`, `NoopRateLimiter`, `NoopSafetyFilter` and
-  `NoopVerifier`, so no caller needs a null check on the *operation*:
+- **Bulkhead** — `UPLOAD_SLOTS = asyncio.Semaphore(4)`, acquired around upload
+  parsing. Bounded concurrency isolating CPU-bound document parsing from the
+  SSE streams, with a measurement behind it: a 51 KB `.docx` took `/health`
+  p50 from 3.6 ms idle to 196 ms. The admission lease is the same pattern one
+  level up, at the GPU.
+- **Null Object** — `NoopSearch`, `NoopRateLimiter`, `NoopSafetyFilter`,
+  `NoopVerifier` and `NoopSink`, so no caller needs a null check on the
+  *operation*:
   `search()` is always safe to call and `make_search_provider` never returns
   `None`. The separate `available` / `enabled` flags answer a different
   question — whether to advertise the capability to the UI, and whether to

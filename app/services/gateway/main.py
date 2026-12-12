@@ -861,17 +861,20 @@ async def chat(req: ChatRequest, request: Request):
                     blocked = value
         except UpstreamError as exc:
             status = exc.status
+            stats["outcome"] = "upstream"
             finish_metrics(stats, status)
             return JSONResponse({"error": "upstream", "detail": exc.message},
                                 status_code=status)
         except Exception as exc:
             status = 500
+            stats["outcome"] = "error"
             log(event="request_failed", user_id=req.user_id,
                 error=type(exc).__name__)
             raise
 
         if blocked:
             emit_metrics(SafetyBlocks=1)
+            stats["outcome"] = "blocked"
             log(event="safety_block", stage="output", user_id=req.user_id,
                 reason=blocked)
             finish_metrics(stats, 200)
@@ -921,6 +924,19 @@ def new_stats(req: "ChatRequest", ctx: "pipe.Context") -> dict:
         # is the frozen contract the graded load test drives, and its response
         # keys are fixed.
         "finish_reason": None,
+        # ADDED. Both of these were READ by analytics.usage_event and never
+        # written, so every row in the lake said outcome "ok" and
+        # authenticated false -- including rows for a client that aborted at
+        # 20 ms and for signed-in users. An analytics field that is read but
+        # never assigned does not report nothing; it reports a constant, and
+        # a constant is indistinguishable from a real measurement once it is
+        # in a dashboard.
+        "outcome": "ok",
+        # From the VERIFIED token, via request.state -- not ctx.authenticated,
+        # which is initialised to False in pipeline.Context and assigned
+        # nowhere. Reading that would have swapped one always-False field for
+        # another.
+        "authenticated": bool(getattr(ctx.request.state, "auth_sub", None)),
     }
 
 
@@ -999,10 +1015,12 @@ async def stream_events(req: ChatRequest, stats: dict):
                 # Streaming and output filtering pull in opposite directions.
                 emit_metrics(SafetyBlocks=1)
                 log(event="safety_block", stage="output_stream", user_id=req.user_id, reason=value)
+                stats["outcome"] = "blocked"
                 yield sse({"type": "error", "error": "blocked", "reason": value})
                 return
     except UpstreamError as exc:
         status = exc.status
+        stats["outcome"] = "upstream"
         yield sse({"type": "error", "error": "upstream", "status": exc.status, "detail": exc.message})
     finally:
         finish_metrics(stats, status)
@@ -1774,11 +1792,13 @@ async def agent(req: AgentRequest, request: Request):
                             yield sse({"type": "delta", "text": visible})
                     elif kind == "blocked":
                         emit_metrics(SafetyBlocks=1)
+                        stats["outcome"] = "blocked"
                         yield sse({"type": "error", "error": "blocked",
                                    "reason": value})
                         return
             except UpstreamError as exc:
                 status = exc.status
+                stats["outcome"] = "upstream"
                 yield sse({"type": "error", "error": "upstream",
                            "status": exc.status, "detail": exc.message})
                 return

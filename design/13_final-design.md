@@ -18,7 +18,7 @@ Supersedes the open questions in `04_decisions.md` §3 and the CPU framing in `r
 | **Gateway** | **Fargate, FastAPI**, min 2 tasks | Cheap, already built, keeps the graded request contract intact. |
 | **Shared state** | **Redis / Valkey** — limiter + admission counters | **Required for correctness** once the gateway scales past one task (§4) |
 | **Admission threshold** | **queue depth 30** — derived so `queued_wait < 60 s` | Converts the ALB's **504** into our **429**. The thesis as arithmetic (§4) |
-| **Anonymous limit** | **300 tok/s refill, 6,000 burst** | 3× the collapse test, so **capacity binds before the limiter** (§11.2a) |
+| **Anonymous limit** | **300 tok/s refill, **8,000** burst** | 3× the collapse test, so **capacity binds before the limiter** (§11.2a) |
 | **Network** | Private subnets, NAT, **+ free S3 Gateway Endpoint** | The endpoint removes ~$0.82/cold-start in NAT data charges (§13) |
 | **Scaling** | **Two independent policies**, different signals | The 8× asymmetry between tiers *is* the thesis (§4) |
 | **Inference HA** | ⛔ **single instance by decision** — ASG spans 2 AZs *(free)*, `desired = 1` | 2× g6.xlarge doubles the largest line item to protect a 30-min demo (§11.4) |
@@ -541,7 +541,7 @@ nothing about our admission control.
 |---|---|---|---|
 | **Collapse** (≈3× capacity) | `duration 60`, `arrivalCount 30` → 0.5/s | **`duration 60`, `arrivalCount 150`** | **2.5 req/s** |
 | **Containment** (≈50% capacity) | `duration 240`, `arrivalCount 12` → 0.05/s | **`duration 240`, `arrivalCount 96`** | **0.4 req/s** |
-| **Anonymous rate limit** | — | **300 tok/s refill, 6,000 burst** | §11.2a |
+| **Anonymous rate limit** | — | **300 tok/s refill, **8,000** burst** | §11.2a |
 
 ⚠️ **Derived from the unmeasured 0.83 req/s.** Re-derive from `measure_throughput.py` on the
 deployment actually presented — the method survives, the numbers will not.
@@ -1119,7 +1119,7 @@ Artillery numbers. Fix if wanted: keep a lowercased tail buffer instead of resca
 | 4 | the tier split — **and the argument for where it stops**, now measured rather than asserted |
 | 4 | **Bulkhead** — inference saturation must not stop reading old conversations, and document rendering must not slow chat (measured: +123% p50 when it shared a process) |
 | 4 | **independent scaling per tier** — only possible because the tiers are split |
-| 5 | Observer / Command, outbox, DLQ, idempotency → the event tail, **built**: Redis Streams consumer group, `XACK` after flush, at-least-once |
+| 5 | the event tail, **built**: Redis Streams consumer group, `XACK` after flush, at-least-once. **Pub/sub through a broker, NOT GoF Observer** — there is no subject holding observers and no `notify()`; the producer does not know a consumer exists. Outbox, DLQ and Saga were designed and not built |
 | 6 | **Little's Law** → the whole capacity argument |
 | 7 | **Chain of Responsibility** → the gateway pipeline |
 | midterm | waiting room → **admission control** |
