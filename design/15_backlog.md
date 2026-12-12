@@ -34,7 +34,25 @@ server-side chat sync; it does not gate the endpoint.
 
 ---
 
-## 1. Let the model choose its tools — native tool calling
+## 1. Let the model choose its tools — native tool calling  ·  **BUILT, OFF BY DEFAULT**
+
+> **Status, 2026-12-12.** Steps 2–6 are done and tested against the mock;
+> `NATIVE_TOOLS=on` turns it on. **Step 1 is the only one left and it needs the
+> deployed GPU** — the vLLM `--tool-call-parser` name for this model is not
+> settled and `vllm serve --help` on the pinned build is the only thing that
+> answers it. Shipping it off is the honest default: turning it on against an
+> engine that was not started with `--enable-auto-tool-choice` does **not** fail
+> loudly. vLLM ignores the `tools` field, the model describes a tool call in
+> prose instead of emitting one, and the answer degrades into a description of
+> what it would have searched for.
+>
+> **One thing the first live run found that this document did not predict.** With
+> tools declared, the side-call router *still ran* — so one question cost a
+> router call plus two generations, three engine passes against a cost model that
+> assumes two. They are two implementations of one decision. Native tool calling
+> **replaces** the router rather than joining it, and the router is now skipped
+> whenever tools are declared (`router_skipped`, `reason=native_tools`).
+
 
 ### What is true today
 
@@ -117,9 +135,39 @@ degrade to "answer without tools" exactly when it most needs to.
 > **This is the slide.** Not "we added tool calling" — anyone can add tool
 > calling. The finding is that *moving a decision from a sheddable side call into
 > the main generation converts an optional cost into a mandatory one*, and the
-> admission control has to be re-derived for `2 × generation_time` before the ALB
-> timeout holds again. The build-time assertion would catch it. That is what the
-> assertion is for.
+> admission control has to be re-derived before the ALB timeout holds again. The
+> build-time assertion would catch it. That is what the assertion is for.
+
+**Now measured, 2026-12-12.** `generations_per_turn` is a deploy-time knob and
+the synth assertion is computed from it. The drain rate falls in proportion —
+the GPU does *g* times the work per request, so it finishes `0.83/g` of them per
+second — and the request's own generation costs `9.6 × g`:
+
+| g | effective drain | worst queued | + generation | **total** | vs 120 s ALB |
+|---|---|---|---|---|---|
+| **1** — today | 0.83 req/s | 45.8 s | 9.6 s | **55.4 s** | 64.6 s of margin |
+| **2** — one tool round | 0.41 req/s | 91.6 s | 19.2 s | **110.8 s** | **9.2 s of margin** |
+| **3** — two tool rounds | 0.28 req/s | 137 s | 28.8 s | **166 s** | **fails synth** |
+
+Two things fall out of the table, and both are better than the prediction above.
+
+**The ALB timeout raise is what makes this feasible at all, and it was done for
+an unrelated reason.** At the old 60 s idle timeout, g=2 is 110.8 s against 60 —
+a hard failure. It was raised to 120 s in §5 so that `stream:false` requests had
+headroom under the Artillery run. Native tool calling is affordable today as a
+side effect of a decision taken about something else, which is worth saying out
+loud rather than presenting 9.2 s of margin as a design.
+
+**The feature's own selling point is what breaks it.** The argument for native
+tool calling is that it is *strictly more expressive* — the model can search
+twice with a refined query, which the one-shot router cannot express. Exercising
+exactly that expressiveness is g=3, which is 166 s against a 120 s timeout. So
+the capability has to be capped at **one tool round per turn** in code, which
+gives back a good part of the reason to want it.
+
+The cap is not a prompt rule. `MAX_TOOL_ROUNDS` is enforced in the dispatch loop,
+for the same reason the `ask_user` cap is enforced server-side: a model told
+"call at most one tool" will call two.
 
 **(d) It opens a secret-exfiltration channel that today's design closes by
 accident.** The router runs as a separate call *without* the system prompt, so

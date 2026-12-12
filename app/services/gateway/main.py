@@ -65,6 +65,7 @@ import tracing
 import remote_builder
 import remote_limits
 import ask as askmod
+import native_tools
 import pipeline as pipe
 import tools
 
@@ -99,6 +100,21 @@ METRICS_POLL_S = float(os.environ.get("METRICS_POLL_S", "10"))
 # same value it passes to the inference container's --max-num-seqs, so the
 # two cannot drift.
 MAX_NUM_SEQS = int(os.environ.get("MAX_NUM_SEQS", "32"))
+
+# NATIVE TOOL CALLING. Off by default, and the default is the honest one.
+#
+# The engine needs `--enable-auto-tool-choice --tool-call-parser <name>` and
+# the correct name for this model is not settled -- see native_tools.py. It
+# cannot be settled without the deployed GPU. Turning this on against an
+# engine that was not started with those flags does not fail loudly: vLLM
+# ignores the `tools` field, the model describes a tool call in prose
+# instead of emitting one, and the answer degrades into a description of
+# what it would have searched for.
+#
+# So: verified against the mock, shipped off, and turned on from the task
+# definition once the engine confirms the parser. If it misbehaves in front
+# of an audience it goes off the same way.
+NATIVE_TOOLS = os.environ.get("NATIVE_TOOLS", "off").lower() == "on"
 # ADDED: must match --served-model-name on the inference container.
 SERVED_MODEL_NAME = os.environ.get("SERVED_MODEL_NAME", "qwen3-14b-awq")
 # ADDED: the per-request output budget. The class stack declared max_tokens as
@@ -419,6 +435,41 @@ class KeywordOutputScan(OutputScan):
             return "output contained protected secret"
         self.tail = window[-self.overlap:] if self.overlap else ""
         return None
+
+
+def scan_outbound(text: str) -> Optional[str]:
+    """Run the output scanner over something about to LEAVE the platform.
+
+    THE CHANNEL THIS CLOSES, and why it is open by accident today.
+
+    KeywordOutputScan is attached to the answer stream -- what the user
+    reads. It has never seen a search query, because a search query has
+    never been able to carry anything secret: tools.route_search() makes a
+    separate call whose payload is ROUTER_PROMPT plus the last four
+    conversation turns, with NO system prompt. The model choosing the query
+    has therefore never seen SAFETY_SECRET, and no amount of injection can
+    make it emit something it was never shown.
+
+    Nothing in the code claims that on purpose. It falls out of the router
+    being a side call with a minimal prompt, and it stops being true the
+    moment the tool decision moves INTO the main generation, where the
+    secret is in context. At that point the argument goes to a third party
+    -- Tavily, Brave, DuckDuckGo -- rather than to the user's screen, so it
+    is the same leak one layer out, through a pipe nobody is watching.
+
+    clean_query() is not this check. It validates SHAPE: _QUERY_OK permits
+    alphanumerics, so an alphanumeric secret passes it cleanly. Nor is the
+    input filter a backstop -- it matches four literal phrases, and its own
+    docstring calls itself deliberately naive.
+
+    So the scan runs here, on the way out, for every outbound argument. It
+    is cheap, it is the SAME scanner the answer stream uses so there is one
+    definition of what must not escape, and it means the boundary holds by
+    construction instead of by accident.
+    """
+    if not text:
+        return None
+    return safety.new_scan().feed(text)
 
 
 class SafetyFilter:
@@ -851,8 +902,41 @@ def build_messages(system_prompt: str, history: List[dict],
     return base + history[:-1] + volatile + history[-1:]
 
 
+async def declare_tools(stats: dict) -> Optional[List[dict]]:
+    """Tool schemas for this turn, or None to send a bare completion.
+
+    THIS IS THE SHEDDING PATH, and it exists because native tool calling
+    destroys the one we had.
+
+    Today the search router is a SEPARATE call holding no admission lease,
+    so it is simply skipped when `inflight() >= MAX_NUM_SEQS` -- the extra
+    GPU work only ever happens at idle. With native tool calling the
+    decision lives inside the generation whose lease is already held, and
+    cannot be declined once it has started. An optional cost becomes a
+    mandatory one, precisely when the system can least afford it.
+
+    The only moment left to decline is BEFORE the request is sent. So under
+    load the tools are not declared at all: the model answers from what it
+    knows, which is a worse answer rather than a broken one. Degraded, not
+    refused -- the same argument the search router already makes.
+
+    Declaring nothing also returns the turn to ONE generation, which is what
+    keeps the admission arithmetic true under exactly the conditions that
+    arithmetic is about.
+    """
+    if not NATIVE_TOOLS:
+        return None
+    if await limiter.inflight() >= MAX_NUM_SEQS:
+        stats["tools_shed"] = True
+        log(event="tools_shed", reason="at_capacity")
+        return None
+    return native_tools.schemas(include_file=bool(stats.get("wants_file")))
+
+
 async def generate(req: ChatRequest, stats: dict, extra_system: Optional[str] = None,
-                   system_prompt: str = CHAT_PROMPT):
+                   system_prompt: str = CHAT_PROMPT,
+                   tools_for_turn: Optional[List[dict]] = None,
+                   tool_runner=None):
     """Async generator of ("delta", text) and ("blocked", reason) events.
 
     Fills `stats` with ttft_ms, output_tokens, thinking_tokens as it goes.
@@ -860,7 +944,9 @@ async def generate(req: ChatRequest, stats: dict, extra_system: Optional[str] = 
 
     `system_prompt` defaults to the lean CHAT_PROMPT. /v1/agent passes
     AGENT_PROMPT. The default is the safe one: a call site that forgets gets
-    fewer capabilities, not more.
+    fewer capabilities, not more. `tools_for_turn` defaults to None for the
+    same reason -- /v1/chat must stay a bare completion whatever else
+    changes, because it is the contract the graded load test drives.
     """
     messages = build_messages(
         system_prompt,
@@ -887,13 +973,26 @@ async def generate(req: ChatRequest, stats: dict, extra_system: Optional[str] = 
         "temperature": 0.7,
         "chat_template_kwargs": {"enable_thinking": ENABLE_THINKING},
     }
+    if tools_for_turn:
+        payload["tools"] = tools_for_turn
+        payload["tool_choice"] = "auto"
     timeout = httpx.Timeout(connect=2.0, read=INFERENCE_READ_TIMEOUT_S, write=10.0, pool=5.0)
     start = stats["start"]
     scan = safety.new_scan()
     chunk_tokens = 0
     exact_tokens = None
+    # ACCUMULATED ACROSS ROUNDS. A tool-calling turn makes two engine calls,
+    # and each sends its own usage chunk; keeping only the last one would
+    # report the answer's tokens and silently discard the tool call's. That
+    # number is OutputTokensPerSecond on the dashboard and one of the graded
+    # figures, so it has to count everything the GPU actually produced.
+    carried_exact = 0
+    carried_chunk = 0
+    tool_round = 0
 
     try:
+      while True:
+        tool_chunks = []
         async with client.stream(
             "POST", INFERENCE_URL + "/v1/chat/completions", json=payload, timeout=timeout
         ) as resp:
@@ -943,6 +1042,17 @@ async def generate(req: ChatRequest, stats: dict, extra_system: Optional[str] = 
                     if stats["ttft_ms"] is None:
                         stats["ttft_ms"] = (time.time() - start) * 1000
 
+                # Tool-call fragments arrive exactly like content does: a
+                # piece at a time, with the arguments string split at
+                # arbitrary points. They are NOT forwarded to the client --
+                # a half-written JSON argument is not an answer -- so they
+                # are collected and assembled once the stream ends.
+                if delta.get("tool_calls"):
+                    tool_chunks.append(delta)
+                    chunk_tokens += 1
+                    if stats["ttft_ms"] is None:
+                        stats["ttft_ms"] = (time.time() - start) * 1000
+
                 piece = delta.get("content")
                 if piece:
                     chunk_tokens += 1
@@ -956,12 +1066,79 @@ async def generate(req: ChatRequest, stats: dict, extra_system: Optional[str] = 
                         yield ("blocked", reason)
                         return
                     yield ("delta", piece)
+
+        # ------------------------------------------------------------------
+        # End of one engine call. Either the turn is finished, or a tool was
+        # asked for and there is a second pass to make.
+        # ------------------------------------------------------------------
+        carried_chunk += chunk_tokens
+        if exact_tokens is not None:
+            carried_exact += exact_tokens
+        chunk_tokens, exact_tokens = 0, None
+
+        calls = native_tools.collect(tool_chunks)
+        if (not calls or tool_runner is None
+                or tool_round >= native_tools.MAX_TOOL_ROUNDS):
+            # No tools wanted, none available, or the cap is spent. The cap
+            # is an admission-control constraint, not a preference: a third
+            # generation puts the worst admitted request at 166s against a
+            # 120s ALB idle timeout. See design/15 section 1.
+            if calls and tool_round >= native_tools.MAX_TOOL_ROUNDS:
+                log(event="tool_rounds_capped", rounds=tool_round)
+            return
+        tool_round += 1
+
+        # THE SCAN THAT THE SIDE-CALL DESIGN WAS DOING FOR FREE. Arguments
+        # are model output leaving for a third party, and the scanner
+        # attached above watches the ANSWER stream -- it has never seen
+        # these. See scan_outbound().
+        safe, blocked = native_tools.screen(calls, scan_outbound)
+        for call, reason in blocked:
+            emit_metrics(SafetyBlocks=1)
+            log(event="outbound_blocked", channel="tool_arguments",
+                tool=call.get("name"), reason=reason)
+
+        results = []
+        for call in safe:
+            args = native_tools.arguments_of(call) or {}
+            try:
+                output = await tool_runner(call.get("name", ""), args)
+            except Exception as exc:
+                # A tool that fails does not fail the turn, for the same
+                # reason a failed search does not: the model can still
+                # answer, and a worse answer beats no answer.
+                log(event="tool_failed", tool=call.get("name"),
+                    error=type(exc).__name__)
+                output = "The tool did not return a result."
+            results.append(native_tools.result_message(call, output))
+            # Surfaced to the caller so the agent path can send a `sources`
+            # frame, which the SPA already renders. A tool that retrieves
+            # something the answer then cites has to be able to say where it
+            # came from, or the citations are decoration.
+            if stats.get("tool_sources"):
+                yield ("sources", stats.pop("tool_sources"))
+        for call, reason in blocked:
+            results.append(native_tools.result_message(
+                call, "This tool call was not run."))
+
+        stats["tool_calls"] = stats.get("tool_calls", 0) + len(calls)
+        messages = messages + [native_tools.assistant_message(calls)] + results
+        payload["messages"] = messages
+        # SECOND PASS CARRIES NO TOOLS. That is the cap, enforced by the
+        # shape of the request rather than by asking the model to stop: with
+        # nothing declared there is nothing it can call, whatever it intends.
+        payload.pop("tools", None)
+        payload.pop("tool_choice", None)
     except httpx.ConnectError as exc:
         raise UpstreamError(503, "inference unreachable: {}".format(type(exc).__name__))
     except httpx.TimeoutException as exc:
         raise UpstreamError(504, "inference timeout: {}".format(type(exc).__name__))
     finally:
-        stats["output_tokens"] = exact_tokens if exact_tokens is not None else chunk_tokens
+        # carried_* holds completed rounds; the bare names hold the round in
+        # progress, which is non-zero only if the stream was cut short.
+        total_exact = carried_exact + (exact_tokens or 0)
+        total_chunk = carried_chunk + chunk_tokens
+        stats["output_tokens"] = total_exact if total_exact else total_chunk
 
 
 def finish_metrics(stats: dict, status: int):
@@ -2299,8 +2476,24 @@ async def agent(req: AgentRequest, request: Request):
             # cannot know before reading the answer -- so the model is, and
             # the query it returns is what gets searched. See tools.py for
             # why the question is fenced on both sides.
+            # Decided HERE, before the router, because it decides whether
+            # the router runs at all.
+            #
+            # These are two implementations of ONE decision -- does this
+            # turn need the web -- and the first live run had both firing:
+            # the router's side call, then the model's tool call, two
+            # searches and three engine passes for one question. The cost
+            # model in design/15 section 1 assumes two.
+            #
+            # Native tool calling REPLACES the router rather than joining
+            # it. When the model can ask for the search itself, asking it
+            # separately first is paying twice for the same answer.
+            tools_for_turn = await declare_tools(stats)
+
             search_query = ""
-            if search_provider.available and req.web_search is not False:
+            if tools_for_turn:
+                log(event="router_skipped", reason="native_tools")
+            elif search_provider.available and req.web_search is not False:
                 if req.web_search:
                     search_query = query          # pinned on by the caller
                 elif not tools.router_skip(query, bool(files),
@@ -2314,6 +2507,25 @@ async def agent(req: AgentRequest, request: Request):
                             [m.model_dump() for m in req.messages], query)
                         log(event="search_routed", user_id=req.user_id,
                             searching=bool(search_query))
+
+            # Last thing before it leaves the platform. The status frame
+            # below would ALSO have published it -- to the user's own
+            # screen, which is harmless -- but the search provider is a
+            # third party, and that is the copy that cannot be recalled.
+            # So the check goes above both, not between them.
+            if search_query:
+                leak = scan_outbound(search_query)
+                if leak:
+                    emit_metrics(SafetyBlocks=1)
+                    log(event="outbound_blocked", user_id=req.user_id,
+                        channel="search_query", reason=leak)
+                    # The turn continues WITHOUT the search. Refusing
+                    # outright would turn a contained leak attempt into a
+                    # denial of service that any user can trigger on
+                    # themselves; the answer the model can give unaided is
+                    # worse, not broken. Same argument as a failed search
+                    # below.
+                    search_query = ""
 
             if search_query:
                 yield sse({"type": "status", "stage": "searching",
@@ -2387,10 +2599,54 @@ async def agent(req: AgentRequest, request: Request):
             announced = False
             beat = LeaseHeartbeat(stats)
             try:
+                # ONE TOOL RUNNER, used only when NATIVE_TOOLS is on.
+                #
+                # It is a closure rather than a module function because the
+                # two tools it dispatches need this turn's search client and
+                # this turn's owner, and threading those through as
+                # parameters would make the signature the real interface.
+                async def run_tool(name: str, args: dict) -> str:
+                    if name == "web_search":
+                        q = str(args.get("query") or "").strip()
+                        # The same shape check the router's reply gets. A
+                        # tool argument is not more trustworthy for having
+                        # arrived through a schema.
+                        q = tools.clean_query(q)
+                        if not q or not search_provider.available:
+                            return "No results."
+                        try:
+                            found = await search_provider.search(search_client, q)
+                        except Exception:
+                            return "The search did not return results."
+                        stats["tool_sources"] = [r.as_dict() for r in found]
+                        return tools.render_sources(found, tools.MAX_CONTEXT_CHARS // 2)
+                    if name == "generate_file":
+                        # The model asked for a document explicitly, which
+                        # is the whole point of the change: wants_file()'s
+                        # regex is no longer the gate. It still runs AFTER
+                        # the answer, in collect_artifacts, to discard a
+                        # block nobody asked for -- a post-hoc check, not a
+                        # pre-gate.
+                        stats["wants_file"] = True
+                        # The splitter was built before the stream started,
+                        # from the regex gate. Widen it now, or a document
+                        # the model opens with ```markdown scrolls past as
+                        # text -- see StreamSplitter.go_greedy.
+                        splitter.go_greedy()
+                        return ("The file will be produced from your answer. "
+                                "Write the document inside a ```file block.")
+                    return "Unknown tool."
+
                 async for kind, value in generate(inner, stats, extra_system=context,
-                                                  system_prompt=AGENT_PROMPT):
+                                                  system_prompt=AGENT_PROMPT,
+                                                  tools_for_turn=tools_for_turn,
+                                                  tool_runner=run_tool if tools_for_turn else None):
                     await beat.tick()
-                    if kind == "delta":
+                    if kind == "sources":
+                        # Same frame the router path sends, so the SPA needs
+                        # no new case.
+                        yield sse({"type": "sources", "sources": value})
+                    elif kind == "delta":
                         visible = splitter.feed(value)
                         if splitter.saw_file and not announced:
                             announced = True

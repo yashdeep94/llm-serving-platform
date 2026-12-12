@@ -301,6 +301,41 @@ async def completions(request: Request):
     thinking = bool((body.get("chat_template_kwargs") or {}).get("enable_thinking"))
     stream = bool(body.get("stream"))
 
+    # NATIVE TOOL CALLING, mocked.
+    #
+    # Real vLLM emits tool calls only when started with
+    # --enable-auto-tool-choice and a --tool-call-parser, and the right
+    # parser name for this model is not settled (see native_tools.py). None
+    # of that is answerable without a GPU, so the only way to exercise the
+    # dispatch loop, the argument scanner, the round cap and the shed path
+    # on a laptop is to emit the wire format here.
+    #
+    # Deliberately FRAGMENTED across chunks, with the arguments string split
+    # mid-JSON, because that is what the real thing does and reassembling it
+    # is the part most likely to be written wrong.
+    tool_fragments = None
+    if body.get("tools") and ("search" in prompt.lower()
+                              or "look up" in prompt.lower()
+                              or "latest" in prompt.lower()):
+        names = {f.get("function", {}).get("name") for f in body["tools"]}
+        if "web_search" in names:
+            tool_fragments = [
+                {"index": 0, "id": "call_mock1", "type": "function",
+                 "function": {"name": "web_search", "arguments": ""}},
+                {"index": 0, "function": {"arguments": '{"qu'}},
+                {"index": 0, "function": {"arguments": 'ery": "'}},
+                {"index": 0, "function": {"arguments": tokenize(prompt)[0].strip() or "news"}},
+                {"index": 0, "function": {"arguments": '"}'}},
+            ]
+
+    # A second request in the same turn arrives with role=tool messages in
+    # it. That is the answer pass, and it must NOT call another tool -- the
+    # gateway strips the schemas for exactly this reason, and emitting one
+    # anyway is how we check that it really did.
+    is_answer_pass = any(m.get("role") == "tool" for m in messages)
+    if is_answer_pass:
+        tool_fragments = None
+
     pieces = tokenize(pick(prompt))[:max_tokens]
     think_pieces = tokenize(THINKING) if thinking else []
 
@@ -345,6 +380,23 @@ async def completions(request: Request):
         base = {"id": "mock", "object": "chat.completion.chunk",
                 "model": SERVED_MODEL}
         try:
+            if tool_fragments:
+                for frag in tool_fragments:
+                    yield "data: " + json.dumps(
+                        dict(base, choices=[{"index": 0,
+                                             "delta": {"tool_calls": [frag]}}])) + "\n\n"
+                yield "data: " + json.dumps(
+                    dict(base, choices=[{"index": 0, "delta": {},
+                                         "finish_reason": "tool_calls"}])) + "\n\n"
+                if want_usage:
+                    yield "data: " + json.dumps(
+                        dict(base, choices=[],
+                             usage={"prompt_tokens": len(tokenize(prompt)),
+                                    "completion_tokens": len(tool_fragments),
+                                    "total_tokens": len(tokenize(prompt))
+                                    + len(tool_fragments)})) + "\n\n"
+                yield "data: [DONE]\n\n"
+                return
             async for field, p in produce():
                 yield "data: " + json.dumps(
                     dict(base, choices=[{"index": 0, "delta": {field: p}}])) + "\n\n"

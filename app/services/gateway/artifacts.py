@@ -1068,6 +1068,30 @@ class StreamSplitter:
         self.saw_file = False  # specifically a DOCUMENT, which is what the
                                # "writing the file" status refers to
 
+    def go_greedy(self) -> None:
+        """Switch to greedy mode after construction.
+
+        Needed only by native tool calling, and the reason is an ordering
+        problem that does not exist without it. Greedy mode is chosen from
+        wants_file() BEFORE generation starts -- but when the model calls
+        generate_file as a tool, the decision happens DURING the stream,
+        after this object was built.
+
+        Without this, a document announced by a tool call would be matched
+        only by the exact ```file marker, and the whole reason greedy mode
+        exists is that a 14B model writes ```markdown about a third of the
+        time. The feature would work two times in three, which is not a
+        feature you can demonstrate.
+
+        Safe mid-stream: it only widens what counts as an opening fence, and
+        anything already emitted was prose either way.
+        """
+        if self.greedy:
+            return
+        self.greedy = True
+        self.hints = ("```",)
+        self._open_re = re.compile(r"(?:^|\n)[ \t]*```")
+
     def feed(self, chunk: str) -> str:
         """Take a delta, return the part of it the client should see."""
         self.full += chunk

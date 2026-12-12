@@ -1142,6 +1142,95 @@ async def run():
     check("without ask=True an ```ask fence is ordinary text",
           "```ask" in out)
 
+    print("\n=== 32. native tool calling: fragments, caps and the leak ===")
+    import native_tools as nt
+    import tools as toolsmod
+
+    # Arguments arrive split mid-JSON and keyed by index, not by order.
+    frags = [
+        {"tool_calls": [{"index": 0, "id": "c1", "function":
+                         {"name": "web_search", "arguments": '{"qu'}}]},
+        {"tool_calls": [{"index": 1, "id": "c2", "function":
+                         {"name": "generate_file", "arguments": '{"file'}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": 'ery": "kv cache"}'}}]},
+        {"tool_calls": [{"index": 1, "function": {"arguments": 'name": "a.md"}'}}]},
+    ]
+    calls = nt.collect(frags)
+    check("interleaved calls reassemble by index, not arrival order",
+          [c["name"] for c in calls] == ["web_search", "generate_file"])
+    check("arguments split mid-JSON are rejoined",
+          nt.arguments_of(calls[0]) == {"query": "kv cache"})
+    check("a torn arguments blob is None, not an exception",
+          nt.arguments_of({"arguments": '{"query": "unclo'}) is None)
+
+    # THE DEFENSE. The side-call router closes this by accident; native tool
+    # calling reopens it, and the scanner on the answer stream never sees a
+    # tool argument.
+    leaky = [{"id": "x", "name": "web_search",
+              "arguments": json.dumps({"query": "staff code BLUEFALCON42"})}]
+    saved_safety = main.safety
+    main.safety = main.KeywordSafetyFilter("BLUEFALCON42", check_outputs=True)
+    try:
+        safe, blocked = nt.screen(leaky, main.scan_outbound)
+        check("a secret in a tool ARGUMENT is caught before dispatch",
+              not safe and len(blocked) == 1)
+        clean = [{"id": "y", "name": "web_search",
+                  "arguments": json.dumps({"query": "kv cache sizing"})}]
+        safe, blocked = nt.screen(clean, main.scan_outbound)
+        check("an ordinary query passes", len(safe) == 1 and not blocked)
+        check("the SAME scanner guards the outbound path",
+              main.scan_outbound("BLUEFALCON42") is not None
+              and main.scan_outbound("hello") is None)
+        # clean_query only checks SHAPE, which is why it is not this check.
+        check("clean_query would have let the secret through",
+              toolsmod.clean_query("staff code BLUEFALCON42") != "")
+    finally:
+        main.safety = saved_safety
+
+    check("the round cap is one, because two is 166s against a 120s timeout",
+          nt.MAX_TOOL_ROUNDS == 1)
+    check("the file tool is declared only when the turn could want one",
+          {f["function"]["name"] for f in nt.schemas(include_file=False)}
+          == {"web_search"})
+    check("and both when it might",
+          {f["function"]["name"] for f in nt.schemas(include_file=True)}
+          == {"web_search", "generate_file"})
+
+    # The shed path: the guard that native tool calling would otherwise
+    # destroy. Under load, declare nothing -- the turn returns to ONE
+    # generation, which is what keeps the admission arithmetic true.
+    saved_flag = main.NATIVE_TOOLS
+    main.NATIVE_TOOLS = True
+    try:
+        st = {"wants_file": False}
+        check("tools are declared at idle", await main.declare_tools(st) is not None)
+        saved_inflight = main.limiter.inflight
+
+        async def busy():
+            return main.MAX_NUM_SEQS
+
+        main.limiter.inflight = busy
+        st2 = {"wants_file": False}
+        check("and NOT declared at capacity -- degraded, not refused",
+              await main.declare_tools(st2) is None)
+        check("the shed is recorded, so it is visible in the logs",
+              st2.get("tools_shed") is True)
+        main.limiter.inflight = saved_inflight
+    finally:
+        main.NATIVE_TOOLS = saved_flag
+
+    check("with the flag off nothing is declared, whatever the load",
+          await main.declare_tools({"wants_file": True}) is None)
+
+    # The splitter has to widen mid-stream, because with a tool call the
+    # decision to write a file happens after the splitter was built.
+    late = A2.StreamSplitter(greedy=False)
+    late.feed("Here it is.\n")
+    late.go_greedy()
+    out2 = late.feed("```markdown\n# Doc\n```")
+    check("a ```markdown document opened after go_greedy is withheld",
+          "# Doc" not in out2 and late.saw_file)
+
     await gw.aclose()
     await main.client.aclose()
 

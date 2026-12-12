@@ -191,6 +191,20 @@ DEFAULTS = {
                                       # picked: beyond this, 429 + Retry-After.
     "max_sustainable_rps": "0.83",    # SPEC: measured drain rate, req/s. Only
                                       # used to check the arithmetic below.
+    "generations_per_turn": "1",      # SPEC: how many times the engine runs
+                                      # per admitted request. 1 today: the
+                                      # search router is a SEPARATE call that
+                                      # holds no lease and is shed under
+                                      # load, so it is not part of this
+                                      # budget. Set to 2 with native tool
+                                      # calling, where the tool decision
+                                      # moves inside the leased generation
+                                      # and the answer needs a second pass
+                                      # over a conversation that now
+                                      # includes the tool result. See the
+                                      # assertion below: changing this and
+                                      # nothing else is designed to FAIL the
+                                      # synth rather than fail under load.
     "generation_time_s": "9.6",       # SPEC: 200 output tokens at the measured
                                       # per-request rate. The part of the ALB
                                       # budget that is NOT queueing.
@@ -321,22 +335,53 @@ class LlmServingStack(Stack):
         #
         # Now it is an assertion. If the numbers stop agreeing, `cdk synth`
         # says so and names the slack, before anything is deployed.
+        # NATIVE TOOL CALLING CHANGES THE UNIT OF THIS CALCULATION, and this
+        # is the finding worth presenting -- not "we added tool calling",
+        # which anyone can do.
+        #
+        # A tool-calling turn is TWO generations, not one: prefill and decode
+        # the tool call, run the tool, then prefill the whole conversation
+        # again with the result appended and decode the answer. Every number
+        # below assumed one.
+        #
+        # Worse, the SHEDDING GUARD DISAPPEARS. Today the search router is a
+        # side call that is skipped when inflight >= MAX_NUM_SEQS, so the
+        # extra GPU work only ever happens at idle (main.py). With native
+        # tool calling the decision sits inside the generation whose lease is
+        # already held, and cannot be declined under load. An OPTIONAL cost
+        # becomes a MANDATORY one, exactly when the system can least afford
+        # it.
+        #
+        # So the multiplier is a deploy-time knob, and the assertion is
+        # computed from it. Turning tools on without re-deriving admission
+        # now fails `cdk synth` instead of failing as 504s under the TAs'
+        # load test.
+        gens = float(ctx("generations_per_turn"))
         max_inflight = ctx_int("max_num_seqs") + ctx_int("queue_depth_max")
-        worst_wait_s = max_inflight / float(ctx("max_sustainable_rps"))
-        worst_total_s = worst_wait_s + float(ctx("generation_time_s"))
+        # The drain rate falls in proportion: the GPU does `gens` times the
+        # work per request, so it finishes 1/gens as many per second.
+        effective_rps = float(ctx("max_sustainable_rps")) / gens
+        worst_wait_s = max_inflight / effective_rps
+        worst_total_s = worst_wait_s + float(ctx("generation_time_s")) * gens
         if worst_total_s >= ctx_int("alb_idle_timeout_s"):
             raise ValueError(
                 "Admission would let a request wait longer than the ALB will "
                 "hold the connection.\n"
+                "  generations/turn  = {} {}\n"
                 "  max_inflight      = {} (max_num_seqs {} + queue_depth_max {})\n"
-                "  worst queued wait = {:.0f}s at {} req/s\n"
+                "  effective drain   = {:.2f} req/s (measured {} / {})\n"
+                "  worst queued wait = {:.0f}s\n"
                 "  + generation      = {:.0f}s total\n"
                 "  alb_idle_timeout  = {}s\n"
                 "The deepest admitted requests become 504s instead of being "
-                "shed as 429s. Lower queue_depth_max, or raise "
-                "alb_idle_timeout_s.".format(
+                "shed as 429s. Lower queue_depth_max, raise "
+                "alb_idle_timeout_s, or leave native tool calling off."
+                .format(
+                    gens,
+                    "(native tool calling)" if gens > 1 else "(single pass)",
                     max_inflight, ctx("max_num_seqs"), ctx("queue_depth_max"),
-                    worst_wait_s, ctx("max_sustainable_rps"), worst_total_s,
+                    effective_rps, ctx("max_sustainable_rps"), gens,
+                    worst_wait_s, worst_total_s,
                     ctx_int("alb_idle_timeout_s")))
 
         # Our own timeout must fire BEFORE the ALB's, or a slow upstream is a

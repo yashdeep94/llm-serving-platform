@@ -84,6 +84,11 @@ services:
     environment:
       INFERENCE_URL: "http://inference:8080"
       REDIS_URL: "redis://valkey:6379"
+      # Native tool calling, off by default here as in production. The right
+      # vLLM --tool-call-parser for this model is unresolved and needs the
+      # real engine, so this exercises the gateway's half only:
+      #   NATIVE_TOOLS=on docker compose up -d --build gateway
+      NATIVE_TOOLS: "${NATIVE_TOOLS:-off}"
       SERVED_MODEL_NAME: "qwen3-14b-awq"
       INFERENCE_READ_TIMEOUT_S: "60"
       MAX_NUM_SEQS: "8"          # must match the engine's
