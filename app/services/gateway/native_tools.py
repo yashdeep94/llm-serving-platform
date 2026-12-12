@@ -167,6 +167,27 @@ def schemas(include_file: bool, include_search: bool = True) -> List[dict]:
     return tools
 
 
+# WHAT THE READER IS TOLD WHILE A TOOL RUNS.
+#
+# The router path announces its search before running it; the native path had
+# no equivalent, so a model-initiated search was a silent pause -- thinking
+# dots, then sources appearing with nothing to explain the gap. The gap is the
+# WHOLE round trip: a search plus a second generation pass.
+#
+# A dict rather than an `if name == "web_search"` at the call site, because
+# the useful property is that adding a tool here forces a decision about what
+# the reader sees while it runs. A tool absent from this map announces
+# nothing, which is right for one that returns instantly -- generate_file
+# retrieves nothing and is already announced from the fence in the answer
+# stream -- but it should be an omission someone chose.
+#
+# Values must be stages the SPA understands; see lib/stream.ts, which maps
+# anything it does not recognise to null rather than showing a raw string.
+STAGE_FOR_TOOL = {
+    "web_search": "searching",
+}
+
+
 def schema_tokens(declared: Optional[List[dict]]) -> int:
     """Rough token cost of the tool declarations themselves.
 

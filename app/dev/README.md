@@ -14,12 +14,12 @@ different things.
 | | Engine | Real tokens? | Engine `/metrics`? | Good for |
 |---|---|---|---|---|
 | **A. Mock** | `dev/mock_vllm.py` | no | **yes** | admission control, load behaviour, the ops panel |
-| **B. Ollama** | your local model | **yes** | no | streaming, markdown, latency, prompt quality |
+| **B. llama.cpp** | a real GGUF model | **yes** | **yes** | streaming, markdown, prompt quality, **native tool calling** |
 | **C. GPU host** | real vLLM | yes | yes | the actual deployed stack |
 
 Neither A nor B is better; they cover different halves. A can saturate and shed
-on demand but writes canned text. B writes real text but cannot be pushed hard
-enough to queue, and publishes no engine metrics.
+on demand but writes canned text. B writes real text and publishes metrics, but
+a 14B model on a laptop cannot be pushed hard enough to queue.
 
 ---
 
@@ -46,48 +46,114 @@ hard and the ops panel shows the queue riding its ceiling.
 
 ---
 
-## B. Ollama — a real model
+## B. llama.cpp — a real model
 
-Ollama's OpenAI-compatible endpoint accepts our exact request payload,
-`stream_options.include_usage` included, and returns the usage-only final chunk
-with an empty `choices` list — the same shape vLLM uses. No gateway changes are
-needed.
+`llama-server` is the local engine, **not Ollama**, and the reason is not
+preference. Ollama is a wrapper around this same binary: it spawns
+`llama-server` as a subprocess on an ephemeral port and passes `--no-jinja`.
+That one flag disables llama.cpp's template-driven tool-call parsing, so
+Ollama does the parsing itself in Go — and that parser does not recognise
+every model's output. Measured with `qwen2.5-coder:14b` through Ollama, a
+tool call came back as raw text in `content`:
 
 ```
-ollama serve                                    # if not already running
-ollama list                                     # note the exact model name
+finish_reason: stop
+tool_calls: None
+content: {"name": "web_search", "arguments": {"query": "..."}}
+```
 
-docker rm -f capstone-valkey 2>/dev/null
-docker run -d --name capstone-valkey -p 6379:6379 valkey/valkey:8-alpine
+The gateway sees no `tool_calls`, and streams that JSON to the user as the
+answer. Run the same model through `llama-server --jinja` and the same request
+returns `finish_reason: tool_calls` with a proper `tool_calls` array.
 
+Three things follow, and together they are why this replaced Ollama here:
+
+* **`--jinja` parses tool calls from the model's own chat template.** It is the
+  same class of mechanism as vLLM's `--tool-call-parser`, so it is the only
+  way to exercise `NATIVE_TOOLS=on` locally.
+* **`--metrics` publishes a Prometheus endpoint.** Ollama has none, so the ops
+  panel degraded to `—`. See the note below on names.
+* **`--parallel N` is the slot count**, the direct analogue of vLLM's
+  `--max-num-seqs`. Set `MAX_NUM_SEQS` to the same number.
+
+### Getting the pieces
+
+The binary: `brew install llama.cpp`, or build it, or use the one Ollama
+already ships at
+`/Applications/Ollama.app/Contents/Resources/llama-server`.
+
+A GGUF: any from Hugging Face, or reuse one Ollama has already pulled —
+`ollama pull qwen3:14b`, then read the blob path out of its manifest at
+`~/.ollama/models/manifests/registry.ollama.ai/library/qwen3/14b`.
+
+### Running it
+
+```
+llama-server \
+  --model /path/to/qwen3-14b.gguf \
+  --alias qwen3-14b \
+  --host 127.0.0.1 --port 8081 \
+  --jinja \
+  --metrics \
+  --parallel 2 \
+  --ctx-size 16384 \
+  --chat-template-kwargs '{"enable_thinking":false}' \
+  --no-webui
+```
+
+`--ctx-size` is divided among the slots, so 16384 across `--parallel 2` gives
+each slot 8192 — matching the gateway's `MAX_MODEL_LEN`. Raising `--parallel`
+without raising `--ctx-size` silently shrinks every slot instead.
+
+`--chat-template-kwargs '{"enable_thinking":false}'` is for Qwen3, which
+reasons by default and would otherwise spend the output budget on `<think>`
+blocks before writing anything.
+
+Then the gateway, against it:
+
+```
+docker compose up -d valkey
 npm --prefix ui run build
 
 cd services/gateway
-INFERENCE_URL=http://localhost:11434 \
-SERVED_MODEL_NAME="qwen2.5-coder:14b" \
+INFERENCE_URL=http://localhost:8081 \
+SERVED_MODEL_NAME="qwen3-14b" \
+NATIVE_TOOLS=on \
 REDIS_URL=redis://localhost:6379 \
 UI_DIR="$PWD/../../ui/dist" \
-MAX_NUM_SEQS=4 QUEUE_DEPTH_MAX=4 \
-INFERENCE_READ_TIMEOUT_S=120 EMIT_METRICS=false \
+MAX_NUM_SEQS=2 QUEUE_DEPTH_MAX=4 MAX_MODEL_LEN=8192 \
+INFERENCE_READ_TIMEOUT_S=120 EMIT_METRICS=false EXPOSE_DEBUG=true \
 ../../.venv/bin/python -m uvicorn main:app --port 8000
 ```
 
-`SERVED_MODEL_NAME` **must** match `ollama list` exactly. The gateway sends it
-as `model`, and Ollama 404s a name it does not have — the same way vLLM
+`SERVED_MODEL_NAME` **must** match `--alias` exactly. The gateway sends it as
+`model`, and llama-server rejects a name it does not have — the same way vLLM
 rejects a mismatch against `--served-model-name`.
 
-### What does not work, and why that is fine
+### Metric names, and the one honest gap
 
-Ollama serves **no `/metrics`** (404). So `running`, `waiting` and KV cache are
-unavailable and the ops panel shows them as `—` with the reason on screen. The
-gateway's own figures — in flight, admitted, shed, rate limited — come from
-Valkey and are unaffected. That degradation is deliberate: engine metrics are
-best-effort, admission numbers are not.
+llama-server publishes the same quantities under different names, so the
+gateway rewrites them at parse time (`ENGINE_ALIASES` in `main.py`):
+
+| llama.cpp | vLLM |
+|---|---|
+| `llamacpp:requests_processing` | `vllm:num_requests_running` |
+| `llamacpp:requests_deferred` | `vllm:num_requests_waiting` |
+| `llamacpp:tokens_predicted_total` | `vllm:generation_tokens_total` |
+
+**vLLM's names win.** A llama.cpp series only ever fills a vLLM name the
+scrape did not provide, never overwrites one it did — a scrape carrying both
+must degrade to the authoritative number, not the larger one.
+
+There is no entry for `vllm:gpu_cache_usage_perc`, because llama-server
+publishes no KV-cache occupancy. The panel shows `—` for it rather than a
+figure derived from slot counts: KV pressure, not slot count, is the real
+ceiling on vLLM, and inventing it locally would teach the wrong intuition.
 
 `INFERENCE_READ_TIMEOUT_S` is raised to 120 because a 14B model on consumer
-hardware runs at roughly 10–20 tok/s — about 14 tok/s on Apple Silicon, similar
-on a mid-range desktop GPU — well under the ~166 tok/s the L4 is sized for.
-Leave the deployed value at 60.
+hardware runs at roughly 10–20 tok/s — about 12 tok/s measured on Apple
+Silicon — well under the ~166 tok/s the L4 is sized for. Leave the deployed
+value at 60.
 
 ---
 
@@ -109,6 +175,6 @@ pip install -r requirements-dev.txt
 python tests/test_gateway.py
 ```
 
-166 checks, no GPU, no Redis server, no Docker. The limiter's Lua runs for real
+236 checks, no GPU, no Redis server, no Docker. The limiter's Lua runs for real
 against fakeredis and a fake vLLM is mounted over an ASGI transport. Exits
 non-zero on failure, so it can gate a deploy.

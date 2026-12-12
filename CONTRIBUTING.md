@@ -14,12 +14,12 @@ matches what you are changing.
 | | Engine | Real model output? | Engine metrics? | Needs | Good for |
 |---|---|---|---|---|---|
 | **A. Mock** | `dev/mock_vllm.py` | no | **yes** | nothing | admission control, load behaviour, the ops console |
-| **B. Ollama** | a model on your machine | **yes** | no | RAM | the chat UI, prompts, markdown, files, search |
+| **B. llama.cpp** | a model on your machine | **yes** | **yes** | RAM | the chat UI, prompts, markdown, files, search, **tool calling** |
 | **C. GPU host** | real vLLM | yes | yes | an NVIDIA GPU | the actual deployed stack |
 
 A and B cover different halves and neither is the better one. A can saturate
-and shed on demand but writes canned text. B writes real text but cannot be
-pushed hard enough to queue, and publishes no engine metrics.
+and shed on demand but writes canned text. B writes real text and publishes
+metrics, but a 14B model on a laptop cannot be pushed hard enough to queue.
 
 **If your machine is short on memory, start with A.** It needs no model at all
 and it exercises the part of this project that the grade is actually about.
@@ -174,24 +174,52 @@ now exits demanding a pro auth token.
 
 ---
 
-## B. Ollama — a real model
+## B. llama.cpp — a real model
 
-Ollama's OpenAI-compatible endpoint accepts our exact request payload,
-`stream_options.include_usage` included, and returns the usage-only final chunk
-with an empty `choices` list — the same shape vLLM uses. **No gateway changes
-are needed to point at a different model.**
+`llama-server` is llama.cpp's OpenAI-compatible server. It accepts our exact
+request payload, `stream_options.include_usage` included, and returns the
+usage-only final chunk with an empty `choices` list — the same shape vLLM
+uses. **No gateway changes are needed to point at a different model.**
+
+### Why this and not Ollama
+
+Ollama is a wrapper around this same binary — it spawns `llama-server` as a
+subprocess and passes `--no-jinja`, which disables llama.cpp's
+template-driven tool-call parsing. Ollama then parses tool calls itself, and
+its parser does not recognise every model's output. Measured with
+`qwen2.5-coder:14b`, a tool call came back as raw text in `content` instead of
+a `tool_calls` array — so the gateway saw no tool call and streamed the JSON
+to the user as the answer.
+
+Running `llama-server` yourself gets you three things Ollama will not:
+
+* **`--jinja`** parses tool calls from the model's own chat template. It is the
+  same class of mechanism as vLLM's `--tool-call-parser`, and the only way to
+  exercise `NATIVE_TOOLS=on` locally.
+* **`--metrics`** publishes a Prometheus endpoint, so the ops console shows
+  real engine numbers instead of `—`.
+* **`--parallel N`** is the slot count — the direct analogue of vLLM's
+  `--max-num-seqs`.
+
+### Getting the binary and a model
+
+The binary: `brew install llama.cpp` on macOS, your package manager or a build
+on Linux, or a release from the llama.cpp repository. If you already have
+Ollama installed it ships one at
+`/Applications/Ollama.app/Contents/Resources/llama-server`.
+
+The model: any GGUF from Hugging Face. If you have Ollama, `ollama pull
+qwen3:14b` is a convenient downloader — the blob path is listed in
+`~/.ollama/models/manifests/registry.ollama.ai/library/qwen3/14b`. You are
+only borrowing the file; Ollama itself is not in the loop.
 
 ### Choosing a model that fits your machine
 
-Two environment variables decide everything: `INFERENCE_URL` and
-`SERVED_MODEL_NAME`. Nothing else in the gateway knows or cares which model is
-behind them.
-
 **Which number matters depends on your machine.** On an Apple Silicon Mac
-memory is unified, so the figure to compare against is total system RAM. On a
-Windows or Linux box with a discrete NVIDIA GPU, Ollama loads the model into
-**VRAM** — compare against that instead, because a model that overflows VRAM
-spills to system RAM and slows to a crawl.
+memory is unified, so compare against total system RAM. On a Windows or Linux
+box with a discrete NVIDIA GPU, the model is offloaded to **VRAM** — compare
+against that instead, because a model that overflows VRAM spills to system RAM
+and slows to a crawl.
 
 | RAM (Mac) or VRAM (discrete GPU) | A model that fits | Download |
 |---|---|---|
@@ -200,21 +228,36 @@ spills to system RAM and slows to a crawl.
 | 8 GB | `qwen3:4b`, `qwen2.5-coder:3b` or `llama3.2:3b` | ~2–3 GB |
 
 14B on 24 GB is what this was developed against, so it is the known-good row.
+Leave headroom — the download size is the weights alone, and the KV cache for
+your context window sits on top of it. If the machine starts swapping, drop a
+size: a model that fits and runs at 8 tok/s is far more useful here than one
+that thrashes.
 
-`ollama pull <name>` prints the real size before it downloads. Leave headroom —
-the download size is the weights alone, and the KV cache for your context
-window sits on top of it. If the machine starts swapping, drop a size: a model
-that fits and runs at 8 tok/s is far more useful here than one that thrashes.
+**For tool calling, pick a model that can do it.** `qwen3` can; `qwen2.5-coder`
+emits a format llama.cpp's template cannot parse into `tool_calls`.
 
-```bash
-ollama serve            # if it is not already running
-ollama pull qwen3:14b
-ollama list             # copy the name EXACTLY as shown
+### Running the engine
+
+```
+llama-server \
+  --model /path/to/qwen3-14b.gguf \
+  --alias qwen3-14b \
+  --host 127.0.0.1 --port 8081 \
+  --jinja \
+  --metrics \
+  --parallel 2 \
+  --ctx-size 16384 \
+  --chat-template-kwargs '{"enable_thinking":false}' \
+  --no-webui
 ```
 
-On macOS and Windows the Ollama app already runs the server in the background,
-so `ollama serve` will just tell you the port is in use — that is fine, skip it.
-On Linux the installer sets up a `systemd` unit; `systemctl status ollama`.
+`--ctx-size` is divided among the slots, so 16384 across `--parallel 2` gives
+each slot 8192, matching the gateway's `MAX_MODEL_LEN`. Raising `--parallel`
+without raising `--ctx-size` silently shrinks every slot instead.
+
+`--chat-template-kwargs '{"enable_thinking":false}'` is for Qwen3, which
+reasons by default and would otherwise spend the output budget on `<think>`
+blocks before writing any answer.
 
 ### Running the gateway against it
 
@@ -227,12 +270,13 @@ docker run -d --name capstone-valkey -p 6379:6379 valkey/valkey:8-alpine
 cd app && npm --prefix ui run build
 
 cd services/gateway
-INFERENCE_URL=http://localhost:11434 \
-SERVED_MODEL_NAME="qwen3:14b" \
+INFERENCE_URL=http://localhost:8081 \
+SERVED_MODEL_NAME="qwen3-14b" \
+NATIVE_TOOLS=on \
 REDIS_URL=redis://localhost:6379 \
 UI_DIR="$PWD/../../ui/dist" \
-MAX_NUM_SEQS=4 QUEUE_DEPTH_MAX=4 \
-INFERENCE_READ_TIMEOUT_S=180 EMIT_METRICS=false \
+MAX_NUM_SEQS=2 QUEUE_DEPTH_MAX=4 MAX_MODEL_LEN=8192 \
+INFERENCE_READ_TIMEOUT_S=180 EMIT_METRICS=false EXPOSE_DEBUG=true \
 AUTH_MODE=dev DEV_AUTH_SECRET=localtestsecret \
 ../../.venv/bin/python -m uvicorn main:app --port 8000
 ```
@@ -247,16 +291,19 @@ docker run -d --name capstone-valkey -p 6379:6379 valkey/valkey:8-alpine
 cd app
 npm --prefix ui run build
 
-$env:INFERENCE_URL           = "http://localhost:11434"
-$env:SERVED_MODEL_NAME       = "qwen3:14b"
-$env:REDIS_URL               = "redis://localhost:6379"
-$env:UI_DIR                  = "$PWD\ui\dist"
-$env:MAX_NUM_SEQS            = "4"
-$env:QUEUE_DEPTH_MAX         = "4"
+$env:INFERENCE_URL            = "http://localhost:8081"
+$env:SERVED_MODEL_NAME        = "qwen3-14b"
+$env:NATIVE_TOOLS             = "on"
+$env:REDIS_URL                = "redis://localhost:6379"
+$env:UI_DIR                   = "$PWD\ui\dist"
+$env:MAX_NUM_SEQS             = "2"
+$env:QUEUE_DEPTH_MAX          = "4"
+$env:MAX_MODEL_LEN            = "8192"
 $env:INFERENCE_READ_TIMEOUT_S = "180"
-$env:EMIT_METRICS            = "false"
-$env:AUTH_MODE               = "dev"
-$env:DEV_AUTH_SECRET         = "localtestsecret"
+$env:EMIT_METRICS             = "false"
+$env:EXPOSE_DEBUG             = "true"
+$env:AUTH_MODE                = "dev"
+$env:DEV_AUTH_SECRET          = "localtestsecret"
 
 cd services\gateway
 ..\..\.venv\Scripts\python -m uvicorn main:app --port 8000
@@ -265,9 +312,13 @@ cd services\gateway
 `$env:` variables last for that PowerShell window only, which is what you want
 — open a new window to get a clean slate.
 
-`SERVED_MODEL_NAME` **must** match `ollama list` exactly. The gateway sends it
-as `model`, and Ollama 404s a name it does not have — the same way vLLM rejects
-a mismatch against `--served-model-name`.
+`SERVED_MODEL_NAME` **must** match `--alias` exactly. The gateway sends it as
+`model`, and llama-server rejects a name it does not have — the same way vLLM
+rejects a mismatch against `--served-model-name`.
+
+`MAX_NUM_SEQS` **must** match `--parallel`. The gateway admits against its own
+number; set it higher than the engine's and requests queue inside llama-server
+where admission control cannot see them.
 
 ### If your model has a smaller context window
 
@@ -279,19 +330,20 @@ and the failure looks like a confusing upstream 400.
 Check the model's context length, then set all three together:
 
 ```bash
-MAX_MODEL_LEN=4096          # the model's real limit
-MAX_OUTPUT_TOKENS=1024      # must leave room for the prompt
-MAX_INPUT_TOKENS=2048       # the conversation alone
-MAX_CONTEXT_TOKENS=1200     # search results and attachments
+MAX_MODEL_LEN=4096
+MAX_OUTPUT_TOKENS=1024
+MAX_INPUT_TOKENS=2048
+MAX_CONTEXT_TOKENS=1200
 ```
 
 The rule the gateway enforces is `prompt + output <= MAX_MODEL_LEN`, so keep
 `MAX_INPUT_TOKENS + MAX_CONTEXT_TOKENS + MAX_OUTPUT_TOKENS` under it with a
-little headroom for the system prompt.
+little headroom for the system prompt. Remember `--ctx-size` is the total
+across slots, so it needs to be `MAX_MODEL_LEN * --parallel`.
 
 ### What a smaller model does worse, and what to do about it
 
-Nothing breaks, but two features lean on instruction-following and degrade
+Nothing breaks, but three features lean on instruction-following and degrade
 first:
 
 - **File generation.** The model is asked to wrap documents in a
@@ -301,24 +353,42 @@ first:
 - **The search router.** It is asked to answer with a query or `NONE` in at
   most 12 words. A small model is more likely to answer in a sentence, which
   is read as `NONE`, so it searches less often. To test the search path
-  regardless, pin it on with `"web_search": true` in the request body.
+  regardless, pin it on with `"web_search": true` in the request body. (With
+  `NATIVE_TOOLS=on` the router is skipped entirely and the model calls the
+  tool itself.)
+- **Using what it retrieved.** A model can be handed search results and still
+  answer "I don't have real-time access to the internet". Measured:
+  `qwen2.5-coder:14b` did exactly that on sources `qwen3:14b` used correctly.
+  That is a model-quality limit, not a gateway fault — check the `sources` row
+  under the answer to see what it was actually given.
 
-Both are tuned in `services/gateway/artifacts.py` and `tools.py` — the prompts
-are at the top of each file with comments explaining what each line is
-defending against.
+Both of the first two are tuned in `services/gateway/artifacts.py` and
+`tools.py` — the prompts are at the top of each file with comments explaining
+what each line is defending against.
 
-### What does not work on Ollama, and why that is fine
+### Engine metric names, and the one honest gap
 
-Ollama serves **no `/metrics`** (404), so `running`, `waiting` and KV cache are
-unavailable and the ops console shows them as `—` with the reason on screen.
-The gateway's own figures — in flight, admitted, shed, rate limited — come from
-Valkey and are unaffected. That degradation is deliberate: engine metrics are
-best-effort, admission numbers are not.
+llama-server publishes the same quantities under different names, so the
+gateway rewrites them at parse time (`ENGINE_ALIASES` in `main.py`):
+
+| llama.cpp | vLLM |
+|---|---|
+| `llamacpp:requests_processing` | `vllm:num_requests_running` |
+| `llamacpp:requests_deferred` | `vllm:num_requests_waiting` |
+| `llamacpp:tokens_predicted_total` | `vllm:generation_tokens_total` |
+
+**vLLM's names win.** A llama.cpp series only ever fills a vLLM name the scrape
+did not provide, never overwrites one it did.
+
+There is no entry for `vllm:gpu_cache_usage_perc`, because llama-server
+publishes no KV-cache occupancy. The console shows `—` for it rather than a
+figure derived from slot counts: KV pressure, not slot count, is the real
+ceiling on vLLM, and inventing it locally would teach the wrong intuition.
 
 `INFERENCE_READ_TIMEOUT_S` is raised locally because a 14B model on consumer
-hardware runs at roughly 10–20 tok/s — around 14 tok/s on Apple Silicon, and
-similar on a mid-range desktop GPU — well under what the L4 is sized for. Leave
-the deployed value at 60.
+hardware runs at roughly 10–20 tok/s — around 12 tok/s measured on Apple
+Silicon, similar on a mid-range desktop GPU — well under what the L4 is sized
+for. Leave the deployed value at 60.
 
 ---
 
@@ -385,8 +455,9 @@ reach it.
 
 ## Common problems
 
-**`404 model not found`** — `SERVED_MODEL_NAME` does not match `ollama list`.
-Copy the name including the tag.
+**`404 model not found`** — `SERVED_MODEL_NAME` does not match the engine's
+model name. On setup B that is whatever you passed to `--alias`; check it with
+`curl -s localhost:8081/v1/models`.
 
 **Every request returns `429 rate_limited` with a full bucket** —
 `ANON_BURST_TOKENS` is smaller than one maximal request. It must be at least
@@ -404,9 +475,10 @@ activate anything: call the interpreter by its full path, as the blocks above
 do.
 
 **(Windows) `host.docker.internal` / the gateway in Docker cannot reach
-Ollama** — a container cannot see `localhost` on the host. Setup B runs the
-gateway outside Docker precisely to avoid this. If you do containerise it, set
-`INFERENCE_URL=http://host.docker.internal:11434`.
+llama-server** — a container cannot see `localhost` on the host. Setup B runs
+the gateway outside Docker precisely to avoid this. If you do containerise it,
+set `INFERENCE_URL=http://host.docker.internal:8081` and start llama-server
+with `--host 0.0.0.0` so it accepts connections from outside the loopback.
 
 **(Linux) `permission denied` on the Docker socket** — you are not in the
 `docker` group. See Prerequisites.

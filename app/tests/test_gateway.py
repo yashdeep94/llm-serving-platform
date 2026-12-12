@@ -222,7 +222,15 @@ async def run():
     print("\n=== 9. prometheus parsing ignores llamacpp: lines ===")
     prom = main.parse_prometheus(
         'vllm:num_requests_running{model_name="m"} 2.0\nllamacpp:requests_processing 99.0\n')
-    check("only vllm: names matched", list(prom) == ["vllm:num_requests_running"], prom)
+    # The decoy in the fixture is 99.0 against a real 2.0, so a reader that
+    # treats the two engines as interchangeable reports 99 running sequences
+    # on an engine running 2 -- straight into the admission panel and the
+    # CloudWatch alarms. llama.cpp names are read now (it is the local
+    # engine), but only ever to FILL a vLLM name the scrape omitted.
+    check("the deployed engine's name wins over the llama.cpp alias",
+          list(prom) == ["vllm:num_requests_running"], prom)
+    check("and it keeps its own value, not the alias's",
+          prom.get("vllm:num_requests_running") == 2.0, prom)
 
     print("\n=== 10. identity uses LAST x-forwarded-for entry ===")
     class FakeReq:
@@ -1248,6 +1256,45 @@ async def run():
     check("and both when it might",
           {f["function"]["name"] for f in nt.schemas(include_file=True)}
           == {"web_search", "generate_file"})
+
+    # The native path used to run a model-initiated search in silence: the
+    # router announces its search before running it, the tool runner did not,
+    # so the reader got thinking dots and then sources with nothing to explain
+    # the gap -- and the gap is a search PLUS a second generation pass.
+    check("a model-initiated search announces itself, like the router's does",
+          nt.STAGE_FOR_TOOL.get("web_search") == "searching")
+    check("and the stage is one the SPA actually renders",
+          nt.STAGE_FOR_TOOL["web_search"] in {"searching", "reading",
+                                              "writing_file"})
+    # Not an oversight. generate_file retrieves nothing and is already
+    # announced from the fence in the answer stream; announcing it here too
+    # would emit the status twice for one document.
+    check("generate_file deliberately announces nothing here",
+          "generate_file" not in nt.STAGE_FOR_TOOL)
+
+    # llama-server is the local engine, and it is the only thing on a laptop
+    # that both speaks vLLM's tool-calling shape and publishes /metrics. Its
+    # Prometheus names differ, so they are rewritten at parse time; everything
+    # downstream reads the vLLM name whichever engine answered.
+    llama = main.parse_prometheus(
+        "llamacpp:requests_processing 3\n"
+        "llamacpp:requests_deferred 2\n"
+        "llamacpp:tokens_predicted_total 1280\n")
+    check("llama.cpp running slots are read as vLLM's",
+          llama.get("vllm:num_requests_running") == 3.0)
+    check("llama.cpp deferred requests are read as vLLM's waiting",
+          llama.get("vllm:num_requests_waiting") == 2.0)
+    check("and no llamacpp: name survives normalisation",
+          not any(k.startswith("llamacpp:") for k in llama))
+    # The honest gap: llama-server publishes no KV-cache occupancy, and KV
+    # pressure -- not slot count -- is the real ceiling on vLLM. Inventing a
+    # number from slots would teach the wrong intuition at the demo.
+    check("KV cache stays absent rather than being guessed from slots",
+          "vllm:gpu_cache_usage_perc" not in llama)
+    vllm = main.parse_prometheus(
+        'vllm:num_requests_running{model_name="qwen"} 5\n')
+    check("and the vLLM names still parse, labels and all",
+          vllm.get("vllm:num_requests_running") == 5.0)
 
     # The shed path: the guard that native tool calling would otherwise
     # destroy. Under load, declare nothing -- the turn returns to ONE

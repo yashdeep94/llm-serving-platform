@@ -668,7 +668,32 @@ search_client: Optional[httpx.AsyncClient] = None
 #
 # vLLM labels its series (model_name=...), which the optional group below
 # already tolerates.
-PROM_LINE = re.compile(r"^(vllm:[a-z0-9_]+)(?:\{[^}]*\})?\s+([0-9.eE+-]+)$")
+#
+# BOTH PREFIXES ARE READ, and the llama.cpp names are rewritten to the vLLM
+# ones the moment they are parsed. The mapping above was already written down
+# when this moved off llama-server, but the pattern was narrowed to `vllm:`
+# at the same time -- so the comment described a translation the code no
+# longer did.
+#
+# It matters again because llama-server is the local engine: it is the only
+# thing on a laptop that speaks the same OpenAI tool-calling shape vLLM does
+# AND publishes /metrics, so it is what makes the operations console testable
+# without renting a GPU. Normalising here rather than at each call site means
+# nothing downstream -- METRIC_MAP, /debug/slots, the ops panel -- has to know
+# which engine answered.
+PROM_LINE = re.compile(
+    r"^((?:vllm|llamacpp):[a-z0-9_]+)(?:\{[^}]*\})?\s+([0-9.eE+-]+)$")
+
+# llama.cpp name -> the vLLM name meaning the same thing. Deliberately partial:
+# llama-server publishes no KV-cache occupancy, so vllm:gpu_cache_usage_perc
+# has no entry and the panel shows an honest "--" rather than a number
+# invented from slot counts. KV pressure is the real ceiling on vLLM and
+# guessing it locally would teach the wrong intuition.
+ENGINE_ALIASES = {
+    "llamacpp:requests_processing": "vllm:num_requests_running",
+    "llamacpp:requests_deferred": "vllm:num_requests_waiting",
+    "llamacpp:tokens_predicted_total": "vllm:generation_tokens_total",
+}
 
 # Prometheus name -> CloudWatch metric name. One place to edit if vLLM renames.
 METRIC_MAP = {
@@ -686,11 +711,33 @@ _last_inference_metrics: dict = {}
 
 
 def parse_prometheus(text: str) -> dict:
-    out = {}
+    """Read a Prometheus exposition, normalised to vLLM's names.
+
+    THE DEPLOYED ENGINE'S NAMES WIN. A llama.cpp series is only used to fill a
+    vLLM name that the scrape did not provide, never to overwrite one it did.
+
+    That ordering is not fussiness. It was caught by an existing test, which
+    plants `llamacpp:requests_processing 99.0` next to a real
+    `vllm:num_requests_running 2.0` precisely so that a careless reader of
+    both reports 99 running sequences on a GPU that has 2. Those numbers drive
+    the admission panel and the CloudWatch alarms, so a scrape that somehow
+    carried both -- a proxy in front of two engines, a stale body -- must
+    degrade to the authoritative one rather than to the larger one.
+    """
+    out: dict = {}
+    fallback: dict = {}
     for line in text.splitlines():
         m = PROM_LINE.match(line.strip())
-        if m:
-            out[m.group(1)] = float(m.group(2))
+        if not m:
+            continue
+        name, value = m.group(1), float(m.group(2))
+        target = ENGINE_ALIASES.get(name)
+        if target:
+            fallback[target] = value
+        elif not name.startswith("llamacpp:"):
+            out[name] = value
+    for name, value in fallback.items():
+        out.setdefault(name, value)
     return out
 
 
@@ -1165,8 +1212,18 @@ async def generate(req: ChatRequest, stats: dict, extra_system: Optional[str] = 
         results = []
         for call in safe:
             args = native_tools.arguments_of(call) or {}
+            name = call.get("name", "")
+            # ANNOUNCED BEFORE IT IS AWAITED, not after. This is the only
+            # point that knows a tool is about to run, and the whole value of
+            # saying so is that the reader is told DURING the pause rather
+            # than once it is over. Yielded to the caller instead of written
+            # to the stream here because this generator does not own the
+            # transport -- the agent path turns it into an SSE frame, and the
+            # two /v1/chat consumers ignore the kind, which is correct: that
+            # path declares no tools and has no UI to show a stage in.
+            yield ("tool", name)
             try:
-                output = await tool_runner(call.get("name", ""), args)
+                output = await tool_runner(name, args)
             except Exception as exc:
                 # A tool that fails does not fail the turn, for the same
                 # reason a failed search does not: the model can still
@@ -2801,6 +2858,16 @@ async def agent(req: AgentRequest, request: Request):
                             yield sse({"type": "status", "stage": "writing_file"})
                         if visible:
                             yield sse({"type": "delta", "text": visible})
+                    elif kind == "tool":
+                        # The router path sends this same frame before its
+                        # own search (see the `searching` status above), so
+                        # the SPA needs no new case -- and a model-initiated
+                        # search now looks identical to a gateway-initiated
+                        # one, which is what the reader should see. A tool
+                        # with no mapped stage announces nothing.
+                        stage = native_tools.STAGE_FOR_TOOL.get(value)
+                        if stage:
+                            yield sse({"type": "status", "stage": stage})
                     elif kind == "blocked":
                         emit_metrics(SafetyBlocks=1)
                         stats["outcome"] = "blocked"
