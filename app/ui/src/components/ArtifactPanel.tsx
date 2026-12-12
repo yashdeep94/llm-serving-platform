@@ -99,7 +99,7 @@ export function ArtifactPanel({
   return (
     <aside
       aria-label={`Preview of ${artifact.name}`}
-      className="panel-in flex h-full w-full flex-col border-l border-rule bg-paper"
+      className="panel-in-right flex h-full w-full flex-col border-l border-rule bg-paper"
     >
       <header className="flex items-center gap-2 border-b border-rule px-3 py-2.5">
         <button

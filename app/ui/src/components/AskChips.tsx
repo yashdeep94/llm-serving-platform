@@ -66,7 +66,11 @@ export function AskChips({
             key={option}
             type="button"
             onClick={() => onAnswer(option)}
-            className="rounded-full border border-line px-3 py-1.5 text-[13px] text-ink-soft transition hover:border-ink-faint hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+            // min-h-11 on touch, md:min-h-0 back to compact on a mouse.
+            // These chips measured 34px, under the 44px touch target, and
+            // on a phone they are not a convenience -- they are the only
+            // control that can continue the turn.
+            className="min-h-11 rounded-full border border-rule px-4 py-1.5 text-[13px] text-ink-soft transition hover:border-ink-faint hover:text-ink md:min-h-0 md:px-3"
           >
             {option}
           </button>
@@ -77,6 +81,16 @@ export function AskChips({
           whole column while the chips beside it stayed compact, which read as
           the primary control -- the opposite of the intent. The options are
           the answer; this is the escape hatch. */}
+      {/* FOCUS IS A BORDER CHANGE, NOT AN OUTLINE, and that is not a style
+          preference. index.css sets `outline: none` on every text field at
+          :focus-visible on purpose -- :focus-visible always matches a text
+          field however focus arrived, so an outline there fires on plain
+          mouse clicks too. That rule is an element selector and beats a
+          Tailwind utility class, so `focus-visible:outline-2` here silently
+          rendered NO focus indicator at all. Measured: outlineStyle "none"
+          while :focus-visible matched, border unchanged, no box-shadow.
+          `focus:border-ink/35` is what the composer, the rename box and the
+          sign-in fields all use. Match them rather than fight the rule. */}
       {ask.allow_text && (
         <div className="mt-2 flex max-w-md items-center gap-2">
           <label htmlFor={inputId} className="sr-only">
@@ -93,13 +107,13 @@ export function AskChips({
               }
             }}
             placeholder="Or type your own"
-            className="min-w-0 flex-1 rounded-md border border-line bg-transparent px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-faint focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="min-h-11 min-w-0 flex-1 rounded-md border border-rule bg-transparent px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-faint transition focus:border-ink/35 focus:outline-none md:min-h-0"
           />
           <button
             type="button"
             onClick={submitOther}
             disabled={!other.trim()}
-            className="rounded-md px-2.5 py-1.5 text-[13px] text-ink-soft transition hover:text-ink disabled:opacity-40"
+            className="min-h-11 shrink-0 rounded-md px-3 py-1.5 text-[13px] text-ink-soft transition hover:text-ink disabled:opacity-40 md:min-h-0 md:px-2.5"
           >
             Send
           </button>

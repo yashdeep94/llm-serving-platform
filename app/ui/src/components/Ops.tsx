@@ -83,7 +83,7 @@ function SlotCells({
       {Array.from({ length: cells }, (_, i) => (
         <span
           key={i}
-          className={`h-5 flex-1 min-w-[6px] rounded-[2px] transition-colors duration-200 ${
+          className={`h-5 flex-1 min-w-[6px] rounded-[2px] transition-colors duration-300 ${
             running == null
               ? "border border-slate-rule bg-transparent"
               : i < lit

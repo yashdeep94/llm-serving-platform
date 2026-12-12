@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { signIn, signUp, type User } from "../lib/auth";
+import { useOverlayKeys } from "../lib/overlay";
 
 /**
  * Sign in / create account.
@@ -49,36 +50,12 @@ export function AuthDialog({
     if (open) setError(null);
   }, [mode, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-        return;
-      }
-      // aria-modal is an assertion, not an implementation. Without this, Tab
-      // walked straight out of the dialog and into the composer behind the
-      // overlay -- the reader kept typing, and the keystrokes went into the
-      // chat draft they could not see.
-      if (e.key !== "Tab" || !panel.current) return;
-      const focusable = panel.current.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const activeEl = document.activeElement;
-      if (e.shiftKey && (activeEl === first || !panel.current.contains(activeEl))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && activeEl === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  // Escape plus the Tab cycle. This logic used to live here and only here,
+  // which is why the conversations drawer and the artifact overlay went
+  // without it; it now lives in lib/overlay.ts and all three share it.
+  // aria-modal is an assertion, not an implementation -- the cycle is what
+  // makes it true.
+  useOverlayKeys(open, panel, onClose);
 
   if (!open) return null;
 
@@ -107,7 +84,7 @@ export function AuthDialog({
           has a Close button and Escape. */}
       <div
         aria-hidden="true"
-        className="scrim-in absolute inset-0 bg-ink/35"
+        className="scrim-in absolute inset-0 bg-scrim/35"
         onClick={onClose}
       />
       <div

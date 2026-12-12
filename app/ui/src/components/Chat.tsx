@@ -18,6 +18,7 @@ import * as chats from "../lib/chats";
 import { sendChat } from "../lib/stream";
 import { fetchAuthState, signOut, type User } from "../lib/auth";
 import { opsAvailable, refreshOps } from "../lib/ops";
+import { useOverlayKeys } from "../lib/overlay";
 import { CopyButton } from "./CopyButton";
 import { ArtifactCard } from "./ArtifactCard";
 import { ArtifactPanel } from "./ArtifactPanel";
@@ -110,6 +111,15 @@ export function Chat() {
   /** The file open in the side panel. While it is open, what the user types
    *  revises THAT file rather than starting a new one. */
   const [openArtifact, setOpenArtifact] = useState<Artifact | null>(null);
+
+  // Escape and a Tab cycle for the two surfaces that cover the conversation.
+  // AuthDialog already had both; these did not, so Tab walked out of them
+  // into the composer behind. One shared hook rather than three copies --
+  // see lib/overlay.ts.
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useOverlayKeys(sidebarOpen, drawerRef, () => setSidebarOpen(false));
+  useOverlayKeys(!!openArtifact, overlayRef, () => setOpenArtifact(null));
 
   // A zip is DERIVED, so it is the one open file that cannot be edited.
   //
@@ -735,16 +745,22 @@ export function Chat() {
         <div className="fixed inset-0 z-30 md:hidden">
           <button
             aria-label="Close sidebar"
-            className="scrim-in absolute inset-0 bg-ink/25"
+            className="scrim-in absolute inset-0 bg-scrim/25"
             onClick={() => setSidebarOpen(false)}
           />
-          <div className="panel-in absolute inset-y-0 left-0 w-72 bg-paper shadow-xl">
+          <div
+            ref={drawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Conversations"
+            className="panel-in absolute inset-y-0 left-0 w-72 bg-paper shadow-xl"
+          >
             {sidebar(() => setSidebarOpen(false))}
           </div>
         </div>
       )}
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="conversation-area flex min-w-0 flex-1 flex-col">
         <div aria-live="polite" aria-atomic="true" className="sr-only">
           {streaming ? "Generating a response." : announcement}
         </div>
@@ -764,7 +780,7 @@ export function Chat() {
           {opsLink && (
             <a
               href="/ops"
-              className="rounded px-2 py-1 text-[12px] text-ink-faint transition hover:text-ink"
+              className="touch-target rounded px-2 py-1 text-[12px] text-ink-faint transition hover:text-ink"
             >
               Operations
             </a>
@@ -777,8 +793,16 @@ export function Chat() {
           className="relative min-h-0 flex-1 overflow-y-auto"
         >
           {isEmpty ? (
-            <div className="min-h-full px-4 py-6 sm:py-10 md:px-6">
-              <div className="mx-auto flex min-h-full max-w-[52rem] flex-col justify-center">
+            // min-h-full and justify-center belong on the SAME element, and
+            // they were split across these two. A percentage min-height
+            // resolves against the parent's height, and this inner div's
+            // parent is auto-height, so min-h-full resolved to nothing and
+            // justify-center had no free space to distribute. Measured at
+            // 1920x1080: a 357px hero pinned to the top of a 670px
+            // scrollport with ~310px of dead space under it. This is the
+            // first frame anyone sees.
+            <div className="flex min-h-full flex-col justify-center px-4 py-6 sm:py-10 md:px-6">
+              <div className="mx-auto w-full max-w-[52rem]">
                 <h2 className="font-serif text-[1.625rem] leading-tight text-ink sm:text-[2rem]">
                   What should we work through?
                 </h2>
@@ -1029,7 +1053,15 @@ export function Chat() {
       </main>
 
       {openArtifact && (
-        <div className="hidden w-[30rem] shrink-0 lg:block xl:w-[34rem]">
+        // SIDE-BY-SIDE STARTS AT xl, NOT lg. At lg the arithmetic does not
+        // work: a 30rem panel plus the 16rem sidebar left 288px for the
+        // conversation itself, so the preview was wider than the thing it
+        // belongs to. Measured at 1024: the diagram collapsed to 20%, its
+        // zoom control wrapped "20 / %" onto two lines, and the composer's
+        // "Editing / Stop editing" row wrapped too. The comment below
+        // already said there is no room beside the conversation below the
+        // breakpoint -- that was simply true one breakpoint higher as well.
+        <div className="hidden w-[28rem] shrink-0 xl:block 2xl:w-[34rem]">
           <ArtifactPanel
             artifact={openArtifact}
             busy={streaming}
@@ -1038,11 +1070,16 @@ export function Chat() {
         </div>
       )}
 
-      {/* Below the large breakpoint there is no room beside the conversation,
-          so the preview takes the screen instead of being squeezed out of
-          existence. */}
+      {/* Below xl there is no room beside the conversation, so the preview
+          takes the screen instead of squeezing it. */}
       {openArtifact && (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div
+          ref={overlayRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="File preview"
+          className="fixed inset-0 z-40 xl:hidden"
+        >
           <ArtifactPanel
             artifact={openArtifact}
             busy={streaming}

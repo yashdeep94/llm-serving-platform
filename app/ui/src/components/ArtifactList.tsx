@@ -117,7 +117,7 @@ export function ArtifactList({
                 type="button"
                 onClick={() => void remove(a.artifact_id)}
                 aria-label={`Delete ${a.name}`}
-                className="mr-1 rounded p-1 text-ink-faint touch-visible opacity-0 transition
+                className="touch-target mr-1 rounded p-1 text-ink-faint touch-visible opacity-0 transition
                            hover:text-alarm focus-visible:opacity-100
                            group-hover:opacity-100"
               >

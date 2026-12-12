@@ -132,7 +132,7 @@ export function Sidebar({
                         setDraft(s.title);
                       }}
                       aria-label={`Rename ${s.title}`}
-                      className="rounded p-1 text-ink-faint touch-visible opacity-0 transition
+                      className="touch-target rounded p-1 text-ink-faint touch-visible opacity-0 transition
                                  hover:text-ink focus-visible:opacity-100
                                  group-hover:opacity-100"
                     >
@@ -142,7 +142,7 @@ export function Sidebar({
                       type="button"
                       onClick={() => onDelete(s.id)}
                       aria-label={`Delete ${s.title}`}
-                      className="mr-0.5 rounded p-1 text-ink-faint touch-visible opacity-0 transition
+                      className="touch-target mr-0.5 rounded p-1 text-ink-faint touch-visible opacity-0 transition
                                  hover:text-alarm focus-visible:opacity-100
                                  group-hover:opacity-100"
                     >

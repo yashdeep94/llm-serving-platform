@@ -28,7 +28,7 @@ export function Sources({ sources }: { sources: Source[] }) {
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
-        className="flex items-center gap-1.5 text-[12.5px] text-ink-soft transition hover:text-ink"
+        className="touch-target flex items-center gap-1.5 text-[12.5px] text-ink-soft transition hover:text-ink"
       >
         <ChevronDown
           size={13}

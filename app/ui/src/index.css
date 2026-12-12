@@ -31,7 +31,13 @@
   /* Product surface: paper and ink. */
   --color-paper: #fbfaf7;
   --color-paper-sunk: #f2f1ec;
-  --color-rule: #e2e0d8;
+  /* 1.80:1 against paper, raised from #e2e0d8 at 1.27:1. This one token
+     draws every card, the composer, the panel, the sidebar and the header
+     edge, so it is the whole structure of the interface. A 1.27:1 hairline
+     survives a laptop screen and disappears on a projector in a lit room --
+     the layout flattens into floating text exactly when a room full of
+     people is looking at it. Still a hairline, now a visible one. */
+  --color-rule: #bfbdb5;
   --color-ink: #1a2238;
   /* The user's own message bubble. Its own token because in dark mode
      --color-ink inverts to near-white, which made the bubble the brightest
@@ -47,6 +53,15 @@
      quiet. Hue preserved; only lightness moved. */
   --color-ink-faint: #6d7381;
 
+  /* Scrim. Its own token because it must NOT follow the theme. This was
+     `bg-ink/25` and `color-mix(... --color-ink ...)`, which is correct in
+     light mode and exactly inverted in dark: --color-ink is #e7eaf0 there,
+     so the "dimming" layer composited to #464a50 / #5b5f66 / #71747b over
+     the #10141b page -- brighter than any surface in the app. Opening the
+     drawer washed the conversation out instead of pushing it back. A scrim
+     is a shadow; shadows are black in every theme. */
+  --color-scrim: #000000;
+
   /* Ops surface: the product surface's negative. */
   --color-slate: #0e1116;
   --color-slate-raised: #171c24;
@@ -55,7 +70,12 @@
   --color-slate-soft: #8a94a6;
 
   /* Scarcity. Nothing else may use these. */
-  --color-signal: #b06e12;
+  /* 5.95:1 on paper, raised from #b06e12 at 3.96:1 -- under AA, on a token
+     that carries every scarcity message in the chat at 12px: the answer cut
+     off, files degraded, a truncated attachment, "trimmed to fit". The dark
+     variant was already 8.21:1, so this was a light-only defect. Hue
+     preserved; only lightness moved. */
+  --color-signal: #8a5509;
   --color-signal-dim: #f0e4cf;
   --color-alarm: #a32e22;
   --color-alarm-dim: #f5dcd8;
@@ -85,12 +105,20 @@
   :root {
     --color-paper: #10141b;
     --color-paper-sunk: #181e27;
-    --color-rule: #262d38;
+    --color-rule: #3b424d;
     --color-ink: #e7eaf0;
     --color-bubble: #222a38;
     --color-bubble-ink: #e7eaf0;
     --color-ink-soft: #9aa3b4;
-    --color-ink-faint: #6f7889;
+    /* 5.30:1 on paper, 4.81:1 on paper-sunk, raised from #6f7889 at
+       4.15/3.77. The note above the LIGHT value of this token records
+       raising it to 4.55:1 for exactly this reason -- and only the light
+       value was changed; the dark one was never re-measured. Same token,
+       same argument, same fix: it carries the composer placeholder, the
+       "Enter sends" hint, artifact metadata, source hostnames and the
+       Operations link, all of which read as DISABLED when they are merely
+       quiet. */
+    --color-ink-faint: #808a9c;
     --color-signal: #e0a141;
     --color-signal-dim: #2e2413;
     --color-alarm: #e2705f;
@@ -125,10 +153,16 @@ body {
   font-feature-settings: "tnum";
 }
 
+/* NO border-radius HERE. It used to set 2px, which overrode each element's
+   OWN radius for as long as it was focused -- this rule is unlayered, so it
+   beats Tailwind's .rounded-* utilities. Measured: the jump-to-latest button
+   went from 16777216px (a circle) to 2px (a square) the moment it was
+   tabbed to, and the ask chips did the same. Browsers already follow the
+   element's own radius when drawing an outline, so the declaration bought
+   nothing and cost a visible shape change on every keyboard focus. */
 :focus-visible {
   outline: 2px solid var(--color-ink);
   outline-offset: 2px;
-  border-radius: 2px;
 }
 
 /* ...but not on text fields.
@@ -154,6 +188,26 @@ textarea:focus-visible {
 
 .ops :focus-visible {
   outline-color: var(--color-slate-ink);
+}
+
+/* THE OPS SURFACE IS ALWAYS DARK, SO ITS SCARCITY COLOURS MUST BE TOO.
+   The console pins itself to --color-slate (#0e1116) in both themes -- it is
+   the product surface's negative, by design. But signal/alarm/live only flip
+   to their bright variants inside the dark media query, so on a laptop in
+   LIGHT mode the console drew the light-theme reds and ambers onto its own
+   near-black panel. Measured there: alarm #a32e22 on #0e1116 is 2.68:1
+   (6.05 with the dark value), live 3.79 (7.12), signal 4.58 (8.41).
+   2.68:1 fails even the 3:1 large-text floor, and it lands on exactly the
+   three things the load-test demo is about -- the "Shed at capacity" figure,
+   the liveness dot, and the dashed admission ceiling on the queue chart.
+   Scoped here rather than in the media query, the same way :focus-visible
+   above is scoped, because this surface does not follow the theme. */
+.ops {
+  --color-signal: #e0a141;
+  --color-signal-dim: #2e2413;
+  --color-alarm: #e2705f;
+  --color-alarm-dim: #2f1a17;
+  --color-live: #4fb089;
 }
 
 /* ---------------------------------------------------------------------------
@@ -305,6 +359,13 @@ textarea:focus-visible {
    the design tokens (see Diagram.tsx), so there is nothing to recolour here --
    only to size, centre and give the same quiet frame every other block gets.
 --------------------------------------------------------------------------- */
+/* The container context the .diagram breakout measures itself against.
+   inline-size only: main's width comes from the flex parent, so nothing
+   here depends on its children's width and the containment is free. */
+.conversation-area {
+  container-type: inline-size;
+}
+
 .diagram {
   position: relative;
   margin: 1.25rem 0;
@@ -312,6 +373,42 @@ textarea:focus-visible {
   border: 1px solid var(--color-rule);
   border-radius: 0.75rem;
   background: var(--color-paper-sunk);
+}
+
+/* DIAGRAMS BREAK OUT OF THE READING COLUMN ON A WIDE SCREEN.
+   The 52rem column is a line-length decision -- it exists so prose is not
+   80+ characters wide, and that argument does not apply to a picture. Held
+   to it, every diagram was a thumbnail with a nag attached: measured 29% at
+   390px, 39% at 768, and still only 73% at 1920, with the bar still reading
+   "Zoom in to read it" on a 1920px projector. The reader was being asked to
+   zoom because of a constraint meant to protect their eyes from long lines.
+
+   A CONTAINER QUERY, not a width media query, and not a max() floor. Two
+   earlier attempts failed quietly and are worth recording:
+
+     - @media (min-width: 64rem) sized with 100vw, which does not know about
+       the 16rem sidebar or the 28rem artifact panel. Measured, it overflowed
+       in five of eight sidebar/panel/width combinations, by as much as 576px
+       at 1280 with the panel open.
+     - Adding a max(100%, ...) floor -- to stop the rule SHRINKING the
+       diagram when main is barely wider than the column, measured at 704px
+       against a 720px column at 1024 -- produced a declaration the parser
+       dropped outright. Nothing applied at any width, and the only symptom
+       was a diagram that stayed exactly column-width, which looks identical
+       to the rule simply not matching.
+
+   Asking the container directly solves both. 100cqi is the width of main
+   itself, so the arithmetic holds however many panels are open; and below
+   60rem of main there is no room to spend, so the rule does not apply at
+   all rather than needing a floor. Above it, main - 4rem is always wider
+   than the 52rem column, so this can only ever widen. Capped at 72rem so a
+   diagram stays a diagram rather than becoming a banner. */
+@container (min-width: 60rem) {
+  .diagram {
+    width: min(72rem, calc(100cqi - 4rem));
+    margin-left: 50%;
+    transform: translateX(-50%);
+  }
 }
 /* The window onto the drawing. The height here is only the value used before
    the first measurement: Diagram.tsx then sets the real one inline, from the
@@ -324,7 +421,14 @@ textarea:focus-visible {
   overflow: hidden;
   height: 22rem;
   border-radius: 0.5rem;
-  touch-action: none;
+  /* pan-y, NOT none. This frame is up to min(72vh, 640px) tall, so on a
+     phone `touch-action: none` made roughly 70% of the screen a dead zone
+     for scrolling -- the only way past a diagram was the thin margin beside
+     it, and a reader who starts a swipe on the picture simply cannot get
+     down the page. pan-y gives vertical scrolling back to the document and
+     keeps horizontal panning and pinch-zoom for the diagram, which is the
+     split a reader expects. */
+  touch-action: pan-y;
   outline: none;
 }
 .diagram-frame:focus-visible {
@@ -414,7 +518,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
-  background: color-mix(in srgb, var(--color-ink) 45%, transparent);
+  background: color-mix(in srgb, var(--color-scrim) 45%, transparent);
   backdrop-filter: blur(2px);
 }
 .diagram-overlay-panel {
@@ -422,7 +526,7 @@ textarea:focus-visible {
   width: min(96vw, 84rem);
   padding: 0.75rem 0.75rem 0.5rem;
   border: 1px solid var(--color-rule);
-  border-radius: 0.9rem;
+  border-radius: 0.75rem;
   background: var(--color-paper-sunk);
   box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.45);
 }
@@ -437,7 +541,7 @@ textarea:focus-visible {
   width: 1.9rem;
   height: 1.9rem;
   border: 1px solid var(--color-rule);
-  border-radius: 0.4rem;
+  border-radius: 0.375rem;
   background: var(--color-paper);
   color: var(--color-ink-soft);
 }
@@ -550,8 +654,26 @@ textarea:focus-visible {
     opacity: 1;
   }
 }
+/* The mobile sidebar: a LEFT-edge drawer, so it enters from the left. */
 .panel-in {
   animation: slide-in-left 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+/* The artifact panel is a RIGHT-edge panel and needs its own entrance. It
+   reused .panel-in, so it flew in from the left — across the conversation,
+   past its own resting place, and settled against the opposite edge. A
+   panel that enters from the side it is not on reads as a glitch rather
+   than as a panel. Same duration and curve, mirrored direction. */
+@keyframes slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+.panel-in-right {
+  animation: slide-in-right 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 .scrim-in {
   animation: fade-in 220ms ease-out both;
@@ -597,11 +719,22 @@ textarea:focus-visible {
   .turn-in,
   .reveal-in,
   .panel-in,
+  .panel-in-right,
   .scrim-in,
   .dialog-in,
   .pop-in,
   .diagram-frame {
     animation: none !important;
+  }
+  /* Tailwind's OWN animation utility, which this block kept missing because
+     every other name here is one we wrote. The upload spinner went on
+     spinning with Reduce Motion set -- the single most literal kind of
+     motion in the app, and a continuous loop rather than a one-off
+     entrance. It is not switched off entirely: a spinner that stops
+     conveys "stalled". Slowing it to 1.5s keeps the "working" signal
+     without the vestibular trigger of a fast rotation. */
+  .animate-spin {
+    animation-duration: 1.5s !important;
   }
   .thinking-dot {
     animation: none;
@@ -652,6 +785,22 @@ textarea:focus-visible {
   .diagram-expand {
     width: 2.5rem;
     height: 2.5rem;
+  }
+
+  /* The stragglers the rules above did not name, all measured under 44px on
+     a phone: the sources disclosure (~20px), the artifact delete and the
+     conversation rename/delete (~22px), and the Operations link (75x26).
+     Marked with a class rather than by element so this stays a deliberate
+     list -- the hover-reveal design means most controls here are meant to
+     be small on a mouse, and widening them all would undo that. */
+  .touch-target {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    /* Centre the glyph in the enlarged box rather than letting padding
+       decide -- otherwise the icon sits in a corner of its own hit area. */
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 }
 

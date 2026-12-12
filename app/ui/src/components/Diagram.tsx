@@ -63,10 +63,19 @@ async function getMermaid(): Promise<MermaidApi> {
  *  brightest thing the app can put on a screen. `useColorScheme` below is
  *  the missing half: it makes the scheme an input to the render. */
 async function configure(api: MermaidApi) {
+  // The fallbacks are the LIGHT values, so any path where getComputedStyle
+  // comes back empty draws a light diagram into a possibly-dark app -- the
+  // exact white-slab failure the comment above describes, reached by a
+  // different route. They are kept rather than removed because a diagram
+  // with no theme at all is worse than one with the wrong theme, and in
+  // practice the tokens are always resolvable by the time this runs: the
+  // stylesheet is a static import, and mermaid is loaded lazily on first
+  // render, long after. Treat an actually-empty token as a bug, not as a
+  // case to design around.
   const ink = token("--color-ink", "#1a2238");
   const paper = token("--color-paper", "#fbfaf7");
   const sunk = token("--color-paper-sunk", "#f2f1ec");
-  const rule = token("--color-rule", "#e2e0d8");
+  const rule = token("--color-rule", "#bfbdb5");
   const soft = token("--color-ink-soft", "#5b6478");
   api.initialize({
     startOnLoad: false,
