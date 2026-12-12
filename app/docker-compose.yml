@@ -261,3 +261,85 @@ services:
       OPS_ADMINS: ""
       ANALYTICS_MODE: "${ANALYTICS_MODE:-log}"
       TRACE_SAMPLE_RATE: "${TRACE_SAMPLE_RATE:-1.0}"
+
+  # --------------------------------------------------------------------------
+  # THE DURABLE STORES, run locally so the AWS code path is the laptop code
+  # path. MinIO speaks the S3 API; amazon/dynamodb-local is the real engine.
+  # A store that is only ever exercised in production is not tested.
+  #
+  #   docker compose --profile durable up -d --build
+  # --------------------------------------------------------------------------
+  # LocalStack rather than MinIO + dynamodb-local: it speaks BOTH APIs, so
+  # one container covers the bytes and the index, and it supports S3
+  # lifecycle rules, which is the thing being tested here. (MinIO's Docker
+  # Hub image now requires a login.)
+  localstack:
+    profiles: ["durable"]
+    # PINNED to 3, deliberately. `latest` is now the licensed pro image and
+    # exits on startup without an auth token -- which is a supply-chain
+    # surprise worth not inheriting on demo morning.
+    image: localstack/localstack:3
+    environment:
+      SERVICES: "s3,dynamodb"
+      DEBUG: "0"
+    ports:
+      - "4566:4566"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:4566/_localstack/health || exit 1"]
+      interval: 4s
+      timeout: 4s
+      retries: 30
+
+  # Creates the bucket and the table, then exits. Idempotent, so bringing the
+  # profile up twice is not an error.
+  provision:
+    profiles: ["durable"]
+    build:
+      context: .
+      dockerfile: dev/Dockerfile.provision
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: "localkey"
+      AWS_SECRET_ACCESS_KEY: "localsecret"
+      AWS_DEFAULT_REGION: "us-east-1"
+      S3_ENDPOINT_URL: "http://localstack:4566"
+      DDB_ENDPOINT_URL: "http://localstack:4566"
+      ARTIFACT_BUCKET: "capstone-artifacts"
+      ARTIFACT_TABLE: "capstone-state"
+
+  # The gateway, pointed at the durable stores. Same image as `gateway`.
+  gateway-durable:
+    profiles: ["durable"]
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    ports:
+      - "8030:8000"
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      INFERENCE_URL: "http://inference:8080"
+      REDIS_URL: "redis://valkey:6379"
+      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      INFERENCE_READ_TIMEOUT_S: "60"
+      MAX_NUM_SEQS: "8"
+      QUEUE_DEPTH_MAX: "4"
+      MAX_OUTPUT_TOKENS: "2048"
+      ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
+      SAFETY_MODE: "off"
+      ENABLE_THINKING: "false"
+      EMIT_METRICS: "false"
+      EXPOSE_DEBUG: "true"
+      OPS_ADMINS: ""
+      ANALYTICS_MODE: "${ANALYTICS_MODE:-log}"
+      AWS_ACCESS_KEY_ID: "localkey"
+      AWS_SECRET_ACCESS_KEY: "localsecret"
+      AWS_DEFAULT_REGION: "us-east-1"
+      ARTIFACT_BUCKET: "capstone-artifacts"
+      S3_ENDPOINT_URL: "http://localstack:4566"
+      ARTIFACT_TABLE: "capstone-state"
+      DDB_ENDPOINT_URL: "http://localstack:4566"

@@ -126,11 +126,13 @@ them, not by arguing. They are all still here, so any claim in
 | `hybrid` | the above + `builder` + `gateway-hybrid` | 8020 | **the shipped production shape** |
 | `micro` | the above + `limiter` + `gateway-micro` | 8010 | the full split, which the measurements rejected |
 | `events` | + `worker` | — | the async analytics tail |
+| `durable` | + `localstack` + `provision` + `gateway-durable` | 8030 | artifacts in S3 and DynamoDB instead of Valkey |
 | `bench` | the load generator | — | runs *inside* the Docker network |
 
 Each gateway variant is the **same image**, differing only by
-`BUILDER_URL` / `LIMITER_URL`. That is what makes the numbers comparable:
-nothing differs except the thing under test. They also bind different ports,
+`BUILDER_URL` / `LIMITER_URL` / `ARTIFACT_BUCKET` / `ARTIFACT_TABLE`. That is
+what makes the numbers comparable: nothing differs except the thing under
+test. They also bind different ports,
 so two shapes can run side by side and be hit alternately.
 
 ```bash
@@ -138,6 +140,26 @@ docker compose --profile hybrid up -d --build
 docker compose --profile hybrid run --rm bench bench.py \
   --url http://gateway-hybrid:8000 --requests 300 --workers 8 --label hybrid
 ```
+
+`durable` needs one extra step, because the bucket and the table are not
+created by the app — the app refuses to invent storage it would then own:
+
+```bash
+docker compose --profile durable up -d --build
+docker compose --profile durable run --rm provision
+```
+
+`provision` is idempotent. It creates the bucket with a 30-day lifecycle rule
+on `artifacts/`, creates the table, and enables TTL on `ttl` — the same three
+things the CDK expects to already exist in AWS. To see that the split is real:
+
+```bash
+docker exec app-valkey-1 valkey-cli FLUSHALL
+```
+
+The artifacts on `:8000` are gone; the ones on `:8030` are still there and
+still download. LocalStack is pinned to `localstack/localstack:3` — `latest`
+now exits demanding a pro auth token.
 
 > **Run the load generator inside the network, not from the host.** On macOS,
 > Docker Desktop's port forwarder intermittently refuses connection bursts,

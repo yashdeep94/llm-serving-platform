@@ -57,6 +57,8 @@ from pydantic import BaseModel, Field
 import artifacts as artifactmod
 import auth as authmod
 import analytics
+import artifact_store
+import meta_store
 import limits
 import tracing
 import remote_builder
@@ -439,6 +441,14 @@ search_provider: tools.SearchProvider = tools.make_search_provider()
 # Where usage events go. Built at import like the other strategies; the Valkey
 # handle is attached in lifespan, because at import there is not one yet.
 analytics_sink: analytics.AnalyticsSink = analytics.NoopSink()
+
+# Replaced in lifespan once the Redis handle exists. Declared here so every
+# reference in this module resolves whether or not startup got that far.
+blob_store: artifact_store.BlobStore = artifact_store.BlobStore()
+# None means the metadata stays in Valkey -- the default. Set ARTIFACT_TABLE
+# and it moves to DynamoDB, which is what lets the metadata TTL and the S3
+# lifecycle agree on ONE retention number. See meta_store.py.
+metadata_store = meta_store.make_meta_store()
 # None means build in process -- the default, and what the monolith does.
 # Set BUILDER_URL and document assembly moves to its own container. See
 # remote_builder.py, and experiments/README.md for why this is the split
@@ -556,6 +566,21 @@ async def lifespan(app: FastAPI):
 
     global analytics_sink
     analytics_sink = analytics.make_sink(analytics.ANALYTICS_MODE, limiter.redis)
+
+    global blob_store
+    blob_store = artifact_store.make_blob_store(
+        limiter.redis, artifactmod.ARTIFACT_TTL_S)
+
+    global metadata_store
+    metadata_store = meta_store.make_meta_store()
+    if metadata_store is not None and blob_store.name == "valkey":
+        # Durable index in front of non-durable bytes is the mismatch
+        # inverted, not fixed: the record would outlive the thing it points
+        # at by 29 days. Refuse rather than ship a store that lies.
+        raise ValueError(
+            "ARTIFACT_TABLE is set but ARTIFACT_BUCKET is not. A durable "
+            "metadata index pointing at bytes in a 24h cache expires the "
+            "wrong half first. Set both or neither.")
 
     poller = asyncio.create_task(poll_inference_metrics())
     log(
@@ -1226,33 +1251,73 @@ def _artifact_index(owner: str) -> str:
     return "artifacts:{}".format(owner)
 
 
+def _blob_key(owner: str, artifact_id: str) -> str:
+    """Where the BYTES live, which is not necessarily Valkey.
+
+    Owner-scoped like everything else here, so a prefix sweep deletes one
+    person's files and nobody else's -- which is what makes "delete my data"
+    a single call rather than a search.
+    """
+    return "{}/{}".format(owner, artifact_id)
+
+
+async def _read_meta(owner: str, artifact_id: str) -> Optional[dict]:
+    """One place both backends are read, so the three callers cannot drift.
+
+    `pipeline.py` exists because the same checks were written twice and the
+    second copy already differed. This is the same hazard one layer down:
+    three endpoints read an artifact record, and a branch in each of them is
+    three chances to get the durable path right twice.
+    """
+    if metadata_store is not None:
+        return await metadata_store.get(owner, artifact_id)
+    if limiter.redis is None:
+        return None
+    return tools.unpack(await limiter.redis.get(_artifact_key(owner, artifact_id)))
+
+
 async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
     """Persist generated files and return what the client should be told.
 
     The `data` never leaves this function: the response carries an id, a name
     and a size, and the bytes are fetched separately. Inlining a 2 MB document
     into an SSE frame would put it through the whole streaming path twice."""
-    if limiter.redis is None:
+    if metadata_store is None and limiter.redis is None:
         return [{"name": r["name"], "error": "storage_unavailable"} for r in records]
 
     public = []
     for record in records:
         if "data" in record:
-            payload = dict(record)
-            payload["data"] = base64.b64encode(record["data"]).decode("ascii")
+            # CHANGED. The bytes and the metadata used to go into ONE Valkey
+            # value. They are split now: metadata (a few KB) stays in the
+            # cache, bytes go to the blob store. See artifact_store.py for
+            # the measurement that forced it -- with both in Valkey, an
+            # owner's documents could evict the token bucket and silently
+            # hand them a full balance.
+            payload = {k: v for k, v in record.items() if k != "data"}
+            payload["blob"] = _blob_key(owner, record["artifact_id"])
+            payload["store"] = blob_store.name
+            payload["created_at"] = time.time()
             try:
-                await limiter.redis.setex(
-                    _artifact_key(owner, record["artifact_id"]),
-                    artifactmod.ARTIFACT_TTL_S,
-                    tools.pack(payload),
-                )
-                await limiter.redis.zadd(
-                    _artifact_index(owner),
-                    {record["artifact_id"]: time.time()},
-                )
-                await limiter.redis.expire(
-                    _artifact_index(owner), artifactmod.ARTIFACT_TTL_S
-                )
+                await blob_store.put(payload["blob"], record["data"])
+                if metadata_store is not None:
+                    # Durable index. No sorted set and no per-owner eviction
+                    # cap: the cap existed because these records shared a
+                    # memory store with the limiter, and they no longer do.
+                    await metadata_store.put(owner, payload)
+                else:
+                    await limiter.redis.setex(
+                        _artifact_key(owner, record["artifact_id"]),
+                        artifactmod.ARTIFACT_TTL_S,
+                        tools.pack(payload),
+                    )
+                    await limiter.redis.zadd(
+                        _artifact_index(owner),
+                        {record["artifact_id"]: time.time()},
+                    )
+                    await limiter.redis.expire(
+                        _artifact_index(owner), artifactmod.ARTIFACT_TTL_S
+                    )
             except Exception as exc:
                 log(event="artifact_store_failed", error=type(exc).__name__)
                 public.append({"name": record["name"], "error": "storage_failed"})
@@ -1270,6 +1335,8 @@ async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
     # Oldest-first eviction. These live in the SAME Valkey the limiter and the
     # admission leases depend on, so an unbounded pile of documents is not a
     # storage problem, it is a rate-limiting and admission-control outage.
+    if metadata_store is not None:
+        return public
     try:
         extra = await limiter.redis.zcard(_artifact_index(owner))
         if extra > MAX_ARTIFACTS_PER_OWNER:
@@ -1278,6 +1345,10 @@ async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
             )
             for old_id in stale:
                 await limiter.redis.delete(_artifact_key(owner, old_id))
+                # The blob outlives its metadata otherwise, and in S3 that
+                # is bytes nobody can reach and everybody pays for until the
+                # lifecycle rule notices.
+                await blob_store.delete(_blob_key(owner, old_id))
             if stale:
                 await limiter.redis.zrem(_artifact_index(owner), *stale)
     except Exception:
@@ -1343,14 +1414,21 @@ async def list_artifacts(request: Request):
     """Everything this caller has generated that has not expired yet."""
     await resolve_identity(request)
     owner, _ = limits.owner_identity(request)
-    if limiter.redis is None:
+    if metadata_store is None and limiter.redis is None:
         return {"artifacts": [], "enabled": False}
     out = []
     try:
-        ids = await limiter.redis.zrevrange(_artifact_index(owner), 0, 200)
-        for artifact_id in ids:
-            raw = await limiter.redis.get(_artifact_key(owner, artifact_id))
-            record = tools.unpack(raw)
+        if metadata_store is not None:
+            # ONE query on one partition, replacing a ZREVRANGE plus a GET
+            # per id -- which was 41 serial round trips on the event loop
+            # every time the sidebar opened, on the same loop serving the
+            # SSE streams.
+            records = await metadata_store.list(owner, 200)
+        else:
+            ids = await limiter.redis.zrevrange(_artifact_index(owner), 0, 200)
+            records = [tools.unpack(await limiter.redis.get(
+                _artifact_key(owner, i))) for i in ids]
+        for record in records:
             if not record:
                 continue
             out.append({
@@ -1376,9 +1454,9 @@ async def preview_artifact(artifact_id: str, request: Request):
     panel is showing the user exactly what the next revision will change."""
     await resolve_identity(request)
     owner, _ = limits.owner_identity(request)
-    if limiter.redis is None:
+    if metadata_store is None and limiter.redis is None:
         raise HTTPException(status_code=503, detail="storage unavailable")
-    record = tools.unpack(await limiter.redis.get(_artifact_key(owner, artifact_id)))
+    record = await _read_meta(owner, artifact_id)
     if not record:
         raise HTTPException(status_code=404, detail="not found")
     return {
@@ -1393,9 +1471,9 @@ async def preview_artifact(artifact_id: str, request: Request):
 
 async def load_artifact_source(owner: str, artifact_id: str) -> Optional[dict]:
     """The artifact a follow-up message is editing, if it still exists."""
-    if limiter.redis is None or not artifact_id:
+    if not artifact_id:
         return None
-    return tools.unpack(await limiter.redis.get(_artifact_key(owner, artifact_id)))
+    return await _read_meta(owner, artifact_id)
 
 
 def revise_hint(record: dict) -> str:
@@ -1438,17 +1516,34 @@ async def download_artifact(artifact_id: str, request: Request):
     injection."""
     await resolve_identity(request)
     owner, _ = limits.owner_identity(request)
-    if limiter.redis is None:
+    if metadata_store is None and limiter.redis is None:
         raise HTTPException(status_code=503, detail="storage unavailable")
-    raw = await limiter.redis.get(_artifact_key(owner, artifact_id))
-    record = tools.unpack(raw)
+    record = await _read_meta(owner, artifact_id)
     if not record:
         # Deliberately indistinguishable from "belongs to somebody else":
         # a different status for the two would turn this into an oracle for
         # which ids exist.
         raise HTTPException(status_code=404, detail="not found")
 
-    data = base64.b64decode(record["data"])
+    # CHANGED. The bytes are no longer inside the metadata record -- see
+    # store_artifacts. `blob` is absent only for records written before this
+    # split, which the fallback below keeps readable rather than 404-ing a
+    # file the user can see in their sidebar.
+    if "blob" in record:
+        data = await blob_store.get(record["blob"])
+        if data is None:
+            # The metadata survived and the bytes did not. That is a REAL
+            # failure, not a missing id, and it must not be laundered into
+            # the 404 above -- a 404 says "you never had this", which would
+            # be a lie the user cannot act on and an operator cannot find.
+            log(event="artifact_blob_missing", store=blob_store.name,
+                artifact_id=artifact_id, name=record.get("name"))
+            raise HTTPException(status_code=503,
+                                detail="the file could not be retrieved")
+    elif "data" in record:
+        data = base64.b64decode(record["data"])
+    else:
+        raise HTTPException(status_code=404, detail="not found")
     name = artifactmod.safe_name(record["name"])
     ascii_name = name.encode("ascii", "replace").decode("ascii").replace('"', "")
     return Response(
@@ -1991,6 +2086,18 @@ async def debug_config(request: Request):
         "degraded_ops": getattr(limiter, "degraded_ops", 0),
         "last_degraded_at": getattr(limiter, "last_degraded_at", 0.0),
         "expired_leases": getattr(limiter, "expired_leases", 0),
+        # ADDED. Where generated files live, and whether losing that store
+        # loses the file. This is the one deployment fact that cannot be
+        # inferred from behaviour until it is too late to check: the Valkey
+        # path and the S3 path serve identical downloads right up until the
+        # node is replaced. Reported, so the answer is checkable rather than
+        # assumed.
+        "artifact_blob_store": blob_store.name,
+        "artifact_meta_store": (
+            metadata_store.name if metadata_store is not None else "valkey"),
+        "artifacts_durable": bool(
+            blob_store.durable and metadata_store is not None
+            and metadata_store.durable),
     }
 
 

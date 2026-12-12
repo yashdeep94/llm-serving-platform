@@ -639,6 +639,73 @@ async def run():
         except ValueError:
             check("an unknown stage name raises: %r" % kwargs, True)
 
+    # ------------------------------------------------------------------
+    print("\n=== 23. the artifact stores pick themselves by configuration ===")
+    # Two Simple Factories decide at startup where bytes and metadata live.
+    # The DEFAULT is the dangerous case: an unconfigured deployment must land
+    # on Valkey, not on a half-built S3 client that fails on first upload.
+    #
+    # Both factories read module-level constants, not os.environ, because the
+    # config is resolved once at import. The test patches the constants for
+    # the same reason -- setting the env var here would prove nothing.
+    import artifact_store as AS
+    import meta_store as MS
+
+    saved = (AS.ARTIFACT_BUCKET, MS.ARTIFACT_TABLE)
+    try:
+        AS.ARTIFACT_BUCKET, MS.ARTIFACT_TABLE = "", ""
+        blobs = AS.make_blob_store(main.limiter.redis, 86400)
+        check("no ARTIFACT_BUCKET -> bytes stay in Valkey",
+              blobs.name == "valkey" and not blobs.durable)
+        check("no ARTIFACT_TABLE -> no metadata store at all",
+              MS.make_meta_store() is None)
+
+        AS.ARTIFACT_BUCKET = "unit-test-bucket"
+        MS.ARTIFACT_TABLE = "unit-test-table"
+        if AS.boto3 is None:
+            # boto3 is an optional dependency here: the suite is meant to run
+            # with nothing installed but the gateway's own requirements. What
+            # matters when it is missing is that a deployment configured for
+            # durability REFUSES rather than quietly serving the Valkey store
+            # and losing files -- a silent downgrade is the worst outcome.
+            for label, factory in (
+                    ("blob", lambda: AS.make_blob_store(main.limiter.redis, 86400)),
+                    ("meta", lambda: MS.make_meta_store(retention_days=30))):
+                try:
+                    factory()
+                    check("%s store refuses to downgrade silently" % label, False)
+                except RuntimeError:
+                    check("%s store refuses to downgrade silently" % label, True)
+        else:
+            # boto3 resolves a region from the environment and raises
+            # NoRegionError without one. ECS does NOT inject AWS_REGION the
+            # way Lambda does, so the CDK passes it explicitly; this line is
+            # the local stand-in for that, and the reason it is needed.
+            os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+            blobs = AS.make_blob_store(main.limiter.redis, 86400)
+            check("ARTIFACT_BUCKET -> bytes move to S3",
+                  blobs.name == "s3" and blobs.durable)
+            meta = MS.make_meta_store(retention_days=30)
+            check("ARTIFACT_TABLE -> a durable DynamoDB metadata store",
+                  isinstance(meta, MS.DynamoMetaStore) and meta.durable)
+            # The bug this guards: a 24h Valkey TTL silently disagreeing with
+            # a 30-day S3 lifecycle, so the index expired while the bytes
+            # stayed and went on paying rent. Both now come from one knob.
+            check("metadata TTL follows the retention knob, not a hardcoded day",
+                  meta.retention_s == 30 * 86400)
+            check("the knob really moves it",
+                  MS.make_meta_store(retention_days=7).retention_s == 7 * 86400)
+    finally:
+        AS.ARTIFACT_BUCKET, MS.ARTIFACT_TABLE = saved
+
+    # The blob key is an S3 path and `owner` comes from a cookie, so a cookie
+    # carrying a slash would write into another owner's prefix. The cookie is
+    # only trusted because the middleware rejects anything non-alphanumeric.
+    check("blob key is owner-scoped",
+          main._blob_key("anon:abc", "deadbeef") == "anon:abc/deadbeef")
+    check("minted owner ids cannot contain a path separator",
+          all(limits.new_owner_id().isalnum() for _ in range(50)))
+
     await gw.aclose()
     await main.client.aclose()
 

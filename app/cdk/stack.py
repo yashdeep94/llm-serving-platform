@@ -25,6 +25,7 @@ from aws_cdk import (
     aws_ecr_assets as ecr_assets,
     aws_ecs as ecs,
     aws_elasticloadbalancingv2 as elbv2,
+    aws_iam as iam,
     aws_logs as logs,
     aws_s3 as s3,
 )
@@ -70,6 +71,20 @@ DEFAULTS = {
                                       # tasks admit twice the intended load.
                                       # Add ElastiCache + REDIS_URL before
                                       # deploying this, or set -c gateway_count=1.
+    # Artifact storage. ONE retention number drives BOTH the S3 lifecycle
+    # rule and the DynamoDB item TTL, and dev/provision.py reads the same
+    # default so local and AWS cannot drift. They drifted once already:
+    # metadata expired from Valkey at 24 h while the bytes lived 30 days,
+    # leaving 29 days of objects nobody could reach and everybody paid for.
+    "artifact_retention_days": "30",  # SPEC
+    "artifact_bucket": "",            # SPEC: empty = bytes stay in Valkey,
+                                      # which is the eviction path that can
+                                      # silently reset the token bucket.
+                                      # Set this before any real deploy.
+    "artifact_table": "",             # SPEC: empty = metadata stays in
+                                      # Valkey. Must be set together with
+                                      # artifact_bucket -- the gateway
+                                      # refuses to start with only one.
     "inference_read_timeout_s": "60", # SPEC: max silence between upstream chunks
     "safety_mode": "off",             # SPEC: off | input | input_output
     "enable_thinking": "false",       # SPEC: Qwen3.5 thinking mode (Break bonus)
@@ -254,11 +269,49 @@ class LlmServingStack(Stack):
                 "ENABLE_THINKING": ctx("enable_thinking"),
                 "METRIC_NAMESPACE": METRIC_NAMESPACE,
                 "EXPOSE_DEBUG": "true",
+                "ARTIFACT_BUCKET": ctx("artifact_bucket"),
+                "ARTIFACT_TABLE": ctx("artifact_table"),
+                "ARTIFACT_RETENTION_DAYS": ctx("artifact_retention_days"),
+                # SPEC: boto3 resolves no region on its own and raises
+                # NoRegionError at client construction. Lambda injects
+                # AWS_REGION; ECS does NOT, so without this line the gateway
+                # dies on startup the moment artifact_bucket is set. Caught by
+                # running the test suite inside the task image.
+                "AWS_DEFAULT_REGION": self.region,
                 "OPS_ADMINS": ctx("ops_admins"),
             },
             port_mappings=[ecs.PortMapping(container_port=8000)],
             logging=ecs.LogDrivers.aws_logs(stream_prefix="gateway", log_group=log_group("Gateway")),
         )
+        # Artifact storage permissions.
+        #
+        # The bucket and table are passed in by NAME rather than created here,
+        # because their lifetime is not the stack's: tearing the stack down
+        # between demos must not take a user's files with it. That means no
+        # construct to call .grant_read_write() on, so the statements are
+        # written out -- and scoped to the two ARNs, not to a wildcard.
+        #
+        # SPEC: both blocks are conditional. An unconfigured deploy keeps the
+        # Valkey path and should carry no S3 or DynamoDB rights at all.
+        if ctx("artifact_bucket"):
+            bucket_arn = "arn:aws:s3:::{}".format(ctx("artifact_bucket"))
+            gw_task.task_role.add_to_policy(iam.PolicyStatement(
+                actions=["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+                # Object actions take the object ARN; the bucket ARN alone
+                # silently matches nothing and every call 403s.
+                resources=[bucket_arn + "/*"],
+            ))
+        if ctx("artifact_table"):
+            gw_task.task_role.add_to_policy(iam.PolicyStatement(
+                actions=["dynamodb:PutItem", "dynamodb:GetItem",
+                         "dynamodb:DeleteItem", "dynamodb:Query"],
+                # No Scan: every read path is keyed by owner. Leaving Scan out
+                # means a bug cannot turn into a full-table read of everyone
+                # else's metadata.
+                resources=["arn:aws:dynamodb:{}:{}:table/{}".format(
+                    self.region, self.account, ctx("artifact_table"))],
+            ))
+
         gw_sg = ec2.SecurityGroup(
             self, "GatewaySg", vpc=vpc, description="Gateway tasks", allow_all_outbound=True
         )

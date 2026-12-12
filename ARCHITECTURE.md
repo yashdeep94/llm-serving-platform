@@ -218,7 +218,7 @@ sequenceDiagram
             G-->>U: delta (prose only)
         end
         opt the turn produced a file
-            G->>V: store the artifact, 24h TTL
+            G->>V: store the artifact (S3 + DynamoDB when configured)
             G-->>U: artifacts
         end
         G-->>U: done (+ cut_off if it hit the length limit)
@@ -246,7 +246,8 @@ legitimately *contain* one — a ` ```mermaid ` diagram is the usual case.
 ## State
 
 The gateway holds nothing in process memory that matters. Everything that
-outlives a request is in Valkey, so more than one gateway task can run.
+outlives a request is in Valkey or, for generated files, in S3 and DynamoDB —
+so more than one gateway task can run.
 
 This was a diagram. It is a table now, because seven labelled boxes with no
 arrows between them is a list drawn expensively — and a table has room for the
@@ -257,8 +258,8 @@ column that actually matters, which is what happens when the key goes away.
 | `bucket:<identity>:<authed>` | string, refilled by a Lua script | yes | **The limit stops applying.** The Lua reads `if tokens == nil then tokens = burst`, so an evicted bucket hands its owner a full balance — and the heaviest spender is the likeliest eviction under `volatile-lru`. |
 | `admit:inflight` | sorted set, scored by lease expiry | yes | **Admission resets to zero in-flight** while real requests are still generating, and the GPU is over-admitted. |
 | `file:<owner>:<id>` | extracted document *text*, not bytes | 1 h | An attachment silently stops being found; the model answers about a file it was never shown. |
-| `artifact:<owner>:<id>` | generated file bytes, base64 in JSON | 24 h | The download 404s. Up to ~2.7 MB per value, which is why these are the keys that cause the eviction above. |
-| `artifacts:<owner>` | sorted index, oldest dropped past 40 | yes | The sidebar list empties while the blobs stay, costing memory nobody can reach. |
+| `artifact:<owner>:<id>` | generated file bytes, base64 in JSON | 24 h | *Default build only.* The download 404s. Up to ~2.7 MB per value, which is why these are the keys that cause the eviction above. Moved out — see below. |
+| `artifacts:<owner>` | sorted index, oldest dropped past 40 | yes | *Default build only.* The sidebar list empties while the blobs stay, costing memory nobody can reach. Moved out — see below. |
 | `auth:dev:secret` | string, claimed with `SETNX` | **none** | **Every signed-in user is silently signed out.** The next task to start mints a fresh secret, every outstanding JWT fails to verify, and an unverifiable token is treated as anonymous *by design* — so nothing logs an error. |
 | `events:usage` | stream, read by the worker's consumer group | none | Analytics rows are lost. Nobody waiting on a request finds out, which is the intended trade. |
 
@@ -267,6 +268,50 @@ seven are cache** in the sense that losing them is free. And **the one with no
 TTL and the worst failure — `auth:dev:secret` — lives in a store whose own
 documentation says durability is not supported**, which is the strongest
 argument for moving account state to DynamoDB.
+
+### Generated files moved out of Valkey
+
+The last two rows are the ones that got fixed, and the reasoning generalises,
+so it is worth writing down rather than just changing the table.
+
+Those two keys were not a cache. They were the **only** copy of a file the
+user had been shown a download button for, in a store that ElastiCache
+Serverless does not offer durability for, under a `volatile-lru` policy that
+evicts by *recency*, not by importance. The TTL made it worse rather than
+better: 24 hours on the index against a 30-day S3 lifecycle on the bytes
+would have expired the pointer while the object kept paying rent.
+
+They are now two things with two lifetimes that agree:
+
+| | bytes | metadata |
+|---|---|---|
+| default build | `artifact:<owner>:<id>` in Valkey, 24 h | `artifacts:<owner>` sorted set, 24 h |
+| `ARTIFACT_BUCKET` / `ARTIFACT_TABLE` set | S3, `artifacts/<owner>/<id>`, 30-day lifecycle rule | DynamoDB, `pk=OWNER#<owner>` `sk=ART#<id>`, `ttl = created_at + 30 d` |
+
+Both are chosen by a Simple Factory at startup (`artifact_store.py`,
+`meta_store.py`), both keyed on one environment variable, and both refuse to
+start rather than quietly downgrade: a bucket configured without boto3 raises,
+and a table configured without a bucket is rejected in the lifespan, because
+an index pointing at blobs that were never uploaded is worse than neither.
+
+Three measurements, all on the local stack:
+
+- **One generation costs Valkey 485 KB** on the default path and **0 on the
+  durable path.** 73 KB of real files become 485 KB once base64 and JSON are
+  paid for. At the 8 MB ceiling used in the eviction demo, sixteen documents
+  are enough to push the rate-limit bucket out — which is exactly how that
+  demo was provoked.
+- **`FLUSHALL` plus a restart: the default stack went 4 artifacts → 0, the
+  durable stack stayed at 4,** and all four still downloaded byte-for-byte
+  with Valkey empty. That is the whole claim, and it is the first time Valkey
+  being a cache has been true rather than assumed.
+- The sidebar list went from **41 serial round trips** (a `ZREVRANGE` and a
+  `GET` per id, on the event loop serving the SSE streams) to **one Query**.
+
+What this does *not* fix: a missing object now returns **503, not 404**. A
+404 would tell the user their file is gone, and a transient S3 error is not
+that. The distinction only exists because the metadata survives independently
+of the bytes, which is itself a consequence of the split.
 
 **Identity is two questions, not one.** `limits.py` answers them separately
 because they want opposite things. *Billing* wants FEW identities — one noisy
@@ -358,6 +403,8 @@ app/
     pipeline.py       the stage chain and its context
     limits.py         token bucket (Lua), admission leases, the two identities
     artifacts.py      file generation — the gate, the parsers, the builders
+    artifact_store.py where the BYTES go — Valkey or S3
+    meta_store.py     where the INDEX goes — Valkey or DynamoDB
     tools.py          web search, the search router, upload text extraction
     auth.py           dev and Cognito token verification
     analytics.py      usage events — Noop / Log / Stream sinks
@@ -374,7 +421,8 @@ app/
     lib/              SSE client, session storage, auth, types
   cdk/                the AWS stack
   tests/              one file, no GPU and no Redis server needed
-  dev/                mock engine
+  dev/                mock engine, and provision.py for the LocalStack bucket
+                      and table
   experiments/        the architecture bake-off: load generator, A/B runner,
                       and README.md with the measurements that chose the shape
 design/               how the design was arrived at, and what was rejected
@@ -396,12 +444,14 @@ These are load-bearing, not decoration:
 - **Chain of Responsibility** — `pipeline.py`. Stages reject or pass, and the
   chain unwinds on rejection so nothing stays reserved.
 - **Strategy** — artifact builders, search providers, safety scanners, token
-  verifiers, and the analytics sinks (`NoopSink`, `LogSink`, `StreamSink`).
-  Each is swapped by configuration.
+  verifiers, the analytics sinks (`NoopSink`, `LogSink`, `StreamSink`), and
+  the two artifact stores (`ValkeyBlobStore`/`S3BlobStore`,
+  `DynamoMetaStore`). Each is swapped by configuration.
 - **Simple Factory** — `artifacts.make_builder`, `tools.make_search_provider`,
   `auth.make_verifier`, `main.make_safety_filter`, `main.make_rate_limiter`,
   `analytics.make_sink`, `remote_builder.make_builder_client`,
-  `remote_limits.make_limiter`.
+  `remote_limits.make_limiter`, `artifact_store.make_blob_store`,
+  `meta_store.make_meta_store`.
   These are parameterized factory *functions*, not GoF Factory Method: each
   resolves a config string to one of a closed set of products. The distinction
   is deliberate. The product set here is fixed and chosen at startup, so a
