@@ -71,7 +71,10 @@ export function ArtifactCard({
         onClick={() => void downloadArtifact(artifact.artifact_id, artifact.name)}
         aria-label={`Download ${artifact.name}`}
         title="Download"
-        className="shrink-0 rounded-lg p-2 text-ink-faint transition hover:bg-rule/50 hover:text-ink"
+        // Full-size on touch, like every other icon-only control in the app.
+        className="flex size-10 shrink-0 items-center justify-center rounded-lg
+                   text-ink-faint transition hover:bg-rule/50 hover:text-ink
+                   md:size-8"
       >
         <Download size={15} />
       </button>

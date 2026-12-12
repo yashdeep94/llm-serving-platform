@@ -107,7 +107,16 @@ export function ArtifactPanel({
           onClick={onClose}
           aria-label="Close preview"
           title="Close preview"
-          className="rounded-lg p-1.5 text-ink-soft transition hover:bg-rule/50 hover:text-ink"
+          // Below `lg` this panel is the whole screen and there is no Escape
+          // key to reach, so this button is the ONLY way out of it. A 28px
+          // target is not enough for the one control a user cannot do
+          // without. The breakpoint is `lg` and not `md` on purpose: it is
+          // the same one that decides whether the panel is a column or the
+          // entire screen, and an iPad at 768 is on the full-screen side of
+          // it with a finger, not a mouse.
+          className="flex size-10 shrink-0 items-center justify-center rounded-lg
+                     text-ink-soft transition hover:bg-rule/50 hover:text-ink
+                     lg:size-8"
         >
           <PanelRightClose size={16} />
         </button>
@@ -133,7 +142,9 @@ export function ArtifactPanel({
           <button
             type="button"
             onClick={() => void downloadArtifact(artifact.artifact_id, artifact.name)}
-            className="flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] text-paper transition hover:opacity-90"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-ink px-3 py-2.5
+                       text-[12px] text-paper transition hover:opacity-90
+                       lg:px-2.5 lg:py-1.5"
           >
             <Download size={13} />
             Download
@@ -182,9 +193,15 @@ export function ArtifactPanel({
         )}
       </div>
 
-      <footer className="flex items-center gap-1.5 border-t border-rule px-4 py-2.5 text-[11.5px] text-ink-faint">
+      {/* The archive gets a different line, because the offer in the other
+          one is not true of it: a zip is assembled from the files beside it
+          and there is nothing in it to revise. Promising an edit that cannot
+          happen is worse than promising nothing. */}
+      <footer className="pad-safe-bottom-sm flex items-center gap-1.5 border-t border-rule px-4 pt-2.5 text-[11.5px] text-ink-faint">
         <Clock size={12} />
-        Ask for a change and this file updates. Kept for 24 hours.
+        {artifact.kind === "bundle"
+          ? "Rebuilt whenever a file in it changes. Kept for 24 hours."
+          : "Ask for a change and this file updates. Kept for 24 hours."}
       </footer>
     </aside>
   );

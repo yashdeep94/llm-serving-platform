@@ -94,6 +94,19 @@ export function Chat() {
   /** The file open in the side panel. While it is open, what the user types
    *  revises THAT file rather than starting a new one. */
   const [openArtifact, setOpenArtifact] = useState<Artifact | null>(null);
+
+  // A zip is DERIVED, so it is the one open file that cannot be edited.
+  //
+  // Its stored "source" is the list of names inside it, and its extension has
+  // no builder. Sending it as the edit target told the model to revise a file
+  // whose contents are three filenames and to return it as ```file
+  // name="files.zip"` -- which nothing can build, so the block stays in the
+  // prose and the user gets a code block of filenames pasted into the chat
+  // instead of the change they asked for. Ask for a change to what is IN the
+  // archive instead; the archive is rebuilt from that.
+  const editable = openArtifact && openArtifact.kind !== "bundle"
+    ? openArtifact
+    : null;
   const [authOpen, setAuthOpen] = useState(false);
 
   /**
@@ -381,9 +394,9 @@ export function Chat() {
     }
     void run(active.id, history, {
       files,
-      editArtifactId: openArtifact?.artifact_id,
+      editArtifactId: editable?.artifact_id,
     });
-  }, [draft, active, attachments, streaming, openArtifact, patchActive, run]);
+  }, [draft, active, attachments, streaming, editable, patchActive, run]);
 
   const stop = useCallback(() => {
     if (active) abortRefs.current.get(active.id)?.abort();
@@ -799,7 +812,7 @@ export function Chat() {
         </div>
 
         <Composer
-          editingFile={openArtifact?.name}
+          editingFile={editable?.name}
           onStopEditingFile={() => setOpenArtifact(null)}
           value={draft}
           onChange={setDraft}

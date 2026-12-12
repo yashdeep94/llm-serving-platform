@@ -313,9 +313,12 @@ textarea:focus-visible {
   border-radius: 0.75rem;
   background: var(--color-paper-sunk);
 }
-/* The window onto the drawing. Fixed height so a tall diagram does not push
-   the rest of the answer off the screen -- what it gains instead is the
-   ability to be moved around inside the frame. */
+/* The window onto the drawing. The height here is only the value used before
+   the first measurement: Diagram.tsx then sets the real one inline, from the
+   size the drawing actually needs at the width it has. A tall diagram still
+   cannot push the rest of the answer off the screen, because that measurement
+   is capped -- but a diagram that fits is no longer shrunk to fit a box it
+   was already smaller than. */
 .diagram-frame {
   position: relative;
   overflow: hidden;
@@ -635,12 +638,46 @@ textarea:focus-visible {
     opacity: 1 !important;
   }
 
-  /* 44px is the documented minimum for a finger. These are the two controls
-     a phone user actually presses, and the diagram zoom pair, which were
-     26px. */
-  .diagram-zoom {
+  /* 44px is the documented minimum for a finger. This used to name only
+     .diagram-zoom, which is the percentage button in the middle -- the plus
+     and minus either side of it stayed 26px, and they are the ones a reader
+     presses repeatedly. .diagram-bar button covers all three. */
+  .diagram-bar button {
+    height: 2.5rem;
+    min-width: 2.5rem;
+  }
+  /* Both of these dismiss something that is covering the screen, so they are
+     the controls a user cannot do without. */
+  .diagram-close,
+  .diagram-expand {
     width: 2.5rem;
     height: 2.5rem;
+  }
+}
+
+/* A LANDSCAPE DRAWING IN A PORTRAIT PHONE.
+   ----------------------------------------
+   Full screen was not full screen: the overlay kept a 1.5rem scrim margin and
+   a rounded card inside it, which on a 375px phone left the drawing 301px to
+   live in and fitted a 750px-wide flowchart at 37%. The card is worth having
+   where there is room around it; where there is not, every pixel should go to
+   the thing the reader opened full screen in order to read. */
+@media (max-width: 640px) {
+  .diagram-overlay {
+    padding: 0;
+  }
+  .diagram-overlay-panel {
+    display: flex;
+    width: 100vw;
+    height: 100dvh;
+    flex-direction: column;
+    padding: 0.4rem 0.4rem 0.3rem;
+    border: 0;
+    border-radius: 0;
+  }
+  .diagram-frame-full {
+    height: auto;
+    flex: 1 1 auto;
   }
 }
 

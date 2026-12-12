@@ -53,7 +53,15 @@ async function getMermaid(): Promise<MermaidApi> {
 /** Re-themed on every render pass rather than once at import: the palette
  *  changes with the colour scheme, and mermaid bakes colours into the SVG at
  *  render time, so a diagram drawn before a scheme flip would keep the old
- *  one. */
+ *  one.
+ *
+ *  Re-theming is only half of it, though, and for a while it was the only
+ *  half present: this runs on a RENDER, and the render used to depend on the
+ *  diagram source alone. Flipping the system to dark therefore re-themed
+ *  nothing, because nothing re-rendered -- the diagram kept its light fills
+ *  and became a white slab in a dark conversation, which is the single
+ *  brightest thing the app can put on a screen. `useColorScheme` below is
+ *  the missing half: it makes the scheme an input to the render. */
 async function configure(api: MermaidApi) {
   const ink = token("--color-ink", "#1a2238");
   const paper = token("--color-paper", "#fbfaf7");
@@ -108,6 +116,28 @@ async function configure(api: MermaidApi) {
 
 let seq = 0;
 
+/** The current colour scheme, as a value that changes when the system does.
+ *
+ *  The app has no theme switch of its own -- the palette is defined under
+ *  `@media (prefers-color-scheme: dark)` -- so this is the whole story. */
+function useColorScheme(): "dark" | "light" {
+  const [scheme, setScheme] = useState<"dark" | "light">(() =>
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light",
+  );
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = (e: MediaQueryListEvent) =>
+      setScheme(e.matches ? "dark" : "light");
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return scheme;
+}
+
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 4;
 
@@ -142,6 +172,7 @@ function View({ svg, size, full = false }: ViewProps) {
   const frame = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const [fit, setFit] = useState(1);
+  const [frameH, setFrameH] = useState<number | null>(null);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(
     null,
@@ -151,22 +182,42 @@ function View({ svg, size, full = false }: ViewProps) {
   // Fit to the frame, but never magnify: a three-node diagram stretched to
   // fill the column looks like a mistake, and it is the large ones that need
   // the help.
+  //
+  // THE FRAME IS SIZED TO THE DRAWING, not the other way round. It used to be
+  // a flat 22rem, and that quietly ruined the common case: a flowchart 750 px
+  // wide and 592 px tall fits the chat column at FULL SIZE by width, but a
+  // 352 px window forced it to 55% and the node labels dropped to about 7 px.
+  // The frame was then mostly empty while the drawing inside it was too small
+  // to read, and the control bar said "zoom in to read it" -- the app asking
+  // the reader to undo a decision the app had just made for no reason.
+  //
+  // So the height asked for is whatever the diagram needs once it has been
+  // fitted to the width available, and the cap -- which is what the fixed
+  // height was really for, keeping a tall diagram from swallowing the answer
+  // around it -- stays as a cap rather than standing in as the height.
   const measure = useCallback(() => {
     const el = frame.current;
     if (!el || !size) return;
     const pad = 24;
+    let h = el.clientHeight;
+    if (!full) {
+      const byWidth = Math.min(1, (el.clientWidth - pad) / size.w);
+      h = clamp(
+        size.h * byWidth + pad,
+        176,
+        Math.min(window.innerHeight * 0.72, 640),
+      );
+      setFrameH(h);
+    }
     const z = clamp(
-      Math.min(
-        (el.clientWidth - pad) / size.w,
-        (el.clientHeight - pad) / size.h,
-      ),
+      Math.min((el.clientWidth - pad) / size.w, (h - pad) / size.h),
       MIN_ZOOM,
       1,
     );
     setFit(z);
     setZoom(z);
     setPan({ x: 0, y: 0 });
-  }, [size]);
+  }, [size, full]);
 
   useEffect(measure, [measure, svg, full]);
 
@@ -272,7 +323,10 @@ function View({ svg, size, full = false }: ViewProps) {
         onPointerCancel={endDrag}
         onKeyDown={onKeyDown}
         className={`diagram-frame${full ? " diagram-frame-full" : ""}`}
-        style={{ cursor: dragging ? "grabbing" : "grab" }}
+        style={{
+          cursor: dragging ? "grabbing" : "grab",
+          ...(full || frameH === null ? null : { height: `${Math.round(frameH)}px` }),
+        }}
       >
         <div
           className="diagram-stage"
@@ -321,6 +375,7 @@ export function Diagram({ code }: { code: string }) {
   const [svg, setSvg] = useState<string>("");
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const scheme = useColorScheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -365,7 +420,9 @@ export function Diagram({ code }: { code: string }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [code]);
+    // `scheme` is a real dependency, not a lint appeasement: the colours are
+    // baked into the SVG, so a new scheme needs a new SVG.
+  }, [code, scheme]);
 
   useEffect(() => {
     if (!expanded) return;
