@@ -19,6 +19,14 @@ design is built out of the course rather than decorated with it.
 > are **not in the code**. `build_context` is a string concatenator, not a
 > Mediator; admission is a lease, not a Command.
 >
+> The **Factory** row below is wrong in the same way and was not covered by
+> the original banner: there is no per-backend model-client construction.
+> There is one `httpx.AsyncClient` and one `INFERENCE_URL`. The real GoF
+> Factory Method in the shipped code is `SafetyFilter.new_scan()`, which this
+> table does not mention at all; the `make_*` helpers are parameterized
+> factory *functions*, not Factory Method. See `ARCHITECTURE.md`, which
+> distinguishes the two and explains why.
+>
 > `ARCHITECTURE.md` is the accurate record of what exists. Where the two
 > disagree, `ARCHITECTURE.md` wins.
 >

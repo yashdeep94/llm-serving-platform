@@ -567,6 +567,15 @@ These are load-bearing, not decoration:
 
 - **Chain of Responsibility** — `pipeline.py`. Stages reject or pass, and the
   chain unwinds on rejection so nothing stays reserved.
+  The chain is also **sliceable**, which is the part that is not textbook and
+  the part that earns the pattern: `Pipeline.run()` takes `stop_before=` and
+  `start_at=`, and `/v1/agent` runs it in two halves — `stop_before="admission"`
+  before the web search, `start_at="admission"` after it. The search therefore
+  happens *between* two halves of one chain, so no GPU admission lease is held
+  across a third-party network round trip. A monolithic `handle()` could not
+  express that without duplicating the stage list; because the stages are
+  objects in a sequence, the seam is just an index. Unknown stage names raise
+  rather than silently running the whole chain.
 - **Strategy** — artifact builders, search providers, safety scanners, token
   verifiers, the analytics sinks (`NoopSink`, `LogSink`, `StreamSink`), and
   the two artifact stores (`ValkeyBlobStore`/`S3BlobStore`,
@@ -588,6 +597,21 @@ These are load-bearing, not decoration:
   `OutputScan` whose concrete class the subclass chose. The motivation is
   performance rather than style — see the quadratic-to-linear argument above
   `OutputScan` — which is why the polymorphism earns its keep.
+  It now has **two clients at two different boundaries**. `generate()` scans
+  the answer stream — what reaches the *user*. `scan_outbound()` scans what
+  reaches a *third party*: native tool-call arguments (via
+  `native_tools.screen()`, which takes the scanner as a required argument so
+  the module cannot be wired in without one) and the router's search query.
+  One definition of "what must not escape", three channels, and neither call
+  site knows the concrete scan class.
+  One caveat, recorded because it was briefly untrue in the code: the
+  outbound scanner is built **directly** rather than through
+  `safety.new_scan()`. Routing it through the configured filter made it a
+  no-op whenever `SAFETY_MODE=off` — the default — because that selects
+  `NoopSafetyFilter`, whose inherited `new_scan()` returns the base
+  `OutputScan` that blocks nothing. `SAFETY_MODE` governs what reaches the
+  user's screen, and Break Scenario D turns it off deliberately; what reaches
+  a third party is a different threat and is not a knob.
 - **Bulkhead** — three of them, at three different resources.
   `UPLOAD_SLOTS = asyncio.Semaphore(4)` bounds CPU-bound document parsing
   against the SSE streams, with a measurement behind it: a 51 KB `.docx` took
@@ -634,3 +658,28 @@ These are load-bearing, not decoration:
   than behaviour: the in-process path bundles the files into a `.zip` itself,
   the remote one has the builder do it. A silent no-op would have produced
   documents with no bundle and no error.
+
+#### Named here because they are *not* patterns
+
+Claiming a pattern the code does not implement costs more than omitting one,
+so the three most tempting mislabels are recorded explicitly:
+
+- **Command — not present.** Native tool dispatch is a string `if/elif` inside
+  a closure (`run_tool` in `main.py`): no invocable object, no `execute()`,
+  nothing queued, stored or undone. A real `Tool` base with `name`, `schema()`,
+  `available` and `run(args)` plus a registry would be the pattern, and would
+  mechanically fix two bugs this review found — a tool whose provider is
+  missing would deregister instead of being declared, and the result budget
+  would live on the object that produces the result. It is a genuine seam,
+  left open knowingly rather than papered over with the name.
+  `ask.py` is likewise **not** a Command. It is a regex, a validator and three
+  pure functions; the honest description is a *client-rendered terminal tool* —
+  the gateway ends the turn, the browser starts the next one.
+- **`native_tools.py` implements no GoF pattern.** It is a protocol adapter:
+  schema literals, a fragment reducer, and pure transforms into OpenAI message
+  shapes. Useful, and not a catalogue entry.
+- **`StreamSplitter` is not State.** `inside`/`depth`/`greedy` are flags in one
+  incremental lexer, not state objects with delegation. `go_greedy()` swaps a
+  compiled regex at runtime, which *resembles* swapping a Strategy but swaps a
+  pattern, not an object behind an interface. Same restraint as the Simple
+  Factory entry above.
