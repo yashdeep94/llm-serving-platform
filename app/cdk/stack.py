@@ -1,13 +1,24 @@
 """INFO7375 capstone: LLM serving stack ("Design Claude" core).
 
 Architecture:
-  Internet -> public ALB :80 -> Gateway (FastAPI, Fargate) -> internal ALB :8080
-           -> Inference (llama.cpp llama-server, Fargate, CPU only)
+  Internet -> public ALB :80 -> Gateway (FastAPI, Fargate, autoscaled)
+           -> internal ALB :8080
+           -> Inference (vLLM, ECS on EC2, one NVIDIA L4)
 
-The model file (GGUF) lives in an S3 bucket that is NOT managed by this stack,
-so it survives cdk destroy and you do not re-upload ~1.3 GB every session.
-An init container (ModelFetcher) copies the model from S3 into a task-local
-volume before llama-server starts.
+  Gateway  -> ElastiCache  (token bucket, admission counter, dev user store)
+  Inference -> S3 via a gateway endpoint (model weights, off the NAT path)
+
+Two tiers, two compute models, for one reason: Fargate has no GPU. The
+gateway is a small async Python process and belongs on serverless capacity;
+the engine needs a card, so it runs as an ECS EC2 service on an Auto Scaling
+group joined to the same cluster through a capacity provider.
+
+The model is a HuggingFace DIRECTORY (config, tokenizer, safetensors shards),
+not the single GGUF file the llama.cpp stack loaded. It lives in an S3 bucket
+this stack does NOT manage, so it survives cdk destroy and ~10 GB is not
+re-uploaded every session. An init container (ModelFetcher) syncs that prefix
+onto a shared volume and exits; the engine container starts only on its
+success.
 
 Every value marked SPEC: is a design decision. Override any of them at deploy
 time without editing this file, for example:
@@ -20,10 +31,12 @@ from aws_cdk import (
     Duration,
     RemovalPolicy,
     Stack,
+    aws_autoscaling as autoscaling,
     aws_cloudwatch as cw,
     aws_ec2 as ec2,
     aws_ecr_assets as ecr_assets,
     aws_ecs as ecs,
+    aws_elasticache as elasticache,
     aws_elasticloadbalancingv2 as elbv2,
     aws_iam as iam,
     aws_logs as logs,
@@ -38,15 +51,50 @@ SERVICE_DIRS = {
     "Inference": "inference",
     "ModelFetcher": "model_fetcher",
 }
-SERVICES_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "services")
+APP_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+SERVICES_ROOT = os.path.join(APP_ROOT, "services")
 
 METRIC_NAMESPACE = "INFO7375/LLM"
 
 # SPEC defaults. Each one can be overridden with -c name=value.
 DEFAULTS = {
     # Inference tier sizing
-    "inference_cpu": "4096",          # SPEC: Fargate vCPU units (4096 = 4 vCPU)
-    "inference_memory": "8192",       # SPEC: MiB. Model + KV cache must fit.
+    #
+    # THE TIER MOVED OFF FARGATE. Fargate has no GPU -- not "no good GPU",
+    # none, it is not an option you can pay for -- and the engine is now vLLM
+    # on CUDA. So inference runs as an ECS *EC2* service on an Auto Scaling
+    # group of GPU instances, joined to the same cluster through a capacity
+    # provider. Everything else about the tier is unchanged: same container
+    # pair, same awsvpc networking, same security group, same internal ALB.
+    "inference_instance_type": "g6.xlarge",  # SPEC: 1x NVIDIA L4 (24 GB), 4
+                                      # vCPU, 16 GiB. The card design/13
+                                      # measured ~166 tok/s at 8-way on.
+    "inference_gpu_count": "1",       # SPEC: cards given to the engine
+                                      # container. The task is placed only on
+                                      # an instance that has this many free.
+    "inference_root_volume_gb": "200",  # SPEC: instance root EBS. NOT
+                                      # incidental: the vLLM CUDA image is
+                                      # ~15 GB and the AWQ weights another
+                                      # ~10 GB, both landing on this disk.
+                                      # The ECS AMI's 30 GB default fills
+                                      # during the image pull and the failure
+                                      # reads as a mysterious task-launch
+                                      # error, not "out of space".
+    "inference_cpu": "4096",          # SUPERSEDED by inference_instance_type.
+                                      # A Fargate sizing unit; on EC2 the
+                                      # instance type decides. Left unset on
+                                      # the container on purpose, so the
+                                      # engine may use all four vCPUs for
+                                      # tokenization and the sampler.
+    "inference_memory": "12288",      # SPEC: MiB of HOST memory for the
+                                      # engine container. RAISED from 8192
+                                      # and now a real placement constraint:
+                                      # ECS will not start a task asking for
+                                      # more than the instance has free, so
+                                      # this plus the fetcher's reservation
+                                      # must stay under g6.xlarge's ~15.3 GiB
+                                      # usable. Weights live in VRAM; this is
+                                      # for loading and the Python process.
     "inference_count": "1",           # SPEC: number of inference tasks
     "inference_slots": "4",           # SUPERSEDED by max_num_seqs below. Kept
                                       # so the -c flag in the header comment
@@ -146,7 +194,56 @@ DEFAULTS = {
                                       # logged and never counted. Ours must
                                       # fire first, always, so a timeout is
                                       # OUR error with OUR reason attached.
-    "health_grace_s": "240",          # SPEC: seconds before ECS trusts health checks
+    "health_grace_s": "900",          # SPEC: seconds before ECS trusts health
+                                      # checks on the INFERENCE service.
+                                      # RAISED from 240, which could not work.
+                                      # A cold start here is: instance boot,
+                                      # then a ~15 GB CUDA image pull, then a
+                                      # ~10 GB weight sync from S3, then vLLM
+                                      # loading and profiling the KV cache.
+                                      # design/13 section 13 measures that at
+                                      # 5-8 minutes. At 240 s ECS begins
+                                      # honouring an unhealthy target while
+                                      # the model is still loading, kills the
+                                      # task, and starts a fresh one that
+                                      # takes just as long -- a loop that
+                                      # never converges and never reports a
+                                      # cause. 900 s leaves headroom over the
+                                      # measured worst case.
+    "gateway_health_grace_s": "60",   # SPEC: the gateway starts in seconds.
+                                      # Separate knob, because sharing one
+                                      # number with the engine would mean
+                                      # waiting 15 minutes to find out a
+                                      # Python import was broken.
+    "dereg_delay_s": "30",            # SPEC: ONE source of truth. It was
+                                      # written out twice, once per target
+                                      # group, which is how the two drift:
+                                      # the next person tunes the one they
+                                      # are looking at. See design/13
+                                      # section 7 for why it is 30 and not
+                                      # the AWS default 300 -- a deploy must
+                                      # not hold a draining task for five
+                                      # minutes when the longest in-flight
+                                      # request is bounded by the ALB idle
+                                      # timeout above.
+    "gateway_max_count": "4",         # SPEC: ceiling for gateway autoscaling.
+
+    # Shared state. The single largest correctness gap in the deployed stack:
+    # every limiter, the admission counter and the dev user store are written
+    # as if this exists, and it did not.
+    "cache_node_type": "cache.t4g.micro",  # SPEC: smallest Graviton node.
+                                      # The workload is counters and short
+                                      # TTL keys, not a dataset -- 0.5 GiB is
+                                      # already more than this needs.
+    "cache_engine": "redis",          # SPEC: "redis" or "valkey". Valkey is
+                                      # the engine compose runs locally and
+                                      # is ~20% cheaper here, but engine
+                                      # availability varies by region and a
+                                      # rejected CreateCacheCluster five days
+                                      # before a presentation is not a trade
+                                      # worth making. The wire protocol is
+                                      # the same either way and redis-py does
+                                      # not know the difference.
 }
 
 
@@ -162,11 +259,28 @@ class LlmServingStack(Stack):
             return int(ctx(name))
 
         model_bucket_name = self.node.try_get_context("model_bucket")
-        model_key = self.node.try_get_context("model_key")
+        # CORRECTED: this was model_key, a single-object name left over from
+        # the llama.cpp stack, where the model WAS one GGUF file. vLLM loads a
+        # HuggingFace model DIRECTORY, so fetch.py syncs a prefix and reads
+        # MODEL_PREFIX -- with os.environ[...], not .get(), so the old name did
+        # not degrade: the init container died with a KeyError on every task
+        # start and the engine container, which depends on it with condition
+        # SUCCESS, never ran at all. The service would have sat at 0 healthy
+        # tasks with the real reason three log streams away.
+        model_prefix = self.node.try_get_context("model_prefix")
         if not model_bucket_name or model_bucket_name.startswith("REPLACE"):
             raise ValueError(
                 "Set model_bucket in cdk.json or pass -c model_bucket=NAME. "
                 "See RUNBOOK.md step 2."
+            )
+        # Checked here rather than discovered in CloudWatch 8 minutes into a
+        # deploy. An empty prefix would also "work" as a sync of the whole
+        # bucket, which is worse than failing.
+        if not model_prefix or model_prefix.startswith("REPLACE"):
+            raise ValueError(
+                "Set model_prefix in cdk.json or pass -c model_prefix=PATH "
+                "(the S3 prefix holding config.json, the tokenizer and the "
+                "safetensors shards, e.g. models/Qwen3-14B-AWQ)."
             )
 
         # ------------------------------------------------------------------
@@ -237,7 +351,81 @@ class LlmServingStack(Stack):
         vpc.add_gateway_endpoint(
             "S3Endpoint", service=ec2.GatewayVpcEndpointAwsService.S3)
 
-        cluster = ecs.Cluster(self, "Cluster", vpc=vpc, container_insights=True)
+        # container_insights=True is deprecated; ENABLED is the same thing
+        # under the new name. Not ENHANCED, which adds per-container metrics
+        # at a per-observation price -- the dashboard below reads ALB and our
+        # own namespace, so nothing here would use them.
+        cluster = ecs.Cluster(
+            self, "Cluster", vpc=vpc,
+            container_insights_v2=ecs.ContainerInsights.ENABLED,
+        )
+
+        # ------------------------------------------------------------------
+        # GPU capacity for the inference tier
+        # ------------------------------------------------------------------
+        # The gateway stays on Fargate -- it is a small async Python process
+        # and serverless capacity is exactly right for it. Only the engine
+        # needs hardware Fargate does not rent.
+        #
+        # AmiHardwareType.GPU is doing more work than its name suggests: that
+        # AMI ships the NVIDIA driver and the nvidia-container-runtime hook
+        # already wired into Docker. On a plain ECS AMI the task places, the
+        # container starts, and vLLM exits because it cannot see a device --
+        # a failure that looks like a vLLM bug and is not.
+        #
+        # AL2023, not AL2: Amazon Linux 2 left standard support in June 2025,
+        # and the newer L4 (Ada, sm_89) wants a driver recent enough for the
+        # awq_marlin kernels entrypoint.sh relies on.
+        gpu_asg = autoscaling.AutoScalingGroup(
+            self,
+            "InferenceAsg",
+            vpc=vpc,
+            vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
+            instance_type=ec2.InstanceType(ctx("inference_instance_type")),
+            machine_image=ecs.EcsOptimizedImage.amazon_linux2023(ecs.AmiHardwareType.GPU),
+            min_capacity=0,
+            max_capacity=ctx_int("inference_count"),
+            desired_capacity=ctx_int("inference_count"),
+            block_devices=[
+                autoscaling.BlockDevice(
+                    device_name="/dev/xvda",
+                    volume=autoscaling.BlockDeviceVolume.ebs(
+                        ctx_int("inference_root_volume_gb"),
+                        volume_type=autoscaling.EbsDeviceVolumeType.GP3,
+                        delete_on_termination=True,
+                        encrypted=True,
+                    ),
+                )
+            ],
+            # SPEC: IMDSv2 only. The instance role can read S3 and write logs,
+            # and IMDSv1 hands those credentials to anything that can make an
+            # unauthenticated GET from the host -- including, in a stack whose
+            # whole point is running model output, a request the model talked
+            # something into making. design/15 section 6 rejects code
+            # execution partly on this ground; requiring a PUT for a session
+            # token is the cheap half of that argument, so it is on.
+            require_imdsv2=True,
+        )
+
+        capacity_provider = ecs.AsgCapacityProvider(
+            self,
+            "GpuCapacityProvider",
+            auto_scaling_group=gpu_asg,
+            # SPEC: both OFF, deliberately.
+            #
+            # Managed scaling lets ECS drive the ASG from task demand. With
+            # one pinned task it has nothing to decide, and it brings managed
+            # termination protection with it -- which protects the instance
+            # from being terminated while a task runs. That is correct in
+            # production and actively hostile to a demo: `cdk destroy` then
+            # blocks on an ASG it is not allowed to scale in, and the stack
+            # sits in DELETE_IN_PROGRESS until the protection is cleared by
+            # hand. Off here; say why if asked rather than pretending it is
+            # the production default.
+            enable_managed_scaling=False,
+            enable_managed_termination_protection=False,
+        )
+        cluster.add_asg_capacity_provider(capacity_provider)
 
         x86 = ecs.RuntimePlatform(
             cpu_architecture=ecs.CpuArchitecture.X86_64,
@@ -245,6 +433,28 @@ class LlmServingStack(Stack):
         )
 
         def image_for(service: str) -> ecs.ContainerImage:
+            """Build context per service.
+
+            CORRECTED. Every service used to be built with its own directory
+            as the context, which is right for two of the three and silently
+            fatal for the Gateway: its Dockerfile is multi-stage and its first
+            stage does `COPY ui/package.json`, because the SPA is baked into
+            the same image (design/13 section 9, Option D). `ui/` lives at
+            app/, one level ABOVE services/gateway/, and Docker cannot copy
+            from outside its context -- so `cdk deploy` failed at asset build
+            with a COPY error, before CloudFormation was ever called.
+
+            docker-compose.yml had this right all along (context: `.`,
+            dockerfile: services/gateway/Dockerfile) and the Dockerfile's own
+            header says so in capitals. Only CDK disagreed, which is why local
+            builds passed and the deploy did not.
+            """
+            if service == "Gateway":
+                return ecs.ContainerImage.from_asset(
+                    APP_ROOT,
+                    file=os.path.join("services", SERVICE_DIRS[service], "Dockerfile"),
+                    platform=ecr_assets.Platform.LINUX_AMD64,
+                )
             return ecs.ContainerImage.from_asset(
                 os.path.join(SERVICES_ROOT, SERVICE_DIRS[service]),
                 platform=ecr_assets.Platform.LINUX_AMD64,
@@ -265,14 +475,26 @@ class LlmServingStack(Stack):
         # ------------------------------------------------------------------
         model_bucket = s3.Bucket.from_bucket_name(self, "ModelBucket", model_bucket_name)
 
-        inf_task = ecs.FargateTaskDefinition(
+        # EC2, not Fargate -- see the capacity provider above.
+        #
+        # network_mode is pinned to AWS_VPC so nothing downstream changes: the
+        # task keeps its own ENI and its own security group, and the internal
+        # ALB keeps targeting it by IP. The EC2 default (BRIDGE) would have
+        # meant host port mapping and an instance-level security group, and
+        # the ALB wiring below would have had to be rewritten.
+        #
+        # Note there is no task-level cpu/memory here. On EC2 those are set
+        # per container, and the instance type is the real budget.
+        inf_task = ecs.Ec2TaskDefinition(
             self,
             "InferenceTask",
-            cpu=ctx_int("inference_cpu"),
-            memory_limit_mib=ctx_int("inference_memory"),
-            runtime_platform=x86,
+            network_mode=ecs.NetworkMode.AWS_VPC,
         )
-        # Task-local scratch volume (Fargate ephemeral storage, 20 GiB default).
+        # Shared scratch volume for the weights. On EC2 this is a Docker
+        # volume on the instance root disk -- which is why that disk was
+        # sized above. It also outlives the task, so fetch.py's "already
+        # present" short circuit now genuinely skips a 10 GB download when a
+        # task restarts on the same instance; under Fargate it never could.
         inf_task.add_volume(name="models")
         model_bucket.grant_read(inf_task.task_role)
 
@@ -282,10 +504,17 @@ class LlmServingStack(Stack):
             "ModelFetcher",
             image=image_for("ModelFetcher"),
             essential=False,
+            # SOFT limit. ECS adds every container's reservation when it looks
+            # for an instance with room, including this one, which exits
+            # before the engine starts. A hard limit here would permanently
+            # subtract its size from what the engine may ask for.
+            memory_reservation_mib=512,
+            # These three names are fetch.py's contract. MODEL_PATH was a
+            # fourth that nothing has ever read.
             environment={
                 "MODEL_BUCKET": model_bucket_name,
-                "MODEL_KEY": model_key,
-                "MODEL_PATH": "/models/model.gguf",
+                "MODEL_PREFIX": model_prefix,
+                "MODEL_DIR": "/models/model",
             },
             logging=ecs.LogDrivers.aws_logs(stream_prefix="fetcher", log_group=inf_logs),
         )
@@ -297,6 +526,12 @@ class LlmServingStack(Stack):
             "Inference",
             image=image_for("Inference"),
             essential=True,
+            # SPEC: the cards. ECS places this task only on an instance with
+            # this many GPUs unclaimed, and the agent passes them through to
+            # the container. Without it the task places on the GPU instance
+            # and still cannot see a device.
+            gpu_count=ctx_int("inference_gpu_count"),
+            memory_limit_mib=ctx_int("inference_memory"),
             # CORRECTED. Every one of these used to be an LLAMA_* name
             # inherited from the llama.cpp stack, and entrypoint.sh -- which
             # has run vLLM since the engine swap -- reads NONE of them. The
@@ -331,7 +566,7 @@ class LlmServingStack(Stack):
         inf_sg = ec2.SecurityGroup(
             self, "InferenceSg", vpc=vpc, description="Inference tasks", allow_all_outbound=True
         )
-        inf_service = ecs.FargateService(
+        inf_service = ecs.Ec2Service(
             self,
             "InferenceService",
             cluster=cluster,
@@ -340,6 +575,20 @@ class LlmServingStack(Stack):
             security_groups=[inf_sg],
             enable_execute_command=True,
             health_check_grace_period=Duration.seconds(ctx_int("health_grace_s")),
+            capacity_provider_strategies=[
+                ecs.CapacityProviderStrategy(
+                    capacity_provider=capacity_provider.capacity_provider_name,
+                    weight=1,
+                )
+            ],
+            # SPEC: no circuit breaker on THIS service, unlike the gateway.
+            # A rollback needs a previous task definition that was known good,
+            # and the thing most likely to fail here is the first deploy --
+            # where there is nothing to roll back to, and where a rollback
+            # would destroy the logs that say why. The engine is one task on
+            # one instance; read the log and redeploy.
+            min_healthy_percent=0,
+            max_healthy_percent=100,
         )
 
         internal_alb = elbv2.ApplicationLoadBalancer(
@@ -371,8 +620,60 @@ class LlmServingStack(Stack):
                 healthy_threshold_count=2,
                 unhealthy_threshold_count=3,
             ),
-            deregistration_delay=Duration.seconds(30),
+            deregistration_delay=Duration.seconds(ctx_int("dereg_delay_s")),
         )
+
+        # ------------------------------------------------------------------
+        # Shared state: ElastiCache
+        # ------------------------------------------------------------------
+        # WHY THIS IS NOT OPTIONAL, even at one task.
+        #
+        # limits.py reads REDIS_URL at import. Unset, `Limiter.redis` is None
+        # and every limit becomes a no-op -- the token bucket, the admission
+        # counter, the output budget. The process does not warn and does not
+        # fail; it serves every request it is given. So the stack as deployed
+        # had NONE of the three features this project is actually graded on,
+        # while the same code passed every local test against compose's
+        # valkey. That is the worst shape a defect can have: correct in
+        # development, silently absent in production.
+        #
+        # At gateway_count=2 it is worse than absent. auth.resolve_dev_secret
+        # shares the dev signing secret through SETNX, so without a shared
+        # store each task mints its own: sign in through task A, get a 401
+        # from task B, at random, forever.
+        cache_sg = ec2.SecurityGroup(
+            self, "CacheSg", vpc=vpc,
+            description="ElastiCache, reachable only from the gateway tasks",
+            allow_all_outbound=False,
+        )
+        cache_subnets = elasticache.CfnSubnetGroup(
+            self,
+            "CacheSubnets",
+            description="Private subnets for the gateway's shared state",
+            subnet_ids=vpc.select_subnets(
+                subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS).subnet_ids,
+        )
+        cache = elasticache.CfnCacheCluster(
+            self,
+            "Cache",
+            engine=ctx("cache_engine"),
+            cache_node_type=ctx("cache_node_type"),
+            # SPEC: one node, no replica, no automatic failover. Everything
+            # kept here is derivable or short lived -- rate-limit windows,
+            # in-flight counts, a dev secret. Losing the node costs a reset,
+            # not data. A replication group would roughly double the bill to
+            # protect state whose whole purpose is to be transient. The one
+            # thing that would change this is artifact_bucket being left
+            # empty, because then the artifact BYTES live here too; that is
+            # called out in the artifact_bucket SPEC note above.
+            num_cache_nodes=1,
+            vpc_security_group_ids=[cache_sg.security_group_id],
+            cache_subnet_group_name=cache_subnets.ref,
+        )
+        # No explicit dependency needed: cache_subnet_group_name above is a
+        # Ref, and CloudFormation orders on references.
+        redis_url = "redis://{}:{}".format(
+            cache.attr_redis_endpoint_address, cache.attr_redis_endpoint_port)
 
         # ------------------------------------------------------------------
         # Gateway tier
@@ -400,6 +701,9 @@ class LlmServingStack(Stack):
                 # would wait.
                 "MAX_NUM_SEQS": ctx("max_num_seqs"),
                 "QUEUE_DEPTH_MAX": ctx("queue_depth_max"),
+                # The line that turns the limiters on. See the ElastiCache
+                # block above for what its absence did.
+                "REDIS_URL": redis_url,
                 "SAFETY_MODE": ctx("safety_mode"),
                 "ENABLE_THINKING": ctx("enable_thinking"),
                 "METRIC_NAMESPACE": METRIC_NAMESPACE,
@@ -458,10 +762,21 @@ class LlmServingStack(Stack):
             desired_count=ctx_int("gateway_count"),
             security_groups=[gw_sg],
             enable_execute_command=True,
-            health_check_grace_period=Duration.seconds(60),
+            health_check_grace_period=Duration.seconds(ctx_int("gateway_health_grace_s")),
+            # SPEC: a bad image stops at one task instead of becoming the
+            # whole service. ECS watches the deployment, and if the new tasks
+            # never reach steady state it rolls the service back to the last
+            # one that did -- on its own, without someone noticing first.
+            # Without this, a gateway that crashes on import is deployed,
+            # fails, is retried forever, and the service sits at zero healthy
+            # tasks for as long as nobody is looking.
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
         )
         internal_alb.connections.allow_from(
             gw_sg, ec2.Port.tcp(8080), "Gateway to internal ALB"
+        )
+        cache_sg.add_ingress_rule(
+            gw_sg, ec2.Port.tcp(6379), "Gateway to ElastiCache"
         )
 
         public_alb = elbv2.ApplicationLoadBalancer(
@@ -480,7 +795,35 @@ class LlmServingStack(Stack):
             protocol=elbv2.ApplicationProtocol.HTTP,
             targets=[gw_service.load_balancer_target(container_name="Gateway", container_port=8000)],
             health_check=elbv2.HealthCheck(path="/health", interval=Duration.seconds(15)),
-            deregistration_delay=Duration.seconds(30),
+            deregistration_delay=Duration.seconds(ctx_int("dereg_delay_s")),
+        )
+
+        # ------------------------------------------------------------------
+        # Gateway autoscaling
+        # ------------------------------------------------------------------
+        # SPEC, and worth being honest about in the presentation: this does
+        # NOT add serving capacity. The GPU is the bottleneck and there is
+        # exactly one of it; more gateway tasks admit the same work through a
+        # wider door. What it buys is that the gateway stops being a SECOND
+        # bottleneck -- one task is a single uvicorn worker, and under the
+        # Artillery run it is the thing doing TLS, JSON and SSE fan-out for
+        # every connection at once.
+        #
+        # It is also why the limiters had to move to ElastiCache first.
+        # Autoscaling a service whose counters are per process multiplies the
+        # limit by the number of tasks: scaling out would have quietly raised
+        # the rate limit it exists to enforce.
+        gw_scaling = gw_service.auto_scale_task_count(
+            min_capacity=ctx_int("gateway_count"),
+            max_capacity=ctx_int("gateway_max_count"),
+        )
+        gw_scaling.scale_on_cpu_utilization(
+            "GatewayCpuScaling",
+            target_utilization_percent=60,
+            # Out fast, in slow. Scaling in during a lull that is really a gap
+            # between Artillery phases costs a cold start at the worst moment.
+            scale_out_cooldown=Duration.seconds(60),
+            scale_in_cooldown=Duration.seconds(300),
         )
 
         # ------------------------------------------------------------------
@@ -558,6 +901,8 @@ class LlmServingStack(Stack):
         # Outputs
         # ------------------------------------------------------------------
         CfnOutput(self, "PublicAlbDns", value=public_alb.load_balancer_dns_name)
+        CfnOutput(self, "PublicAlbUrl", value="http://" + public_alb.load_balancer_dns_name)
+        CfnOutput(self, "CacheEndpoint", value=redis_url)
         CfnOutput(self, "ClusterName", value=cluster.cluster_name)
         CfnOutput(self, "GatewayServiceName", value=gw_service.service_name)
         CfnOutput(self, "InferenceServiceName", value=inf_service.service_name)

@@ -1,8 +1,26 @@
-# Build context is app/, so without this the whole UI tree and the local
-# virtualenv are sent to the daemon on every build.
+# Build context for the Gateway image is app/, not services/gateway/ -- the
+# image also builds the SPA, which lives at app/ui. Everything the Dockerfile
+# does not COPY still gets sent to the daemon, and worse, still gets hashed:
+# CDK derives the ECR asset id from the context, so a file in here that
+# changes on every synth produces a new image on every deploy.
+#
+# That is what cdk/cdk.out is. Leaving it in meant a full UI rebuild and an
+# ECR push for a deploy that changed nothing.
 **/__pycache__
 **/*.pyc
+**/.pytest_cache
 .venv
+cdk/cdk.out
+cdk/.venv
 ui/node_modules
 ui/dist
 models
+
+# Not needed in the image, and each one is a reason for the asset hash to
+# move for a change that cannot affect what runs.
+tests
+experiments
+load-test
+evidence
+scripts
+dev

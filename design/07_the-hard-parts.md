@@ -31,7 +31,7 @@ every read path. It is the single most expensive thing to get wrong.
 
 **Nice consequences, worth mentioning in the report:**
 - the message table is **append-only**, so it is an immutable log — the same shape as week 8's
-  "the log is immutable and the inbox is derived" (note 42)
+  "the log is immutable and the inbox is derived" (note 43)
 - **context assembly is `root → current_leaf`**, which is one indexed walk, not a scan
 - branches make the audit story trivial: nothing is mutated, so nothing is lost
 
