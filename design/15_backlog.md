@@ -147,7 +147,7 @@ build item 1 without it.
 
 ---
 
-## 2. `ask_user` — a tool whose result comes from the human
+## 2. `ask_user` — a tool whose result comes from the human  ·  **BUILT**
 
 **Yash's idea, 2026-12-12.** The model asks a clarifying question with a few
 options plus free text; the SPA renders it as chips with an "or type your own"
@@ -208,7 +208,7 @@ line; this is the component most likely to break it.
 
 ---
 
-## 3. Prompt caching: the layout is already right, the **order** is wrong
+## 3. Prompt caching: the layout is already right, the **order** is wrong  ·  **DONE**
 
 ### What is true today
 
@@ -262,7 +262,7 @@ prefix. If it stays, pin the router prompt as a constant prefix too.
 
 ---
 
-## 4. One system prompt per endpoint — and why it is a security control, not tidiness
+## 4. One system prompt per endpoint — and why it is a security control, not tidiness  ·  **DONE**
 
 **Yash's idea, 2026-12-12.** `/v1/chat` (unauthenticated, what the TA load-tests)
 and `/v1/agent` (the UI) should carry different system prompts.

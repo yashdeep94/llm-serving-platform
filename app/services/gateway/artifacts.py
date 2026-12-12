@@ -994,6 +994,7 @@ def instructions(hint: str = "") -> str:
 # Keeping the file out of the chat while it streams
 # ---------------------------------------------------------------------------
 _OPEN_HINT = "```file"
+_ASK_HINT = "```ask"
 
 
 class StreamSplitter:
@@ -1021,9 +1022,9 @@ class StreamSplitter:
     """
 
     __slots__ = ("buf", "out", "inside", "depth", "full", "saw_any",
-                 "greedy", "hint")
+                 "saw_file", "greedy", "hints", "_open_re")
 
-    def __init__(self, greedy: bool = False):
+    def __init__(self, greedy: bool = False, ask: bool = False):
         # GREEDY mode is used on turns where the user asked for a file. There,
         # any fenced block is the document: a 14B model writes ```file
         # name="x.docx" most of the time and plain ```markdown the rest of
@@ -1031,13 +1032,41 @@ class StreamSplitter:
         # can demonstrate. Off these turns nothing is suppressed, so ordinary
         # code samples in ordinary answers are untouched.
         self.greedy = greedy
-        self.hint = "```" if greedy else _OPEN_HINT
+        # SECOND USER OF THIS MECHANISM. ```ask blocks are withheld from the
+        # visible answer for the same reason file blocks are: the SPA renders
+        # them as something other than text, and a user who watches the raw
+        # JSON scroll past has already seen the thing the component exists to
+        # replace.
+        #
+        # `ask` is passed only by /v1/agent. /v1/chat constructs the splitter
+        # without it, so that path's byte stream is unchanged -- it is the
+        # graded contract, and a prompt that never mentions ask_user has no
+        # business growing a new way to swallow a fenced block.
+        if greedy:
+            # On a file turn ANY fence is the document, so there is nothing
+            # to distinguish. Asking a question while writing a file is also
+            # not allowed (see ask.eligible), so there is nothing to miss.
+            self.hints = ("```",)
+        else:
+            self.hints = (_OPEN_HINT, _ASK_HINT) if ask else (_OPEN_HINT,)
+        names = "file" + ("|ask" if ask and not greedy else "")
+        # The marker NAME is captured, because the two blocks mean different
+        # things to the caller even though they are withheld identically.
+        # Without the capture, an ```ask block set saw_any and the agent path
+        # announced "Writing the file" over a clarifying question -- the
+        # spinner for an operation that was not happening, on a turn that was
+        # already finished. Caught by driving the browser, not by a unit
+        # test, because both halves were individually correct.
+        self._open_re = re.compile(
+            r"(?:^|\n)[ \t]*```" + ("" if greedy else r"[ \t]*(" + names + r")\b"))
         self.buf = ""        # not yet classified
         self.out = ""        # ready for the client
         self.inside = False  # currently inside a file fence
         self.depth = 0       # nested fences open INSIDE that file
         self.full = ""       # the complete answer, fences included
-        self.saw_any = False
+        self.saw_any = False  # any withheld block at all
+        self.saw_file = False  # specifically a DOCUMENT, which is what the
+                               # "writing the file" status refers to
 
     def feed(self, chunk: str) -> str:
         """Take a delta, return the part of it the client should see."""
@@ -1081,10 +1110,7 @@ class StreamSplitter:
                     self.buf = self.buf[1:]
                 continue
 
-            start = re.search(
-                r"(?:^|\n)[ \t]*```" + ("" if self.greedy else r"[ \t]*file\b"),
-                self.buf,
-            )
+            start = self._open_re.search(self.buf)
             if start:
                 self.out += self.buf[: start.start()]
                 self.buf = self.buf[start.start():]
@@ -1097,19 +1123,25 @@ class StreamSplitter:
                 self.inside = True
                 self.depth = 0
                 self.saw_any = True
+                # In greedy mode there is no captured name and every fence is
+                # the document, which is the mode's whole premise.
+                self.saw_file = (self.saw_file or self.greedy
+                                 or start.group(1) == "file")
                 continue
 
             # No marker. Release everything except a tail that could become
             # one once more text arrives.
             keep = 0
-            for n in range(min(len(self.buf), len(self.hint) + 2), 0, -1):
+            longest = max(len(h) for h in self.hints)
+            for n in range(min(len(self.buf), longest + 2), 0, -1):
                 candidate = self.buf[-n:].lstrip("\n \t")
-                # `candidate` must be a NON-EMPTY prefix of the marker. Without
-                # the emptiness test every chunk ending in whitespace matched
-                # -- "".startswith is always true -- so ordinary prose was held
-                # back a character at a time for no reason, fragmenting every
-                # delta and leaving a stray tail at the end of every answer.
-                if candidate and self.hint.startswith(candidate):
+                # `candidate` must be a NON-EMPTY prefix of SOME marker.
+                # Without the emptiness test every chunk ending in whitespace
+                # matched -- "".startswith is always true -- so ordinary prose
+                # was held back a character at a time for no reason,
+                # fragmenting every delta and leaving a stray tail at the end
+                # of every answer.
+                if candidate and any(h.startswith(candidate) for h in self.hints):
                     keep = n
                     break
             if keep:

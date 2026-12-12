@@ -202,8 +202,25 @@ The curve flattens hard after 16. Ask me to change any of these and I will
 regenerate the file."""
 
 
+ASK_REPLY = """I can take that in a few directions, and the choice changes the
+answer rather than just its wording.
+
+```ask
+{"question": "Which would be most useful?",
+ "options": ["A short summary", "A step-by-step walkthrough", "Just the trade-offs"],
+ "allow_text": true}
+```"""
+
+
 def pick(prompt: str) -> str:
     low = prompt.lower()
+    # Same reasoning as the two below: a clarifying question is only
+    # reachable when the model chooses to ask one, so on a laptop it is
+    # unreachable. The chips, the free-text field, the locked state after an
+    # answer and the second turn it starts are all untestable without a
+    # prompt that reliably produces one.
+    if "clarify" in low or "ambiguous" in low or "ask me" in low:
+        return ASK_REPLY
     if "diagram" in low or "mermaid" in low or "flowchart" in low:
         return DIAGRAM_REPLY
     if "file" in low or "document" in low or "report" in low or "spreadsheet" in low:

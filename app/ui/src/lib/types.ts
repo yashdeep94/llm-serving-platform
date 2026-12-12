@@ -32,6 +32,21 @@ export interface ArtifactPreview extends Artifact {
   source: string;
 }
 
+/** A clarifying question the model asked, rendered as chips plus an
+ *  optional free-text field.
+ *
+ *  An EXPLICIT field on Message rather than structure encoded in `content`.
+ *  The gateway bounds every one of these; see AskPayload in main.py. */
+export interface Ask {
+  question: string;
+  options: string[];
+  allow_text: boolean;
+  /** What the user picked. Set means the chips are spent: they render as a
+   *  statement of what was chosen, not as buttons. A clickable chip in
+   *  scrollback invites a second click that cannot do anything. */
+  answered?: string;
+}
+
 export interface Message {
   id: string;
   role: Role;
@@ -54,6 +69,8 @@ export interface Message {
   artifacts?: Artifact[];
   /** The build service was unreachable, so the promised files do not exist. */
   artifactsDegraded?: boolean;
+  /** A clarifying question this turn ended with, if any. */
+  ask?: Ask;
 }
 
 export interface TurnStats {

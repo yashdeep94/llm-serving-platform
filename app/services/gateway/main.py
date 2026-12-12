@@ -39,7 +39,7 @@ import re
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import List, Optional, Tuple
+from typing import Annotated, List, Optional, Tuple
 from urllib.parse import quote
 
 import httpx
@@ -52,7 +52,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 import artifacts as artifactmod
 import auth as authmod
@@ -64,6 +64,7 @@ import limits
 import tracing
 import remote_builder
 import remote_limits
+import ask as askmod
 import pipeline as pipe
 import tools
 
@@ -178,7 +179,7 @@ AGENT_RULES = os.environ.get(
     "The user may attach documents; when they have, answer from what they "
     "attached rather than from memory, and say so when the attachment does "
     "not cover the question. Produce a downloadable document only when the "
-    "user asks for one.",
+    "user asks for one.\n\n" + askmod.instructions(),
 )
 
 CHAT_PROMPT = BASE_PROMPT
@@ -1250,7 +1251,8 @@ class LeaseHeartbeat:
 
 
 async def stream_epilogue(splitter, stats: dict, owner: str,
-                          messages: List[dict], done_extra: Optional[dict] = None):
+                          messages: List[dict], done_extra: Optional[dict] = None,
+                          allow_ask: bool = False):
     """Everything after the last token: flush, build files, say done.
 
     Both streaming paths ended with their own copy of this, and the copies
@@ -1260,8 +1262,8 @@ async def stream_epilogue(splitter, stats: dict, owner: str,
     difference is now the one argument this takes.
 
     /v1/chat's `done` frame stays exactly as it was: `done_extra` defaults to
-    nothing, and that endpoint is the frozen contract the graded load test
-    drives.
+    nothing, `allow_ask` defaults to False, and that endpoint is the frozen
+    contract the graded load test drives.
     """
     tail = splitter.finish()
     if tail:
@@ -1274,6 +1276,18 @@ async def stream_epilogue(splitter, stats: dict, owner: str,
         # The fences are already stripped from what the user has read. Say so,
         # and hand back the source text so the work is not lost.
         yield sse({"type": "artifacts_degraded", "source": splitter.full})
+    # The question, if the model asked one and this turn is allowed to carry
+    # it. AFTER the artifacts and BEFORE done, so the client has everything
+    # it needs to render the finished turn in one pass.
+    #
+    # The eligibility test runs HERE, not where the prompt is written. The
+    # model is told the rules and will still break them; a cap that lives
+    # only in a prompt is a request, not a cap.
+    if allow_ask and askmod.eligible(stats.get("wants_file"), stats.get("has_files")):
+        question = askmod.extract(splitter.full)
+        if question:
+            stats["asked"] = True
+            yield sse({"type": "ask", **question})
     yield sse({"type": "done", **public_stats(stats), **(done_extra or {})})
 
 
@@ -1289,7 +1303,7 @@ async def stream_events(req: ChatRequest, stats: dict):
             await beat.tick()
             if kind == "delta":
                 visible = splitter.feed(value)
-                if splitter.saw_any and not announced:
+                if splitter.saw_file and not announced:
                     announced = True
                     yield sse({"type": "status", "stage": "writing_file"})
                 if visible:
@@ -1808,10 +1822,37 @@ async def download_artifact(artifact_id: str, request: Request):
 # Signed-in only, and the client is TOLD rather than left to infer it. See
 # chat_store.py for why anonymous owners are not synced and why last-writer-
 # wins per chat is the reconciliation this build makes.
+class AskPayload(BaseModel):
+    """A question turn's structure, as an EXPLICIT field.
+
+    The alternative was encoding it in `content` and parsing on render.
+    That is how the artifact fence became a parser, and the lesson is in
+    artifacts.py: a string that carries structure acquires an escaping
+    problem, and then a second one for the escaping.
+
+    Every bound here is its own, because the ChatSession caps are counts and
+    content lengths -- a field they do not mention is a field they do not
+    limit, which makes the cap decorative. The numbers mirror ask.py, and
+    the test suite asserts they still match: two copies of a bound is a
+    bound that drifts.
+    """
+
+    question: str = Field(min_length=1, max_length=askmod.MAX_QUESTION_CHARS)
+    options: List[Annotated[str, StringConstraints(max_length=askmod.MAX_OPTION_CHARS)]] = (
+        Field(default_factory=list, max_length=askmod.MAX_OPTIONS))
+    allow_text: bool = True
+    # What the user picked, once they have. Stored so a reloaded conversation
+    # shows the answered question as a statement rather than live chips --
+    # a chip in scrollback that is still clickable invites a second click
+    # that cannot do anything.
+    answered: Optional[str] = Field(default=None, max_length=askmod.MAX_QUESTION_CHARS)
+
+
 class ChatMessage(BaseModel):
     id: str = Field(min_length=1, max_length=128)
     role: str = Field(min_length=1, max_length=16)
     content: str = Field(max_length=200_000)
+    ask: Optional[AskPayload] = None
 
 
 class ChatSession(BaseModel):
@@ -2248,6 +2289,11 @@ async def agent(req: AgentRequest, request: Request):
             # read, while search costs a network round trip the user waits on.
             if req.file_ids and store is not None:
                 files = await load_files(owner, req.file_ids)
+            # Recorded on stats because the eligibility test runs later, in
+            # stream_epilogue, where `files` is out of scope. The user
+            # supplied material; asking them to clarify it is answering a
+            # question they did not ask.
+            stats["has_files"] = bool(files) or bool(editing)
 
             # Does this turn need the web? The user is not asked -- they
             # cannot know before reading the answer -- so the model is, and
@@ -2332,7 +2378,12 @@ async def agent(req: AgentRequest, request: Request):
                 return
 
             status = 200
-            splitter = artifactmod.StreamSplitter(greedy=stats["wants_file"])
+            splitter = artifactmod.StreamSplitter(
+                greedy=stats["wants_file"],
+                # Only where a question can actually be rendered. /v1/chat
+                # builds its splitter without this and is unchanged.
+                ask=askmod.eligible(stats.get("wants_file"), stats.get("has_files")),
+            )
             announced = False
             beat = LeaseHeartbeat(stats)
             try:
@@ -2341,7 +2392,7 @@ async def agent(req: AgentRequest, request: Request):
                     await beat.tick()
                     if kind == "delta":
                         visible = splitter.feed(value)
-                        if splitter.saw_any and not announced:
+                        if splitter.saw_file and not announced:
                             announced = True
                             yield sse({"type": "status", "stage": "writing_file"})
                         if visible:
@@ -2380,7 +2431,8 @@ async def agent(req: AgentRequest, request: Request):
             async for frame in stream_epilogue(
                     splitter, stats, owner,
                     [m.model_dump() for m in req.messages],
-                    {"cut_off": stats.get("finish_reason") == "length"}):
+                    {"cut_off": stats.get("finish_reason") == "length"},
+                    allow_ask=True):
                 yield frame
         finally:
             # Covers the paths that return before the generator block above,

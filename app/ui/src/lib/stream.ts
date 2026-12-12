@@ -1,5 +1,5 @@
 import { authHeader } from "./auth";
-import type { Artifact, Failure, Message, Source, TurnStats } from "./types";
+import type { Artifact, Ask, Failure, Message, Source, TurnStats } from "./types";
 
 /**
  * The streaming client, hand-rolled on fetch + ReadableStream.
@@ -44,6 +44,10 @@ export interface StreamHandlers {
    *  fences still in it, because the visible text has had them stripped
    *  and the user would otherwise be left with a promise and nothing else. */
   onArtifactsDegraded?: (source: string) => void;
+  /** Agent only: a clarifying question, sent after the artifacts and before
+   *  `done`. The turn is OVER when this arrives -- the gateway has released
+   *  its slot and is waiting on a human, not on itself. */
+  onAsk?: (ask: Ask) => void;
 }
 
 export interface SendOptions {
@@ -215,6 +219,22 @@ export async function sendChat(
             handlers.onArtifactsDegraded?.(String(event.source ?? ""));
           } else if (event.type === "sources") {
             handlers.onSources?.((event.sources ?? []) as Source[]);
+          } else if (event.type === "ask") {
+            // Bounded again on arrival. The gateway validates this, but the
+            // gateway is not the only thing that can reach this parser, and
+            // the content originates with a model repeating text from a web
+            // page or an uploaded file.
+            const options = Array.isArray(event.options)
+              ? (event.options as unknown[]).filter((o) => typeof o === "string").slice(0, 5)
+              : [];
+            const question = String(event.question ?? "");
+            if (question && options.length >= 2) {
+              handlers.onAsk?.({
+                question,
+                options: options as string[],
+                allow_text: event.allow_text !== false,
+              });
+            }
           } else if (event.type === "done") {
             finish(() => handlers.onDone(event as unknown as TurnStats));
           } else if (event.type === "error") {

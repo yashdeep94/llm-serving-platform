@@ -184,6 +184,11 @@ export async function push(session: Session): Promise<void> {
           id: m.id,
           role: m.role,
           content: m.content,
+          // A question turn carries structure, so it syncs as structure.
+          // Without this line a conversation restored on a second device
+          // shows the answer and nothing of the question that followed it,
+          // and the user cannot tell whether they were asked.
+          ...(m.ask ? { ask: m.ask } : {}),
         })),
       }),
     });

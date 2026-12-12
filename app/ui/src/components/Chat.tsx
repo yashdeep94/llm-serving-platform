@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, Menu, PanelLeft, Pencil, RefreshCw, X } from "lucide-react";
-import type { Artifact, Attachment, Failure, Message, Session, Source, TurnStats } from "../lib/types";
+import type { Artifact, Ask, Attachment, Failure, Message, Session, Source, TurnStats } from "../lib/types";
 import {
   assistantPlaceholder,
   clearStoredSessions,
@@ -22,6 +22,7 @@ import { CopyButton } from "./CopyButton";
 import { ArtifactCard } from "./ArtifactCard";
 import { ArtifactPanel } from "./ArtifactPanel";
 import { Answer } from "./Answer";
+import { AskChips } from "./AskChips";
 import { AuthDialog } from "./AuthDialog";
 import { Composer } from "./Composer";
 import { Notice } from "./Notice";
@@ -444,6 +445,8 @@ export function Chat() {
             patchMessage(sid, placeholder.id, (m) => ({ ...m, stage })),
           onSources: (sources: Source[]) =>
             patchMessage(sid, placeholder.id, (m) => ({ ...m, sources })),
+          onAsk: (ask: Ask) =>
+            patchMessage(sid, placeholder.id, (m) => ({ ...m, ask })),
           onTruncated: (files: string[]) =>
             patchMessage(sid, placeholder.id, (m) => ({ ...m, truncated: files })),
           onArtifactsDegraded: (source: string) => {
@@ -542,6 +545,33 @@ export function Chat() {
   const stop = useCallback(() => {
     if (active) abortRefs.current.get(active.id)?.abort();
   }, [active]);
+
+  /**
+   * Answer the model's clarifying question.
+   *
+   * Deliberately NOT send(choice). send() builds its history from `active`,
+   * which has not seen the patch marking the question answered yet, and
+   * run() REPLACES the session's messages with the history it is handed --
+   * so the lock would be written and then immediately overwritten by a
+   * stale copy. The chips would come back live under an answer that had
+   * already moved on.
+   *
+   * Marking and sending are therefore one operation over one array.
+   */
+  const answerAsk = useCallback(
+    (messageId: string, choice: string) => {
+      const text = choice.trim();
+      if (!active || !text) return;
+      if (streaming) abortRefs.current.get(active.id)?.abort();
+      const history = active.messages.map((m) =>
+        m.id === messageId && m.ask
+          ? { ...m, ask: { ...m.ask, answered: text } }
+          : m,
+      );
+      void run(active.id, [...history, userMessage(text)], { files: [] });
+    },
+    [active, streaming, run],
+  );
 
   /**
    * Ask again for ONE specific answer.
@@ -882,6 +912,15 @@ export function Chat() {
 
                       {m.sources && m.sources.length > 0 && (
                         <Sources sources={m.sources} />
+                      )}
+
+                      {/* After the answer, because it is a follow-up to
+                          what was said, not a replacement for it. */}
+                      {m.ask && !m.streaming && (
+                        <AskChips
+                          ask={m.ask}
+                          onAnswer={(choice) => answerAsk(m.id, choice)}
+                        />
                       )}
 
                       {m.artifacts?.map((a) => (

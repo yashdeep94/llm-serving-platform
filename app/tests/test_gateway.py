@@ -1056,6 +1056,92 @@ async def run():
     check("an empty conversation does not crash",
           main.build_messages("BASE", [], "SEARCH", None)[0]["content"] == "BASE")
 
+    print("\n=== 30. ask_user: the cap is server-side, not a prompt rule ===")
+    import ask as askmod
+    good = '```ask\n{"question":"Which format?","options":["PDF","Word"]}\n```'
+    q = askmod.extract("Here you go.\n" + good)
+    check("a well-formed block parses", q and q["question"] == "Which format?")
+    check("free text defaults ON when the model omits the field",
+          q["allow_text"] is True)
+
+    # One per turn. A model told "ask at most once" will ask three times.
+    two = askmod.extract(
+        "a\n```ask\n{\"question\":\"first\",\"options\":[\"a\",\"b\"]}\n```\n"
+        "b\n```ask\n{\"question\":\"second\",\"options\":[\"c\",\"d\"]}\n```")
+    check("only the FIRST question survives", two["question"] == "first")
+
+    check("a one-option question is rejected, not shown",
+          askmod.parse('{"question":"q","options":["only"]}') is None)
+    check("duplicate options collapse, then fail the minimum",
+          askmod.parse('{"question":"q","options":["Yes","yes"]}') is None)
+    check("malformed JSON is dropped silently",
+          askmod.extract("```ask\nnot json\n```") is None)
+    check("a question with no options is not a question",
+          askmod.parse('{"question":"q"}') is None)
+    over = askmod.parse(
+        '{"question":"q","options":["a","b","c","d","e","f","g"]}')
+    check("options are capped at MAX_OPTIONS",
+          len(over["options"]) == askmod.MAX_OPTIONS)
+    long_q = askmod.parse('{"question":"%s","options":["a","b"]}' % ("x" * 5000))
+    check("an overlong question is truncated, not rejected",
+          len(long_q["question"]) == askmod.MAX_QUESTION_CHARS)
+    multiline = askmod.parse(
+        '{"question":"q","options":["one\\ntwo","b"]}')
+    check("newlines in an option are flattened, so a chip stays one line",
+          "\n" not in multiline["options"][0])
+
+    # Eligibility: the model is told these rules and will still break them.
+    check("no question on a turn that produced a file",
+          not askmod.eligible(True, False))
+    check("no question when the user attached something",
+          not askmod.eligible(False, True))
+    check("otherwise allowed", askmod.eligible(False, False))
+
+    # The stored copy must not carry protocol.
+    stripped = askmod.strip("The answer.\n" + good)
+    check("the block is stripped from what gets stored",
+          "```ask" not in stripped and stripped.startswith("The answer."))
+
+    # The wire bounds and the parser bounds are two copies of one number.
+    bound = next(getattr(m, "max_length") for m
+                 in main.AskPayload.model_fields["question"].metadata
+                 if getattr(m, "max_length", None) is not None)
+    check("ChatMessage's bounds match ask.py's",
+          bound == askmod.MAX_QUESTION_CHARS)
+    stored = main.ChatMessage(id="m1", role="assistant", content="hi",
+                              ask={"question": "q", "options": ["a", "b"],
+                                   "allow_text": True, "answered": "a"})
+    check("an answered question round-trips through the sync model",
+          stored.ask.answered == "a")
+
+    print("\n=== 31. the splitter withholds ask blocks like file blocks ===")
+    import artifacts as A2
+    sp = A2.StreamSplitter(ask=True)
+    seen = "".join(sp.feed(c) for c in
+                   ["Sure, I can help.\n", "```as", "k\n", '{"question":"q",',
+                    '"options":["a","b"]}', "\n```"]) + sp.finish()
+    check("the user never sees the JSON", "question" not in seen)
+    check("but does see the prose", seen.strip() == "Sure, I can help.")
+    check("and the raw block is kept for extraction",
+          askmod.extract(sp.full)["question"] == "q")
+    # The two blocks are withheld the same way and mean different things.
+    # Without this distinction the agent path announced "Writing the file"
+    # over a clarifying question -- a spinner for an operation that was not
+    # happening, on a turn that had already finished.
+    check("an ask block is NOT a file, so no writing-file status",
+          sp.saw_any and not sp.saw_file)
+    fsp = A2.StreamSplitter(ask=True)
+    fsp.feed('```file name="x.csv"\na,b\n```')
+    check("a file block still is one", fsp.saw_file)
+
+    # /v1/chat must be untouched: its prompt never mentions ask_user, and its
+    # byte stream is the frozen contract.
+    plain = A2.StreamSplitter()
+    out = "".join(plain.feed(c) for c in ["see ", "```ask\n", "body\n", "```"]) \
+        + plain.finish()
+    check("without ask=True an ```ask fence is ordinary text",
+          "```ask" in out)
+
     await gw.aclose()
     await main.client.aclose()
 
