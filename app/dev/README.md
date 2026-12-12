@@ -1,5 +1,10 @@
 # Running locally
 
+> This file is the detail: what each local setup can and cannot test.
+> For first-time setup, and for pointing the gateway at a **smaller
+> model** if your machine cannot hold a 14B one, start at
+> [../../CONTRIBUTING.md](../../CONTRIBUTING.md).
+
 The real inference tier is vLLM on an NVIDIA L4. That image is x86-64 + CUDA
 only, so it **cannot** run on an Apple Silicon Mac — Rosetta does not provide a
 GPU. There are three local options instead, and they test different things.
@@ -101,6 +106,6 @@ pip install -r services/gateway/requirements.txt "fakeredis[lua]"
 python tests/test_gateway.py
 ```
 
-30 checks, no GPU, no Redis server, no Docker. The limiter's Lua runs for real
+94 checks, no GPU, no Redis server, no Docker. The limiter's Lua runs for real
 against fakeredis and a fake vLLM is mounted over an ASGI transport. Exits
 non-zero on failure, so it can gate a deploy.

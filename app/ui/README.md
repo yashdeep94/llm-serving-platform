@@ -1,32 +1,40 @@
-# React + TypeScript + Vite
+# `ui/` — the chat interface
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React 19 + TypeScript + Vite + Tailwind v4. The gateway serves the **built**
+output, so a change is not visible until `npm run build` has run.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run build        # also type-checks; the gateway serves dist/
+npm run dev          # hot reload, expects the gateway on :8000
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Layout
+
+```
+src/components/   Chat        the whole conversation surface and its state
+                  Composer    the message box, attachments, stop
+                  Answer      markdown rendering, code blocks, copy
+                  Diagram     mermaid, with pan, zoom and full screen
+                  ArtifactPanel, ArtifactCard, ArtifactList   generated files
+                  Ops         the operator console
+                  AuthDialog, Notice, QuotaMeter, Sidebar
+src/lib/          stream.ts   the SSE client
+                  sessions.ts conversation persistence
+                  auth.ts     the one place a token becomes a header
+                  ops.ts, clipboard.ts, types.ts
+src/index.css     design tokens, typography, motion
+```
+
+## Two decisions worth knowing before you change things
+
+**The SSE client is hand-rolled over `fetch`.** `EventSource` is GET-only and
+cannot send an `Authorization` header or be aborted cleanly, and this app needs
+both. `stream.ts` reads a `ReadableStream` and parses the events itself.
+
+**Streaming state is derived, not stored.** Whether the UI is streaming comes
+from the messages themselves, and each conversation owns its own
+`AbortController`. Two conversations can run at once without one stopping the
+other.
+
+More on how this fits the rest: [../../ARCHITECTURE.md](../../ARCHITECTURE.md).

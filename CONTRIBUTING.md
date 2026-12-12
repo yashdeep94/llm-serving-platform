@@ -48,7 +48,7 @@ so if they pass your environment is sound:
 PYTHONPATH=services/gateway .venv/bin/python tests/test_gateway.py
 ```
 
-95 checks. The limiter's Lua runs for real against fakeredis, and a fake engine
+94 checks. The limiter's Lua runs for real against fakeredis, and a fake engine
 is mounted over an ASGI transport. It exits non-zero on failure, so it can gate
 a deploy.
 

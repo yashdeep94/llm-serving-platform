@@ -1,5 +1,12 @@
-Put GGUF model files here for local development (see LOCAL_SETUP.md).
-This folder is git-ignored.
+Local model weights go here. This folder is git-ignored.
 
-The deployed system does NOT read this folder. It reads the model from S3
-(see RUNBOOK.md step 2 and scripts/seed.py).
+The deployed system does NOT read this folder. The inference task pulls its
+weights from S3 at startup -- see services/model_fetcher/ and scripts/seed.py.
+
+You only need anything here for the GPU compose profile:
+
+    docker compose --profile gpu up --build
+
+which expects the model at ./models/model. For everything else, see
+../../CONTRIBUTING.md -- the mock engine needs no weights at all, and the
+Ollama path keeps its own models elsewhere.

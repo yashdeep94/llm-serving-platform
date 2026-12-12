@@ -532,7 +532,8 @@ Per-request EMF metrics carry TTFT, tokens/s and output tokens. Gateway env knob
 ## 13. Reading order
 
 1. **This file**, for the shape.
-2. `capstone-llm-serving/README.md` — 111 lines, the professor's own words, including the
+2. `design/given/capstone-README-as-given.md` — 111 lines, the professor's own words,
+   kept verbatim, including the
    Week 4 comparison table that is ready-made slide material.
 3. Testing notebook **cell 2** — the graded requirement.
 4. Testing notebook **cell 4** — the CPU lottery and Artillery derivation.
