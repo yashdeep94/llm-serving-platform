@@ -50,7 +50,7 @@ flowchart TB
         direction TB
         ALB["<b>Public ALB</b> · idle timeout 120 s<br/>━━━━━━━━━━━━━<br/><b>:443 HTTPS</b> ← ACM cert <i>(NOT BUILT)</i><br/>  default → gateway<br/><b>:80 HTTP</b><br/>  rule: /v1/* · /health · /debug/* → <b>gateway</b><br/>  default → 301 HTTPS<br/><i>Artillery POSTs over :80 unredirected</i>"]
 
-        subgraph GWT["<b>Gateway tier</b> · Fargate · min 2, max 6"]
+        subgraph GWT["<b>Gateway tier</b> · Fargate · min 2, max 4"]
             GW["FastAPI :8000<br/>① token bucket, per user<br/>② admission control, bounded<br/>③ output budget — max_tokens cap<br/>④ safety filter<br/>⑤ EMF metrics<br/>───────────────<br/><b>+ serves the SPA as static files</b><br/><i>one origin · no CORS · no CDN</i>"]
         end
 
@@ -232,24 +232,46 @@ out of a stateful tier with a 9 GB warm-up.
 
 | | |
 |---|---|
-| Signal | `RequestCountPerTarget` / active connections per task — **not CPU** |
-| Type | target tracking, ~50 concurrent connections per task |
-| Bounds | **min 2**, max 6 |
-| Cooldown | out ~60 s, in ~300 s |
+| Signal | **CPU utilisation, target 60%** (`scale_on_cpu_utilization`) |
+| Type | target tracking |
+| Bounds | **min 2**, max **4** (`gateway_count` / `gateway_max_count`) |
+| Cooldown | out 60 s, in 300 s |
 
-**CPU would never fire** — §14 measures the gateway under 1% of a core. `min 2` is also the SPOF fix.
-It will probably never trigger from load; build it anyway, because you need the policy to exist in
-order to **measure the 45 s** that makes the contrast real.
+> ⚠️ **What ships is CPU, and this table used to claim otherwise.** The argument below is still
+> the right one — `RequestCountPerTarget` is the honest signal, because the gateway's cost is
+> dominated by requests it *sheds*, and a shed request costs three Redis round trips and almost no
+> CPU. The deployed policy is `scale_on_cpu_utilization(target_utilization_percent=60)`
+> (`app/cdk/stack.py`). Expect to be asked which one is in the stack; the answer is CPU.
+
+**CPU will not fire under this workload** — §14 measures the gateway under 1% of a core, there is no
+TLS in the gateway (the public listener is plain HTTP on :80), and SSE fan-out is ~166 events/s.
+`min 2` is the SPOF fix and is what actually carries the load test.
+
+**No policy of any kind can fire inside the 60 s collapse run.** Target tracking needs three
+breaching 1-minute datapoints before the alarm goes off — roughly 3 minutes — and a Fargate task
+then needs 40–90 s to start plus ALB health checks before it serves. Earliest a new task is in
+service is ~6–7 minutes. That is not a defect; it is the division of labour stated below.
 
 ### Inference policy
 
 | | |
 |---|---|
-| Signal | custom `RequestsQueued` ← `vllm:num_requests_waiting` |
-| Type | step scaling — queue > 10 sustained 1 min → **+1** |
-| Bounds | **min 1, max 2** — set the max explicitly, runaway GPU scale-out is real money |
-| Scale-in | only after queue = 0 for ~10 min. Thrashing a GPU costs minutes and dollars |
-| Wiring | **both** ECS service scaling *and* capacity-provider managed scaling on the ASG — otherwise the task sits `PENDING` with nowhere to place it |
+| Signal | **none — there is no inference scaling policy** |
+| Type | — |
+| Bounds | ASG `min 0 / max 1 / desired 1`; ECS service `desired_count 1` |
+| Wiring | capacity-provider managed scaling is **off** (`enable_managed_scaling=False`) |
+
+> ⚠️ **The inference tier does not autoscale, by constraint and by choice.** Quota L-DB2E81BA was
+> granted at **8 vCPUs** and one `g6.xlarge` spends 4, so a second instance is affordable only by
+> giving up the headroom for a replacement. `max == desired` is deliberate: at max 1 the ASG
+> terminates before it launches, so it never holds two instances at once. Managed scaling is off
+> because termination protection deadlocks `cdk destroy`. **Feature #5 should read "autoscaling,
+> gateway tier" and Break Scenario E cannot run as written** — it needs `max_capacity` ≥ 2.
+>
+> The step-scaling policy this table used to describe (`RequestsQueued` ← `vllm:num_requests_waiting`,
+> queue > 10 for 1 min → +1, min 1 / max 2, scale-in after 10 min at zero) was the design intent and
+> is the right policy for a tier with quota to grow into. It is **not in `app/cdk/stack.py`**, and
+> presenting it as deployed would not survive a TA reading the stack.
 
 > **Not GPU utilisation.** It reads ~100% whether one request is running or forty, so it says
 > nothing about whether anyone is *waiting*. Explaining why we rejected it is worth as much as the
@@ -346,12 +368,23 @@ killed by the ALB as a **504** — in the **baseline** config, not just Scenario
 
 > ### ✅ The math holds at the recalibrated collapse rate
 > Arrivals **2.5 req/s** (§8) against **0.83 req/s** capacity → queue grows ~1.67 req/s. Admission
-> caps it at **30**; everything beyond is shed immediately. Those 30 wait ~40 s, then generate
-> ~9.6 s ≈ **50 s — inside the 60 s budget.**
+> caps **in flight** at **38** — `max_num_seqs` 8 **plus** `queue_depth_max` 30, because the last
+> admitted request waits behind the batch as well as the queue. Everything beyond that is shed
+> immediately. The deepest admitted request waits 38 ÷ 0.83 ≈ **45.8 s**, then generates ~9.6 s
+> ≈ **55.4 s — inside the 120 s ALB budget.**
+
+> ### ⚠️ 120 s is not the tightest bound — know this before the Q&A
+> The gateway's own `inference_read_timeout_s` is **60 s**, and the gateway always requests
+> `stream: True` from the engine, so that timeout bounds the gap before the **first** chunk — which
+> is precisely the 45.8 s queued wait computed above. The real margin is 45.8 s against **60 s**
+> (1.31×), not against 120 s (2.2×), and a breach surfaces as a gateway-generated **504**. The
+> synth assertion in `app/cdk/stack.py` compares the ALB figure only; it does not compare the
+> queued wait to the read timeout. At `generations_per_turn=2` the wait becomes 91.6 s, which the
+> assertion still passes while the 60 s read timeout and the 90 s lease TTL are both exceeded.
 
 > ### Why this is the whole thesis in one number
 > **A 504 is the load balancer giving up on you. A 429 is your system deciding.** Little's Law says
-> how deep the queue can get before 60 seconds elapses; we set the threshold there, so the failure
+> how deep the queue can get before the timeout elapses; we set the threshold there, so the failure
 > mode is **one we chose.** That is admission control earning its place, stated as arithmetic
 > rather than as a principle.
 
@@ -1103,7 +1136,7 @@ real users the answer flips — and the autoscaling policy in §4 is already the
 | 2 | **The UI** — see **§9** for the full build | `09_the-ui.md` + §9 | **second — 50% of the grade** |
 | 3 | **Admission control** — bounded, 429, Redis-backed | midterm waiting room | third |
 | 4 | **Token bucket** — tokens not requests, Redis-backed | Week 10 | third |
-| 5 | **Autoscaling, both tiers** | Week 4 / Scenario E | fourth |
+| 5 | **Autoscaling, gateway tier only** (inference is pinned at 1 by quota — see §4) | Week 4 | fourth |
 | 6 | *Event tail* — metering, audit, analytics | Week 5 | **drop first if time runs out** |
 
 **Deferred to phase 2 (§10), not abandoned:** web search, file upload, RAG, Mermaid rendering.

@@ -293,6 +293,10 @@ cores with hyperthreading**, so two threads share one core's vector units. Newer
 > *"You don't choose your hardware on Fargate, so your spec has to survive the slowest machine
 > you might get."*
 
+**`--slots 4` in that quote is the Fargate-era number and is quoted verbatim.** Our engine runs
+`--max-num-seqs 8`, so every run of our own uses **`--slots 8`**. The instruction — re-measure
+before the presentation and adjust the Artillery numbers — is unchanged.
+
 Check which CPU you landed on:
 
 ```bash
@@ -313,7 +317,7 @@ flowchart LR
         CO["<b>load-test.yml</b> — COLLAPSE<br/>designed to FAIL<br/>arrival rate ≫ capacity<br/>shows how we degrade"]
         CT["<b>load-test-containment.yml</b><br/>arrival rate ≪ capacity<br/>queue ≈ 0<br/>individual failures visible"]
     end
-    M["measure_throughput.py --slots 4<br/>→ max_sustainable_rate"] --> T
+    M["measure_throughput.py --slots 8<br/>→ max_sustainable_rate"] --> T
     T --> R["TA runs these against OUR ALB<br/>result → Claude for grading"]
     style CO fill:#3a1e1e,color:#fff
     style CT fill:#1e3a2a,color:#fff
@@ -445,7 +449,7 @@ Re-measured on the exact deployment being presented:
 6. The `duration` / `arrivalCount` / `arrivalRate` for both YAMLs, derived from #5
 
 ```bash
-python3 scripts/measure_throughput.py --slots 4 | tee final-measure.txt
+python3 scripts/measure_throughput.py --slots 8 | tee final-measure.txt
 ```
 
 ---

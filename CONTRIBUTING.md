@@ -85,7 +85,7 @@ so if they pass your environment is sound:
 PYTHONPATH=services/gateway .venv/bin/python tests/test_gateway.py
 ```
 
-166 checks. The limiter's Lua runs for real against fakeredis, and a fake engine
+236 checks. The limiter's Lua runs for real against fakeredis, and a fake engine
 is mounted over an ASGI transport. It exits non-zero on failure, so it can gate
 a deploy.
 
@@ -438,12 +438,13 @@ Everything has a working default; these are the ones you will actually touch.
 | `MAX_CONTEXT_TOKENS` | `3500` | ceiling on search results plus attachments |
 | `MAX_NUM_SEQS` | `32` | admission cap; set it to the engine's own value |
 | `QUEUE_DEPTH_MAX` | `30` | how many may wait before shedding starts |
-| `ANON_BURST_TOKENS` | `8000` | anonymous bucket size — must cover one maximal request |
+| `ANON_BURST_TOKENS` | `10000` | anonymous bucket size — must cover one maximal request |
 | `REDIS_URL` | *(empty)* | Valkey; empty means the limiter is disabled |
 | `AUTH_MODE` | `off` | `off`, `dev` or `cognito` |
 | `OPS_ADMINS` | *(empty)* | emails allowed to open `/debug` and the ops console |
 | `EXPOSE_DEBUG` | `true` | whether this deployment has an ops console at all |
-| `SEARCH_PROVIDER` | `duckduckgo` | `duckduckgo`, `tavily`, `brave` or `none` |
+| `SEARCH_PROVIDER` | `duckduckgo` | `duckduckgo`, `tavily`, `brave` or `off`. Only the exact string `off` disables search; anything unrecognised falls back to DuckDuckGo |
+| `NATIVE_TOOLS` | `off` | `on` lets the model call tools itself, instead of the gateway's search router deciding |
 | `UI_DIR` | `/app/ui` | the built SPA to serve |
 
 To see the operator console locally you need **both** `EXPOSE_DEBUG=true` and
@@ -487,7 +488,7 @@ with `--host 0.0.0.0` so it accepts connections from outside the loopback.
 `docker-compose`. Install the Compose plugin, or substitute `docker-compose`
 in every command here.
 
-**Port 8000, 6379 or 11434 is already in use** — something from a previous run
+**Port 8000, 6379 or 8081 is already in use** — something from a previous run
 is still up. `docker ps` then `docker rm -f <name>`, and check for a stray
 `uvicorn`.
 

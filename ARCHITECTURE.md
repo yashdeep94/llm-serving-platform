@@ -34,7 +34,7 @@ across fourteen boxes and were unreadable.
 
 ```mermaid
 flowchart TB
-    SPA["React SPA"] -->|"HTTPS · SSE"| ALB["Application Load Balancer"]
+    SPA["React SPA"] -->|"HTTP :80 · SSE ⚠️ no TLS"| ALB["Application Load Balancer"]
     ALB --> PIPE
 
     subgraph gw["Gateway · FastAPI · 2+ tasks"]
@@ -45,7 +45,7 @@ flowchart TB
     end
 
     PIPE -->|"bucket · leases"| VALKEY[("Valkey")]
-    PIPE -->|"verify JWT"| COGNITO["Cognito"]
+    PIPE -->|"verify JWT · AUTH_MODE=off on the deployed stack ⚠️"| COGNITO["Cognito<br/>implemented, not provisioned"]
     GEN <-->|"always streamed"| ENGINE["vLLM<br/>Qwen3-14B-AWQ<br/>one L4 GPU"]
     GEN <-->|"only when a file<br/>was asked for"| BUILD["Builder<br/>docx · xlsx<br/>pptx · pdf"]
     GEN -->|"only when the<br/>model asks"| WEB["Web search"]
@@ -107,19 +107,21 @@ flowchart TB
 
         subgraph priv["PRIVATE subnets ×2 — egress via NAT, no inbound route"]
             direction TB
-            GW["<b>Gateway tasks</b> ×2<br/>Fargate · no public IP"]
+            GW["<b>Gateway tasks</b> ×2<br/>ECS <b>Fargate</b> · no public IP<br/>autoscales 2–4 on CPU"]
             IALB["Internal ALB<br/>scheme: internal"]
-            INF["<b>Inference task</b> ×1<br/>vLLM · one L4 GPU<br/>no public IP"]
+            INF["<b>Inference task</b> ×1<br/>ECS on <b>EC2</b> · vLLM<br/>ASG ×1 g6.xlarge · one L4<br/>pinned: min 0 / max 1 / desired 1<br/>no public IP"]
+            CACHE[("<b>ElastiCache Valkey</b><br/>cache.t4g.micro ×1<br/>buckets + admission leases")]
         end
 
         S3EP(["S3 gateway endpoint<br/>a route, not an ENI"])
     end
 
-    AWS["S3 · DynamoDB<br/>CloudWatch · Cognito"]
+    AWS["S3 · DynamoDB<br/>CloudWatch"]
     NET["The open internet<br/>web search"]
 
     USER -->|":80"| ALB
     ALB -->|":8000"| GW
+    GW -->|":6379"| CACHE
     GW -->|":8080"| IALB
     IALB --> INF
     INF -.->|"model download"| S3EP
@@ -144,14 +146,16 @@ flowchart TB
 | Gateway tasks | private subnet | no. No public IP, no inbound route; only the ALB's security group may reach `:8000` |
 | Internal ALB | private subnet | no. `internet_facing=False`, and `open=False` on the listener — only the gateway's security group may reach `:8080` |
 | Inference task | private subnet | no. Only the internal ALB's security group may reach `:8080` |
+| ElastiCache Valkey | private subnet | no. Only the gateway's security group may reach `:6379` |
 
-The synthesized template has exactly **three** security-group ingress rules,
+The synthesized template has exactly **four** security-group ingress rules,
 and every one of them names another security group rather than a CIDR:
 
 ```
 GatewaySg      :8000  <- PublicAlb SG      "Load balancer to target"
 InternalAlbSg  :8080  <- GatewaySg         "Gateway to internal ALB"
 InferenceSg    :8080  <- InternalAlb SG    "Load balancer to target"
+CacheSg        :6379  <- GatewaySg         "Gateway to ElastiCache"
 ```
 
 A chain, not a mesh: each tier accepts traffic only from the one in front of

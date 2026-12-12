@@ -10,7 +10,7 @@ Then it applies Little's Law to your own numbers:
   max_sustainable_rate = slots / avg_seconds_per_request
 
 Usage:
-  python3 scripts/measure_throughput.py --url http://$ALB_DNS --slots 4
+  python3 scripts/measure_throughput.py --url http://$ALB_DNS --slots 8
 """
 import argparse
 import asyncio
@@ -68,7 +68,9 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     default_url = "http://" + os.environ["ALB_DNS"] if os.environ.get("ALB_DNS") else "http://localhost:8000"
     parser.add_argument("--url", default=default_url)
-    parser.add_argument("--slots", type=int, required=True, help="the inference_slots value you deployed")
+    parser.add_argument("--slots", type=int, required=True,
+                    help="the max_num_seqs value you deployed (8 on the GPU stack); "
+                         "must match the engine's --max-num-seqs, or --parallel for llama.cpp")
     parser.add_argument("--max-tokens", type=int, default=200)
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()

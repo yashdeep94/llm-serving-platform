@@ -52,7 +52,7 @@ Everything else here follows from that.
 
 - AWS CDK for the whole stack
 - CloudWatch metrics through Embedded Metric Format
-- 166 checks that run with no GPU, no Redis server and no Docker
+- 236 checks that run with no GPU, no Redis server and no Docker
 
 ---
 

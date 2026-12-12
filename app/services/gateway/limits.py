@@ -95,9 +95,20 @@ except ImportError:  # pragma: no cover
 REDIS_URL = os.environ.get("REDIS_URL", "")
 
 # Anonymous (unauthenticated) callers, bucketed by source IP.
-# 300 tok/s is 3x what the published collapse test demands (30 requests x 200
-# max_tokens over 60 s = 100 tok/s), so CAPACITY binds before the limiter does
-# and the load test measures the GPU rather than this file.
+# CORRECTED 2026-12-12: the old note here said 300 tok/s is "3x what the
+# published collapse test demands (30 requests x 200 max_tokens over 60 s =
+# 100 tok/s)". That collapse test was retired. The current one is 150 arrivals
+# over 60 s (load-test/load-test.yml), and the charge is prompt + max_tokens
+# (pipeline.py), so ~213 tokens x 150 / 60 s = ~533 tok/s offered. The refill
+# is 0.56x that, not 3x.
+#
+# CAPACITY still binds before the limiter, but by a different mechanism, and it
+# is worth stating the real one: a shed request is charged at stage 3 and fully
+# REFUNDED when stage 5 rejects it (RateLimit.release -> refund), so its net
+# cost is zero. Once admission saturates at ~23 s the bucket refills while the
+# system sheds, and the 10,000 burst absorbs the drain before that point
+# (~233 tok/s of admitted work x ~23 s = ~5.4k of 10k). So the load test still
+# measures the GPU rather than this file.
 #
 # BURST HAS A FLOOR, and it is not a matter of taste: it must be at least the
 # cost of ONE maximal request. A bucket smaller than that is not a budget, it

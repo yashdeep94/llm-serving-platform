@@ -210,7 +210,10 @@ aws ecs describe-services --cluster $CLUSTER --services $INFERENCE_SERVICE \
 The fetcher logs a `download_seconds` line when the sync finishes:
 
 ```bash
-aws logs tail /aws/ecs/LlmServingStack-InferenceLogs --follow --since 15m
+INF_LOG_GROUP=$(aws logs describe-log-groups \
+  --log-group-name-prefix LlmServingStack-InferenceLogs \
+  --query 'logGroups[0].logGroupName' --output text)
+aws logs tail "$INF_LOG_GROUP" --follow --since 15m
 ```
 
 ---
@@ -225,16 +228,18 @@ curl -s $BASE_URL/debug/slots | python3 -m json.tool
 
 `/debug/config` is the one that matters. Check:
 
-- `redis` is **connected**. If it is not, every limit is a no-op and the
-  Artillery run proves nothing.
+- `redis_backed` is **true** and `redis_degraded` is **false**. If Redis is
+  not reachable, every limit is a no-op and the Artillery run proves nothing.
 - `max_num_seqs` is **8** and matches what the engine was given.
-- `artifact_bucket` and `artifact_table` are **set**.
+- `artifacts_durable` is **true**. The backing stores are reported separately
+  as `artifact_blob_store` and `artifact_meta_store`; on AWS both should name
+  the S3/DynamoDB backends rather than the in-memory fallbacks.
 
 Then a real request:
 
 ```bash
-curl -s $BASE_URL/v1/chat/completions -H 'content-type: application/json' \
-  -d '{"model":"qwen3-14b-awq","messages":[{"role":"user","content":"say hello"}],"stream":false}' \
+curl -s $BASE_URL/v1/chat -H 'content-type: application/json' \
+  -d '{"messages":[{"role":"user","content":"say hello"}],"stream":false,"max_tokens":64}' \
   | python3 -m json.tool
 ```
 

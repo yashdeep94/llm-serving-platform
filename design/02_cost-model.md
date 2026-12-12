@@ -112,6 +112,19 @@ Assumptions: CPU 4 vCPU / 2B Q4 ≈ **11.2 tok/s** aggregate across 4 shared slo
 
 > ### Finding 3 — **GPU is ~44x cheaper per token**, despite 4x the hourly rate.
 
+> ### ❌ Correction, 2026-12-12 — the 2,000 tok/s this rests on is not what an L4 delivers
+>
+> Every figure in this section assumes **~2,000 tok/s** for a 2B model on a g6.xlarge. The model we
+> are actually presenting is **Qwen3-14B-AWQ**, and §8 of `design/13_final-design.md` puts its
+> aggregate at **~166 tok/s at 8-way** — about 12× lower.
+>
+> Recomputed on that basis: $0.95/hr ÷ (166 × 3600) = **~$1.59 per 1M output tokens**, against
+> $0.35/hr ÷ (31 × 3600) = **~$3.14** for the CPU baseline. **The honest ratio is ~2×, not 44×.**
+>
+> **Do not quote 44× in the presentation.** The qualitative findings here — that utilisation
+> cancels in the per-token ratio, and that the real difference is granularity rather than
+> efficiency — survive the correction. The multiplier does not.
+
 **Break-even ≈ 45 sustained output tokens/sec:**
 
 | Sustained load | CPU | GPU | Winner |
