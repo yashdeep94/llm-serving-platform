@@ -54,6 +54,7 @@ budget, drained the caller's bucket, and returned a 429 that explained the
 wrong problem -- and because a rejected charge never reached the refund path,
 one malformed request locked a client out for ten minutes.
 """
+import time
 from typing import Awaitable, Callable, List, Optional
 
 from fastapi.responses import JSONResponse
@@ -66,11 +67,20 @@ class Context:
     this is probably doing something that belongs in a handler."""
 
     __slots__ = ("req", "request", "identity", "authenticated", "lease",
-                 "reserved", "input_charged", "context_allowance", "inflight")
+                 "reserved", "input_charged", "context_allowance", "inflight",
+                 "arrived")
 
     def __init__(self, req, request, context_allowance: int = 0):
         self.req = req
         self.request = request
+        # When the request reached the chain, which is the only honest start
+        # for a latency metric. TotalMs used to be measured from AFTER
+        # PIPELINE.run returned, so everything this chain does -- five Redis
+        # round trips for the bucket and the lease, plus the input safety
+        # scan -- was invisible to the number the dashboard plots. A degraded
+        # Valkey would have slowed every request while the latency metric
+        # stayed flat, which is precisely when it most needs to move.
+        self.arrived = time.time()
         # Tokens of retrieved material this request is allowed to bolt on
         # later. The /v1/agent path assembles search results and attachments
         # AFTER the cheap checks have run, so the budget has to be claimed up

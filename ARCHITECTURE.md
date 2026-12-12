@@ -263,6 +263,11 @@ column that actually matters, which is what happens when the key goes away.
 | `auth:dev:secret` | string, claimed with `SETNX` | **none** | **Every signed-in user is silently signed out.** The next task to start mints a fresh secret, every outstanding JWT fails to verify, and an unverifiable token is treated as anonymous *by design* — so nothing logs an error. |
 | `events:usage` | stream, read by the worker's consumer group | none | Analytics rows are lost. Nobody waiting on a request finds out, which is the intended trade. |
 
+Conversations are not in that table at all, and that is the point of them:
+they live in the browser, and for a signed-in caller on a deployment with a
+table, in DynamoDB under `CHAT#<id>` beside the artifacts. Losing Valkey
+costs a user nothing of their chat history either way.
+
 Two things worth saying out loud from that last column. **Only two of the
 seven are cache** in the sense that losing them is free. And **the one with no
 TTL and the worst failure — `auth:dev:secret` — lives in a store whose own
@@ -405,6 +410,7 @@ app/
     artifacts.py      file generation — the gate, the parsers, the builders
     artifact_store.py where the BYTES go — Valkey or S3
     meta_store.py     where the INDEX goes — Valkey or DynamoDB
+    chat_store.py     conversations, for signed-in callers only
     tools.py          web search, the search router, upload text extraction
     auth.py           dev and Cognito token verification
     analytics.py      usage events — Noop / Log / Stream sinks
@@ -418,7 +424,7 @@ app/
   services/worker/    Redis Streams consumer group → partitioned lake
   ui/src/
     components/       Chat, Composer, Answer, Diagram, ArtifactPanel, Ops
-    lib/              SSE client, session storage, auth, types
+    lib/              SSE client, session storage, chat sync, auth, types
   cdk/                the AWS stack
   tests/              one file, no GPU and no Redis server needed
   dev/                mock engine, and provision.py for the LocalStack bucket
@@ -446,12 +452,12 @@ These are load-bearing, not decoration:
 - **Strategy** — artifact builders, search providers, safety scanners, token
   verifiers, the analytics sinks (`NoopSink`, `LogSink`, `StreamSink`), and
   the two artifact stores (`ValkeyBlobStore`/`S3BlobStore`,
-  `DynamoMetaStore`). Each is swapped by configuration.
+  `DynamoMetaStore`) and the chat store. Each is swapped by configuration.
 - **Simple Factory** — `artifacts.make_builder`, `tools.make_search_provider`,
   `auth.make_verifier`, `main.make_safety_filter`, `main.make_rate_limiter`,
   `analytics.make_sink`, `remote_builder.make_builder_client`,
   `remote_limits.make_limiter`, `artifact_store.make_blob_store`,
-  `meta_store.make_meta_store`.
+  `meta_store.make_meta_store`, `chat_store.make_chat_store`.
   These are parameterized factory *functions*, not GoF Factory Method: each
   resolves a config string to one of a closed set of products. The distinction
   is deliberate. The product set here is fixed and chosen at startup, so a
@@ -464,11 +470,25 @@ These are load-bearing, not decoration:
   `OutputScan` whose concrete class the subclass chose. The motivation is
   performance rather than style — see the quadratic-to-linear argument above
   `OutputScan` — which is why the polymorphism earns its keep.
-- **Bulkhead** — `UPLOAD_SLOTS = asyncio.Semaphore(4)`, acquired around upload
-  parsing. Bounded concurrency isolating CPU-bound document parsing from the
-  SSE streams, with a measurement behind it: a 51 KB `.docx` took `/health`
-  p50 from 3.6 ms idle to 196 ms. The admission lease is the same pattern one
-  level up, at the GPU.
+- **Bulkhead** — three of them, at three different resources.
+  `UPLOAD_SLOTS = asyncio.Semaphore(4)` bounds CPU-bound document parsing
+  against the SSE streams, with a measurement behind it: a 51 KB `.docx` took
+  `/health` p50 from 3.6 ms idle to 196 ms. The admission lease is the same
+  pattern one level up, at the GPU. And web search has its **own httpx pool**
+  (20 connections, separate from inference's 200) — they shared one, which
+  made the inference pool reachable from the open internet: a slow search
+  provider would hold connections every `/v1/chat` then queued behind, for a
+  resource that has nothing to do with the GPU.
+- **Circuit Breaker** — `RemoteBuilder`, three consecutive failures then open
+  for 15 s, with one trial request after. It exists because a *stopped*
+  builder and a *hung* builder fail very differently and only the first was
+  cheap. Measured with `docker pause`, which is exactly a hung process:
+  requests 1–3 took **22.4 s each** (the 20 s timeout plus generation), then
+  the breaker tripped and requests 4–5 took **2.37 s** — the healthy time,
+  meaning the builder call cost nothing at all. After the window a single
+  trial request went through, succeeded, and closed the breaker. A stopped
+  builder, by contrast, refuses the connection in under a millisecond: 6.97 s
+  against 6.89 s healthy.
 - **Null Object** — `NoopSearch`, `NoopRateLimiter`, `NoopSafetyFilter`,
   `NoopVerifier` and `NoopSink`, so no caller needs a null check on the
   *operation*:
@@ -478,7 +498,12 @@ These are load-bearing, not decoration:
   spend a sequence slot on the search router. Capability advertisement is not
   null-safety, and keeping them apart is the point.
 - **Protection Proxy** — `ops_allowed` in front of every `/debug` route.
-- **Remote Proxy** — `RemoteBuilder` and `RemoteLimiter`. Each stands in for a
+- **Remote Proxy** — `RemoteBuilder` and `RemoteLimiter`. Both modules used to
+  call themselves Strategy in their own docstrings while this file called them
+  Remote Proxy; they now agree, and on this name. Strategy varies the
+  *algorithm* behind an interface, and nothing about the algorithm varies here
+  — it is the same Lua against the same Valkey, the same python-docx either
+  side of the hop. What varies is the address. Each stands in for a
   local object, duck-typing the interface the caller already used, so
   `collect_artifacts` is one `if` away from either shape and the bake-off could
   swap architectures with an environment variable instead of a rewrite. This

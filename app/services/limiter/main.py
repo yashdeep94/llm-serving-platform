@@ -112,6 +112,15 @@ async def acquire():
     return {"granted": granted, "lease_id": lease_id, "inflight": inflight}
 
 
+@app.post("/renew")
+async def renew(body: ReleaseBody):
+    """Heartbeat for a lease held by a stream that is still generating.
+
+    Same body as /release, deliberately: both identify a lease and nothing
+    else, and a second model would be two things to keep in step."""
+    return {"renewed": await limiter.renew(body.lease_id or None)}
+
+
 @app.post("/release")
 async def release(body: ReleaseBody):
     await limiter.release(body.lease_id or None)

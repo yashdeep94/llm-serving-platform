@@ -471,6 +471,19 @@ PIPELINE = pipe.Pipeline([
 ])
 safety: SafetyFilter = make_safety_filter(SAFETY_MODE)
 client: Optional[httpx.AsyncClient] = None
+# Bulkhead. Web search gets its OWN connection pool, deliberately small.
+#
+# Both used to share `client`, which made the inference pool reachable from
+# the open internet: a search provider that got slow would hold connections
+# from the same 200 while every /v1/chat request queued behind them for a
+# resource that has nothing to do with the GPU. Two pools means a search
+# outage degrades search and nothing else -- the same argument as
+# UPLOAD_SLOTS, one level out.
+#
+# 20 is above the concurrency the agent path can actually generate (one
+# search per request, bounded by max_inflight) and far below anything that
+# could starve the host of sockets.
+search_client: Optional[httpx.AsyncClient] = None
 
 
 # ----------------------------------------------------------------------------
@@ -546,6 +559,15 @@ async def lifespan(app: FastAPI):
     client = httpx.AsyncClient(
         limits=httpx.Limits(max_connections=200, max_keepalive_connections=50)
     )
+    global search_client
+    search_client = httpx.AsyncClient(
+        limits=httpx.Limits(max_connections=20, max_keepalive_connections=5),
+        # A hard ceiling on the whole exchange, not just the connect. The
+        # search runs BEFORE admission on the agent path, so a provider that
+        # hangs holds a request outside the chain where nothing is counting
+        # it -- the one place in this service with no other bound on it.
+        timeout=httpx.Timeout(tools.SEARCH_TIMEOUT_S, connect=3.0),
+    )
     global verifier
     try:
         # The secret is resolved BEFORE the verifier is built, because every
@@ -617,6 +639,7 @@ async def lifespan(app: FastAPI):
     if builder_client is not None:
         await builder_client.close()
     await client.aclose()
+    await search_client.aclose()
     await limiter.close()
 
 
@@ -817,6 +840,9 @@ def finish_metrics(stats: dict, status: int):
     stats["finished"] = True
     total_ms = (time.time() - stats["start"]) * 1000
     stats["total_ms"] = round(total_ms, 1)
+    # ttft_ms is measured from the same origin, so this subtraction still
+    # isolates the decode phase -- admission time is inside TTFT, where it
+    # belongs, rather than being charged to the model's token rate.
     gen_s = max((total_ms - (stats["ttft_ms"] or 0)) / 1000, 0.001)
     tps = stats["output_tokens"] / gen_s if stats["output_tokens"] else 0.0
     stats["tokens_per_second"] = round(tps, 2)
@@ -928,6 +954,18 @@ async def chat(req: ChatRequest, request: Request):
         finish_metrics(stats, status)
         answer = "".join(parts)
         visible, _ = artifactmod.extract(answer)
+        # Give the GPU slot back BEFORE building the document, matching what
+        # the streaming path already does in its own finally.
+        #
+        # The generation is over by this line -- finish_metrics has run and
+        # output_tokens is final -- but assembling a .docx or a .zip is
+        # hundreds of milliseconds of CPU, and holding an admission lease
+        # across it means the slot stands for a request that is no longer
+        # using the GPU at all. Under load that is capacity promised to
+        # nobody: a shed reply for someone who could have been served. The
+        # finally below still runs, and settle() is idempotent, so this is
+        # purely about WHEN the slot comes back.
+        await settle(stats)
         files, degraded = await collect_artifacts(
             stats["artifact_owner"], answer, stats["wants_file"],
             [m.model_dump() for m in req.messages])
@@ -948,7 +986,10 @@ async def chat(req: ChatRequest, request: Request):
 
 def new_stats(req: "ChatRequest", ctx: "pipe.Context") -> dict:
     return {
-        "start": time.time(),
+        # The moment the request reached the admission chain, not the moment
+        # it cleared it. See Context.arrived -- the chain's own cost used to
+        # fall outside every latency number this service reports.
+        "start": ctx.arrived,
         "ttft_ms": None,
         "output_tokens": 0,
         "thinking_tokens": 0,
@@ -1037,14 +1078,33 @@ def sse(obj: dict) -> str:
     return "data: {}\n\n".format(json.dumps(obj))
 
 
+# How often a live stream pushes its admission lease forward. A third of the
+# TTL, so two consecutive heartbeats can be lost -- to a Valkey blip or an
+# event loop stalled by a document parse -- before a request that is still
+# generating loses its slot.
+LEASE_HEARTBEAT_S = max(limiter.lease_ttl_s / 3.0, 5.0)
+
+
 async def stream_events(req: ChatRequest, stats: dict):
     status = 200
     # Holds back file blocks so the document does not scroll past as markdown
     # before the download appears.
     splitter = artifactmod.StreamSplitter(greedy=stats["wants_file"])
     announced = False
+    # Lease heartbeat. The lease TTL bounds the gap between CHUNKS, but a long
+    # answer legitimately outlives it -- see Limiter.renew. Driven from here,
+    # off the token loop, rather than from a background task: a renewal must
+    # mean "this stream is still producing", and a task that renews on its own
+    # schedule would keep renewing a stream that had already wedged.
+    next_beat = time.monotonic() + LEASE_HEARTBEAT_S
     try:
         async for kind, value in generate(req, stats):
+            now = time.monotonic()
+            if now >= next_beat:
+                next_beat = now + LEASE_HEARTBEAT_S
+                ctx = stats.get("ctx")
+                if ctx is not None and getattr(ctx, "lease", None):
+                    await limiter.renew(ctx.lease)
             if kind == "delta":
                 visible = splitter.feed(value)
                 if splitter.saw_any and not announced:
@@ -1968,7 +2028,8 @@ async def agent(req: AgentRequest, request: Request):
                 yield sse({"type": "status", "stage": "searching",
                            "query": search_query})
                 try:
-                    results = await search_provider.search(client, search_query)
+                    results = await search_provider.search(
+                        search_client, search_query)
                 except Exception as exc:
                     # A failed search must not fail the turn. Answering from
                     # the model alone is a worse answer, not a broken one.
@@ -2219,6 +2280,12 @@ async def debug_config(request: Request):
             and metadata_store.durable),
         "chat_store": (conversation_store.name
                        if conversation_store is not None else "browser"),
+        # The builder breaker, so "no files came back" has an answer that is
+        # not a guess. `open` true means the gateway is deliberately not
+        # calling the builder; `short_circuited` is how many requests that
+        # has already saved from a 20 s wait.
+        "builder": (builder_client.state()
+                    if builder_client is not None else {"inprocess": True}),
     }
 
 

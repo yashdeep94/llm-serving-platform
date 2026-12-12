@@ -1,9 +1,13 @@
 """Document building, reached over HTTP instead of in process.
 
-STRATEGY, exactly as remote_limits.py does for the limiter -- and this time
-the measurements argue FOR using it. Setting BUILDER_URL moves CPU-heavy
+REMOTE PROXY, exactly as remote_limits.py is for the limiter -- and this
+time the measurements argue FOR using it. Setting BUILDER_URL moves CPU-heavy
 document assembly out of the gateway; leaving it unset keeps the monolith.
 One environment variable, so the two shapes stay comparable.
+
+The name matters here for the same reason it does there: the document
+assembly is identical code either side of the hop, so nothing about the
+ALGORITHM varies. What varies is the address. See remote_limits.py.
 
 FAILING CLOSED, NOT OPEN -- AND WHY THAT IS THE OPPOSITE OF THE LIMITER
 -----------------------------------------------------------------------
@@ -20,9 +24,30 @@ invisible to everyone and costs the system its capacity.
 The answer itself is never lost either way. Building happens after the model
 has finished, so a builder outage degrades one feature rather than the
 product.
+
+CIRCUIT BREAKER
+---------------
+A builder that is STOPPED and one that is HUNG fail very differently, and
+only the first was cheap. A stopped container refuses the connection in
+under a millisecond -- measured at 6.97 s versus 6.89 s for a healthy
+request, which is to say free. A hung one holds the full 20 s timeout, and
+it does that for every request, so one wedged builder turns a degraded
+feature into a 20 s wait on every answer that mentions a file.
+
+So failures are counted, and after FAILURE_THRESHOLD in a row the breaker
+opens and calls return None immediately for OPEN_FOR_S. One trial request
+is let through after that (half-open); if it succeeds the breaker closes.
+
+The choice of state is worth stating: the breaker is PER PROCESS, in memory,
+not shared through Valkey. Shared state would trip faster across the fleet,
+but it would also make document building depend on the store whose outage
+the limiter already has to survive -- and the failure it protects against is
+a local one, since each gateway task holds its own connection pool to the
+builder. A per-task breaker is the smaller coupling.
 """
 import base64
 import os
+import time
 from typing import List, Optional
 
 import httpx
@@ -35,8 +60,19 @@ class RemoteBuilder:
 
     name = "remote"
 
+    # Three, not one: a single timeout is a blip, and opening on it would
+    # drop files for a builder that is merely busy.
+    FAILURE_THRESHOLD = 3
+    OPEN_FOR_S = 15.0
+
     def __init__(self, base_url: str, timeout_s: float = 20.0):
         self.base_url = base_url.rstrip("/")
+        self._failures = 0
+        self._open_until = 0.0
+        # Counters, so an operator can tell "the builder is down" from "the
+        # model produced no files" without reading the stream of log lines.
+        self.trips = 0
+        self.short_circuited = 0
         # Generous relative to the limiter's 2 s: this is 40 ms of python-docx
         # per file plus a zip, and a timeout tuned for a token-bucket read
         # would turn every large document into a failure.
@@ -53,16 +89,22 @@ class RemoteBuilder:
         from the builder being down, or an outage would be logged as the model
         having produced nothing.
         """
+        if self._blocked():
+            self.short_circuited += 1
+            return None
         try:
             resp = await self._client.post(
                 "/build", json={"specs": specs, "bundle": True},
                 headers=tracing.headers(),
             )
             if resp.status_code != 200:
+                self._failed()
                 return None
             payload = resp.json()
         except Exception:
+            self._failed()
             return None
+        self._succeeded()
 
         records = []
         for item in payload.get("records", []):
@@ -74,6 +116,34 @@ class RemoteBuilder:
                     continue
             records.append(record)
         return records
+
+    # -- breaker -----------------------------------------------------------
+    def _blocked(self) -> bool:
+        """True while the breaker is open.
+
+        Reading the clock here rather than on a timer is what makes the
+        half-open state free: the first call after OPEN_FOR_S has elapsed
+        simply finds the window expired and goes through. If it fails, the
+        count is already at the threshold and the window reopens."""
+        return time.monotonic() < self._open_until
+
+    def _failed(self) -> None:
+        self._failures += 1
+        if self._failures >= self.FAILURE_THRESHOLD:
+            if not self._blocked():
+                self.trips += 1
+            self._open_until = time.monotonic() + self.OPEN_FOR_S
+
+    def _succeeded(self) -> None:
+        # Reset the count, not just the window. Leaving it at the threshold
+        # would make the next single failure re-open immediately, so one
+        # unlucky request after a recovery would undo the recovery.
+        self._failures = 0
+        self._open_until = 0.0
+
+    def state(self) -> dict:
+        return {"open": self._blocked(), "failures": self._failures,
+                "trips": self.trips, "short_circuited": self.short_circuited}
 
     async def close(self) -> None:
         await self._client.aclose()

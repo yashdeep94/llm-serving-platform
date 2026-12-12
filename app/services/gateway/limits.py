@@ -443,6 +443,50 @@ class Limiter:
             return False, None, int(inflight)
         return True, lease_id, int(inflight)
 
+    async def renew(self, lease_id: Optional[str]) -> bool:
+        """Push a live lease's expiry forward. True if it was still ours.
+
+        WHY THIS HAS TO EXIST. The TTL is INFERENCE_READ_TIMEOUT_S + 30 = 90 s,
+        and that number answers the wrong question. The read timeout bounds
+        the gap BETWEEN chunks, not the length of the answer -- so a 2048
+        token response at 10-35 tok/s legitimately runs 60-205 s while every
+        individual read completes in milliseconds. Past 90 s the sweep in
+        ACQUIRE_LUA drops the lease, the slot is handed to somebody else, and
+        the GPU is over-admitted by exactly the number of long answers in
+        flight. `expired_leases` was counting this; nothing was preventing it.
+
+        Raising the TTL instead would be the wrong fix in the other
+        direction: the TTL is also what reclaims capacity from a gateway that
+        CRASHED, and a 300 s TTL means five minutes of phantom occupancy
+        after every crash. A heartbeat keeps the short reclaim window and
+        still lets an honest long answer finish.
+
+        XX so a swept lease is never resurrected -- coming back would put the
+        set over max_inflight, which is the exact thing it exists to bound.
+        GT so a late heartbeat racing a fresh one cannot move the expiry
+        BACKWARDS.
+        """
+        if lease_id is None or self.redis is None or not ADMISSION_ENABLED:
+            return False
+        try:
+            changed = await self.redis.zadd(
+                "admit:inflight",
+                {lease_id: time.time() + self.lease_ttl_s},
+                xx=True, gt=True, ch=True)
+        except Exception:
+            self._degrade("redis")
+            return False
+        self._recovered()
+        if not changed:
+            # Already swept. Deliberately NOT re-added: the slot belongs to
+            # whoever acquired it after the sweep, and this request is now
+            # running outside admission control. Loud, because that is the
+            # state the counter was invented to make visible.
+            self.expired_leases += 1
+            _emit({"event": "lease_lost_midstream", "lease": lease_id})
+            return False
+        return True
+
     async def release(self, lease_id: Optional[str]) -> None:
         if lease_id is None or self.redis is None:
             return

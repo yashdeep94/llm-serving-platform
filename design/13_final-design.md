@@ -18,7 +18,7 @@ Supersedes the open questions in `04_decisions.md` §3 and the CPU framing in `r
 | **Gateway** | **Fargate, FastAPI**, min 2 tasks | Cheap, already built, keeps the graded request contract intact. |
 | **Shared state** | **Redis / Valkey** — limiter + admission counters | **Required for correctness** once the gateway scales past one task (§4) |
 | **Admission threshold** | **queue depth 30** — derived so `queued_wait < 60 s` | Converts the ALB's **504** into our **429**. The thesis as arithmetic (§4) |
-| **Anonymous limit** | **300 tok/s refill, **8,000** burst** | 3× the collapse test, so **capacity binds before the limiter** (§11.2a) |
+| **Anonymous limit** | **300 tok/s refill, **10,000** burst** | 3× the collapse test, so **capacity binds before the limiter** (§11.2a) |
 | **Network** | Private subnets, NAT, **+ free S3 Gateway Endpoint** | The endpoint removes ~$0.82/cold-start in NAT data charges (§13) |
 | **Scaling** | **Two independent policies**, different signals | The 8× asymmetry between tiers *is* the thesis (§4) |
 | **Inference HA** | ⛔ **single instance by decision** — ASG spans 2 AZs *(free)*, `desired = 1` | 2× g6.xlarge doubles the largest line item to protect a 30-min demo (§11.4) |
@@ -145,30 +145,54 @@ sequenceDiagram
     participant E as EventBridge
 
     C->>G: POST /v1/chat
-    G->>R: token bucket — tokens, not requests
+    Note over G: ① clamp max_tokens to the output budget
+    Note over G: ② input budget — reject an oversized prompt
+    G->>R: ③ token bucket — tokens, not requests
     alt over budget
         G-->>C: 429 + Retry-After
     end
-    G->>R: in-flight count vs admission threshold
-    alt queue above threshold
+    Note over G: ④ safety filter — input
+    G->>R: ⑤ admission lease, scored by expiry
+    alt no capacity
         G-->>C: 429 — shed, do not queue unbounded
     end
-    Note over G: clamp max_tokens to the output budget
-    Note over G: safety filter — input
     G->>V: POST /v1/chat/completions (stream=true ALWAYS)
     V-->>G: token deltas
     Note over G: safety filter — output, as text accumulates
+    loop every lease_ttl / 3 while generating
+        G->>R: renew the lease
+    end
     alt client asked stream:true
         G-->>C: SSE delta … done
     else client asked stream:false
         G-->>C: single buffered JSON
     end
-    G->>R: decrement in-flight (with TTL — see §4)
+    G->>R: release the lease, refund unused tokens
     G->>E: fire and forget — usage, audit
 ```
 
 > **The upstream call is always streamed**, even for buffered clients. That is what makes TTFT
 > observable for Artillery's `stream: false` runs. Inherited from the class stack — keep it.
+
+> **⚠️ This diagram used to draw a different order**, and the order it drew was the one the
+> implementation rejected: bucket first, then admission, then the output budget. The test suite
+> caught why. With the bucket ahead of the output clamp, a single request with
+> `max_tokens=99999` reserved — and drained — a caller's entire budget before anything had
+> capped it, locking them out on one request. The clamp has to run first so the bucket is
+> charged a number the system would actually honour.
+>
+> **The one exception to cheapest-first is deliberate.** Input safety (④) is a scan over the
+> prompt and is more expensive than the bucket read ahead of it, yet it sits behind the bucket
+> on purpose: the bucket bounds how much work every stage behind it can be asked to do. The
+> cost of that choice is equally plain — probing the safety filter is free to a prober until
+> their bucket empties.
+
+> **Why the lease is renewed rather than given a longer TTL.** The TTL doubles as the mechanism
+> that reclaims capacity from a gateway that *crashed*, so a TTL long enough for the slowest
+> honest answer (205 s measured) would mean minutes of phantom occupancy after every crash. A
+> heartbeat at a third of the TTL keeps the short reclaim window and still lets a long answer
+> finish. A renewal is `ZADD … XX GT`: a swept lease is never resurrected, because coming back
+> would put the set over `max_inflight`.
 
 ---
 
@@ -538,7 +562,7 @@ nothing about our admission control.
 |---|---|---|---|
 | **Collapse** (≈3× capacity) | `duration 60`, `arrivalCount 30` → 0.5/s | **`duration 60`, `arrivalCount 150`** | **2.5 req/s** |
 | **Containment** (≈50% capacity) | `duration 240`, `arrivalCount 12` → 0.05/s | **`duration 240`, `arrivalCount 96`** | **0.4 req/s** |
-| **Anonymous rate limit** | — | **300 tok/s refill, **8,000** burst** | §11.2a |
+| **Anonymous rate limit** | — | **300 tok/s refill, **10,000** burst** | §11.2a |
 
 ⚠️ **Derived from the unmeasured 0.83 req/s.** Re-derive from `measure_throughput.py` on the
 deployment actually presented — the method survives, the numbers will not.
@@ -941,11 +965,28 @@ inference, same Redis.
 | Knob | Value | Why |
 |---|---|---|
 | `anon_refill_tps` | **300 tokens/s** | 3× the collapse test's 100 tok/s — **capacity binds first, not the limiter** |
-| `anon_burst_tokens` | **6,000** | the entire collapse test fits in one burst |
+| `anon_burst_tokens` | **10,000** | the entire collapse test fits in one burst, AND one maximal request fits — see the floor below |
 | charge | **reserve `max_tokens` on admission, refund `max_tokens − actual` on completion** | a request must not be free until it finishes, or the bucket is trivially evaded |
 
 > **Both are `-c` knobs** (`anon_refill_tps`, `anon_burst_tokens`), so the limiter can be tightened
 > for a *second* demo run that shows it firing — without touching the graded run.
+
+> **⚠️ 6,000 was wrong, and the gateway now refuses to start on it.** Sizing the bucket against
+> the *load test* answers only half the question. The other half is that a bucket smaller than
+> **one maximal request** makes that request permanently unserveable: the chain reserves
+> `MAX_INPUT_TOKENS + MAX_CONTEXT_TOKENS + MAX_OUTPUT_TOKENS` up front, so a request needing
+> more than the whole bucket is refused on an empty bucket and refused again on a full one,
+> while `/v1/quota` cheerfully reports the full balance. No log line, no retry that can ever
+> succeed.
+>
+> That is not theoretical — it was measured. With the burst at 8,000 the agent path returned
+> `413 requested 8064 capacity 8000` at a 16,200-character prompt while `/v1/chat` returned 200
+> for the same input and the quota meter read full. The floor today is **9,644**, so the knob is
+> **10,000**.
+>
+> `limits.check_burst_floor` is now an assertion at startup rather than a warning. A gateway
+> that will not boot is the cheaper of the two failures to diagnose, and it caught the stale
+> `docker-compose.yml` default within a minute of being written.
 
 **The fix, which is also a better demo:** size the anonymous bucket so that **admission control
 binds before the rate limiter** at the arrival rates we publish — then **tell the TA both numbers.**

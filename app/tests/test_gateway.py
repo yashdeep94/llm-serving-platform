@@ -808,6 +808,131 @@ async def run():
         main.conversation_store = saved_store
         main.verifier = saved_verifier
 
+    # ------------------------------------------------------------------
+    print("\n=== 25. a long answer keeps its slot; a crashed one does not ===")
+    # The lease TTL is INFERENCE_READ_TIMEOUT_S + 30, which bounds the gap
+    # between CHUNKS, not the length of an answer. A 2048-token response at
+    # 10-35 tok/s runs 60-205 s with every read fast, so it outlived its own
+    # lease and the GPU was over-admitted by exactly the number of long
+    # answers in flight. `expired_leases` counted it; nothing stopped it.
+    await fr.flushall()
+    short = limits.Limiter.__new__(limits.Limiter)
+    short.redis = fr
+    short.max_inflight = 1
+    short.lease_ttl_s = 1.0
+    short.degraded = False
+    short.degraded_ops = 0
+    short.expired_leases = 0
+    short.last_degraded_at = 0.0
+    short._last_degrade_log = 0.0
+    short._acquire = fr.register_script(limits.ACQUIRE_LUA)
+
+    granted, lease, _ = await short.acquire()
+    check("a lease is granted", granted and lease)
+    check("renewing a live lease reports success", await short.renew(lease))
+    # With max_inflight 1, a second caller is refused while the lease lives.
+    granted2, _, _ = await short.acquire()
+    check("the slot is genuinely held", not granted2)
+
+    # Let it age past the TTL WITHOUT renewing, then let another caller in --
+    # that acquire runs the sweep. The original is now running unadmitted.
+    await asyncio.sleep(1.2)
+    granted3, lease3, _ = await short.acquire()
+    check("an un-renewed lease is swept and the slot reused", granted3)
+    before = short.expired_leases
+    check("renewing a swept lease FAILS rather than resurrecting it",
+          not await short.renew(lease))
+    check("and it is counted, because the request is now unadmitted",
+          short.expired_leases == before + 1)
+    check("the swept lease was not added back",
+          await fr.zcard("admit:inflight") == 1)
+
+    # The fix: a renewal before the TTL keeps the slot indefinitely.
+    for _ in range(3):
+        await asyncio.sleep(0.5)
+        await short.renew(lease3)
+    granted4, _, _ = await short.acquire()
+    check("a heartbeat keeps a long answer's slot across 1.5 s of a 1 s TTL",
+          not granted4)
+
+    # ------------------------------------------------------------------
+    print("\n=== 26. the builder breaker ===")
+    # A STOPPED builder refuses the connection in under a millisecond --
+    # measured at 6.97 s vs 6.89 s for a healthy request, which is free. A
+    # HUNG one costs the full 20 s timeout on EVERY request. The breaker is
+    # for the second case.
+    import remote_builder as RB
+    rb = RB.RemoteBuilder("http://nowhere.invalid:9")
+    rb.FAILURE_THRESHOLD = 3
+    rb.OPEN_FOR_S = 0.4
+
+    async def _hang(*a, **k):
+        raise httpx.ReadTimeout("hung")
+
+    rb._client.post = _hang
+    for i in range(rb.FAILURE_THRESHOLD):
+        check("failure %d returns None, not an exception" % (i + 1),
+              await rb.build_all([{"name": "a.txt"}]) is None)
+    check("the breaker tripped once", rb.state()["trips"] == 1)
+    check("the breaker is open", rb.state()["open"])
+
+    calls = {"n": 0}
+
+    async def _count(*a, **k):
+        calls["n"] += 1
+        raise httpx.ReadTimeout("hung")
+
+    rb._client.post = _count
+    await rb.build_all([{"name": "a.txt"}])
+    check("while open, the builder is not called at all", calls["n"] == 0)
+    check("and that is counted", rb.state()["short_circuited"] == 1)
+
+    # Half-open: after the window, one request goes through. Make it succeed.
+    await asyncio.sleep(0.5)
+
+    class _Resp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"records": [{"name": "a.txt", "mime": "text/plain",
+                                 "bytes": 1, "data_b64": "eA=="}]}
+
+    async def _ok(*a, **k):
+        calls["n"] += 1
+        return _Resp()
+
+    rb._client.post = _ok
+    out = await rb.build_all([{"name": "a.txt"}])
+    check("after the window one trial request is allowed", calls["n"] == 1)
+    check("and it returns records", out is not None and len(out) == 1)
+    check("a success resets the count, not just the window",
+          rb.state()["failures"] == 0 and not rb.state()["open"])
+    await rb.close()
+
+    # ------------------------------------------------------------------
+    print("\n=== 27. latency is measured from ARRIVAL, not after admission ===")
+    # TotalMs used to start after PIPELINE.run returned, so the chain's own
+    # cost -- five Redis round trips plus the input safety scan -- was
+    # invisible to the metric. A degraded Valkey would slow every request
+    # while the dashboard stayed flat, which is when it most needs to move.
+    import pipeline as pipe
+    from starlette.requests import Request as SRequest
+    scope = {"type": "http", "method": "POST", "path": "/v1/chat",
+             "headers": [(b"x-forwarded-for", b"1.2.3.4")],
+             "client": ("1.2.3.4", 1234), "query_string": b""}
+    c = pipe.Context(main.ChatRequest(
+        messages=[main.Message(role="user", content="hi")]), SRequest(scope))
+    check("the context stamps its arrival", c.arrived > 0)
+    admission_cost = 0.05
+    await asyncio.sleep(admission_cost)
+    st = main.new_stats(c.req, c)
+    check("stats start at arrival, not at the end of the chain",
+          st["start"] == c.arrived)
+    main.finish_metrics(st, 200)
+    check("so admission time is INSIDE the reported latency (%.0f ms)"
+          % st["total_ms"], st["total_ms"] >= admission_cost * 1000)
+
     await gw.aclose()
     await main.client.aclose()
 

@@ -1,6 +1,15 @@
 """The limiter, reached over HTTP instead of in process.
 
-STRATEGY, and the reason the bake-off is believable.
+REMOTE PROXY, and the reason the bake-off is believable.
+
+Named precisely, because this file used to say "Strategy" while
+ARCHITECTURE.md said "Remote Proxy" and both cannot be the headline. Strategy
+is about interchangeable ALGORITHMS behind one interface; what varies here is
+not the algorithm -- it is the same Lua against the same Valkey either way --
+but WHERE it runs. A stand-in object that presents the real one's interface
+and forwards across a process boundary is a Remote Proxy. The choice between
+the two is made by a Simple Factory (`make_limiter`), which is the piece that
+genuinely does resemble Strategy's selection step.
 
 `Limiter` and `RemoteLimiter` present the same surface -- charge, refund,
 peek, acquire, release, inflight, bump, counters, capacity, backed -- so
@@ -136,6 +145,18 @@ class RemoteLimiter:
         if not body["granted"]:
             return False, None, int(body["inflight"])
         return True, body.get("lease_id"), int(body["inflight"])
+
+    async def renew(self, lease_id: Optional[str]) -> bool:
+        """Mirrors Limiter.renew so the two shapes stay swappable.
+
+        Returns False on an unreachable limiter, which is the fail-OPEN
+        choice this whole class makes: the request keeps generating. The
+        in-process Limiter does the same, so the behaviour under a limiter
+        outage does not depend on which shape is deployed."""
+        if lease_id is None:
+            return False
+        body = await self._post("/renew", {"lease_id": lease_id})
+        return bool(body and body.get("renewed"))
 
     async def release(self, lease_id: Optional[str]) -> None:
         if lease_id is None:
