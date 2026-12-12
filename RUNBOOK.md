@@ -220,11 +220,40 @@ aws logs tail "$INF_LOG_GROUP" --follow --since 15m
 
 ## 7. Smoke test
 
+`/health` needs no credentials:
+
 ```bash
 curl -s $BASE_URL/health
-curl -s $BASE_URL/debug/config | python3 -m json.tool
-curl -s $BASE_URL/debug/slots | python3 -m json.tool
 ```
+
+**`/debug/*` does.** The stack now deploys `auth_mode=dev`, so `ops_allowed`
+no longer short-circuits and every `/debug` route answers **404** — not 403,
+which would confirm the console exists — to anyone who is not a listed
+operator. Deploy with your own address:
+
+```bash
+cdk deploy LlmServingStack -c ops_admins=you@example.com ...
+```
+
+then create that account once and keep the token for the session:
+
+```bash
+TOKEN=$(curl -s -X POST $BASE_URL/v1/auth/signup \
+  -H 'content-type: application/json' \
+  -d '{"email":"you@example.com","password":"<choose one>","name":"Your Name"}' \
+  | python3 -c "import json,sys; print(json.load(sys.stdin)['token'])")
+
+curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/config | python3 -m json.tool
+curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/slots  | python3 -m json.tool
+```
+
+Use `/v1/auth/login` instead of `/v1/auth/signup` on later runs. An email that
+is not in `ops_admins` gets a token that works for chat and still 404s on
+`/debug` — worth demonstrating if anyone asks whether the gate is real.
+
+> **The Artillery run needs none of this.** `resolve_identity` never rejects,
+> so an unauthenticated load test is simply anonymous, which is a supported
+> tier. Only `/debug` and the operations console are gated.
 
 `/debug/config` is the one that matters. Check:
 
@@ -235,7 +264,7 @@ curl -s $BASE_URL/debug/slots | python3 -m json.tool
   as `artifact_blob_store` and `artifact_meta_store`; on AWS both should name
   the S3/DynamoDB backends rather than the in-memory fallbacks.
 
-Then a real request:
+Then a real request — no credentials needed, the same way Artillery calls it:
 
 ```bash
 curl -s $BASE_URL/v1/chat -H 'content-type: application/json' \

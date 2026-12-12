@@ -176,6 +176,31 @@ DEFAULTS = {
     "inference_read_timeout_s": "60", # SPEC: max silence between upstream chunks
     "safety_mode": "off",             # SPEC: off | input | input_output
     "enable_thinking": "false",       # SPEC: Qwen3.5 thinking mode (Break bonus)
+    "auth_mode": "dev",               # SPEC: off | dev | cognito. CHANGED from
+                                      # unset, which meant the gateway fell to
+                                      # its own default of "off" -- and with
+                                      # AUTH_MODE=off, ops_allowed() short-
+                                      # circuits to True (main.py), so every
+                                      # /debug route and the operations
+                                      # console were reachable by anyone who
+                                      # had the ALB address. Occupancy and
+                                      # shed counts are operator data.
+                                      #
+                                      # "dev" is the Valkey-backed verifier:
+                                      # real sign-up, real tokens, real
+                                      # OPS_ADMINS gating. It needs REDIS_URL,
+                                      # which this stack sets.
+                                      #
+                                      # "cognito" works in the gateway
+                                      # (auth.py CognitoVerifier is complete)
+                                      # but THIS STACK PROVISIONS NO USER
+                                      # POOL, so setting it here would fail at
+                                      # startup. Provision one first.
+                                      #
+                                      # The graded load test is unaffected:
+                                      # resolve_identity never rejects, so an
+                                      # Artillery run with no credentials is
+                                      # anonymous, which is a supported tier.
     "ops_admins": "",                 # SPEC: emails that may open /debug and the
                                       # operations console. Empty = nobody, which
                                       # is the right default on a public ALB:
@@ -390,6 +415,52 @@ class LlmServingStack(Stack):
                     effective_rps, ctx("max_sustainable_rps"), gens,
                     worst_wait_s, worst_total_s,
                     ctx_int("alb_idle_timeout_s")))
+
+        # THE ALB IS NOT THE TIGHTEST BOUND, and treating it as the only one
+        # is how the assertion above could pass while the system still 504s.
+        #
+        # The gateway always asks the engine for `stream: True`, whatever the
+        # client asked for (main.py). So INFERENCE_READ_TIMEOUT_S -- the
+        # longest permitted silence between chunks -- bounds the wait for the
+        # FIRST chunk, and the wait for the first chunk is precisely
+        # worst_wait_s: the time a request spends queued inside vLLM before it
+        # is scheduled. Nothing is emitted while it waits.
+        #
+        # The admission lease does NOT need its own term here. Its TTL is
+        # read_timeout + 30, and LeaseHeartbeat renews it from the token loop
+        # -- so it is unrenewed for exactly the queued wait, which the check
+        # below already bounds by the smaller of the two numbers.
+        #
+        # At the shipped defaults this is the binding constraint and it is
+        # close: 38 / 0.83 = 45.8 s against 60 s. The ALB check above shows
+        # 2.2x of headroom; the real figure is 1.31x. And at
+        # generations_per_turn=2 the wait is 91.6 s -- which the ALB check
+        # PASSES at 110.8 < 120 while blowing this one by 31 s. The guard that
+        # exists to stop tool calling being enabled without re-deriving
+        # admission was letting exactly that through.
+        read_timeout_s = ctx_int("inference_read_timeout_s")
+        if worst_wait_s >= read_timeout_s:
+            raise ValueError(
+                "The deepest admitted request waits longer than the gateway "
+                "will wait for the engine's first token.\n"
+                "  generations/turn    = {} {}\n"
+                "  max_inflight        = {} (max_num_seqs {} + queue_depth_max {})\n"
+                "  effective drain     = {:.2f} req/s\n"
+                "  worst queued wait   = {:.0f}s\n"
+                "  inference_read_timeout_s = {}s\n"
+                "The gateway streams from the engine, so this timeout bounds "
+                "the wait for the FIRST chunk, which is the queued wait "
+                "above. Past it httpx raises and the gateway returns 504 -- "
+                "the failure admission control exists to convert into a 429, "
+                "and load-test.yml calls a 504 a bug rather than a result. "
+                "Raising alb_idle_timeout_s does NOT help. Lower "
+                "queue_depth_max, raise inference_read_timeout_s (keeping it "
+                "under alb_idle_timeout_s), or leave native tool calling off."
+                .format(
+                    gens,
+                    "(native tool calling)" if gens > 1 else "(single pass)",
+                    max_inflight, ctx("max_num_seqs"), ctx("queue_depth_max"),
+                    effective_rps, worst_wait_s, read_timeout_s))
 
         # Our own timeout must fire BEFORE the ALB's, or a slow upstream is a
         # 504 we never logged and never counted. They used to be equal.
@@ -796,6 +867,7 @@ class LlmServingStack(Stack):
                 # dies on startup the moment artifact_bucket is set. Caught by
                 # running the test suite inside the task image.
                 "AWS_DEFAULT_REGION": self.region,
+                "AUTH_MODE": ctx("auth_mode"),
                 "OPS_ADMINS": ctx("ops_admins"),
             },
             port_mappings=[ecs.PortMapping(container_port=8000)],
@@ -841,6 +913,15 @@ class LlmServingStack(Stack):
             desired_count=ctx_int("gateway_count"),
             security_groups=[gw_sg],
             enable_execute_command=True,
+            # SPEC: ADDED. Unset, CDK emits 50, so a rolling deploy of a
+            # two-task service is allowed to drop to ONE running task -- the
+            # single point of failure that gateway_count=2 exists to remove.
+            # The floor was being enforced at steady state and abandoned
+            # during exactly the window when a deploy is most likely to go
+            # wrong. At 100 ECS starts the replacement before draining the
+            # old one; max_healthy_percent defaults to 200, which leaves room
+            # for it to do so.
+            min_healthy_percent=100,
             health_check_grace_period=Duration.seconds(ctx_int("gateway_health_grace_s")),
             # SPEC: a bad image stops at one task instead of becoming the
             # whole service. ECS watches the deployment, and if the new tasks
@@ -873,7 +954,19 @@ class LlmServingStack(Stack):
             port=8000,
             protocol=elbv2.ApplicationProtocol.HTTP,
             targets=[gw_service.load_balancer_target(container_name="Gateway", container_port=8000)],
-            health_check=elbv2.HealthCheck(path="/health", interval=Duration.seconds(15)),
+            health_check=elbv2.HealthCheck(
+                path="/health",
+                interval=Duration.seconds(15),
+                # SPEC: ADDED. Without it ELB's default of 5 applies, so a new
+                # gateway task spent 5 x 15 = 75 s passing health checks before
+                # it served anything -- on the tier whose whole justification
+                # is fast replacement, while the inference tier, which loads a
+                # model for minutes, was already set to 2. That was backwards,
+                # and it made design/13's "~45 s time to healthy" roughly half
+                # the real figure: 45 s is time to RUNNING, not time to
+                # serving.
+                healthy_threshold_count=2,
+            ),
             deregistration_delay=Duration.seconds(ctx_int("dereg_delay_s")),
         )
 

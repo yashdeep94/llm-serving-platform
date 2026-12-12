@@ -45,7 +45,7 @@ flowchart TB
     end
 
     PIPE -->|"bucket · leases"| VALKEY[("Valkey")]
-    PIPE -->|"verify JWT · AUTH_MODE=off on the deployed stack ⚠️"| COGNITO["Cognito<br/>implemented, not provisioned"]
+    PIPE -->|"verify JWT · AUTH_MODE=dev"| COGNITO["Dev verifier · Valkey-backed<br/>CognitoVerifier exists but<br/>no user pool is provisioned"]
     GEN <-->|"always streamed"| ENGINE["vLLM<br/>Qwen3-14B-AWQ<br/>one L4 GPU"]
     GEN <-->|"only when a file<br/>was asked for"| BUILD["Builder<br/>docx · xlsx<br/>pptx · pdf"]
     GEN -->|"only when the<br/>model asks"| WEB["Web search"]
@@ -516,7 +516,7 @@ the project, and 12 digits is enough to grep one run.
 | Generated `.html` and `.svg` download as `application/octet-stream` | The SPA and downloads share an origin. An HTML file rendered inline would run script on that origin and could read the auth token out of localStorage. |
 | Spreadsheet cells starting `= + - @` get a leading apostrophe | Formula injection. The payload can arrive inside an uploaded document and be copied into a cell by the model. |
 | Identity comes from a verified token, never the request body | `user_id` in the body is whatever the caller typed. Billing a forgeable identity bills nobody. |
-| `/debug/*` returns 404, not 403, to anyone not in `OPS_ADMINS` | 403 confirms the route exists. Occupancy and shed counts tell a stranger exactly how little it takes to tip the service over. **⚠️ This holds only when `AUTH_MODE` is set.** `ops_allowed` short-circuits to `True` when `AUTH_MODE == "off"`, which is the default, and the CDK stack hardcodes `EXPOSE_DEBUG=true` and sets no `AUTH_MODE` — so on the deployed stack `/debug/*` answers anyone on the internet. The Protection Proxy is correct; its policy input is missing. |
+| `/debug/*` returns 404, not 403, to anyone not in `OPS_ADMINS` | 403 confirms the route exists. Occupancy and shed counts tell a stranger exactly how little it takes to tip the service over. **This holds only when `AUTH_MODE` is set**, because `ops_allowed` short-circuits to `True` when `AUTH_MODE == "off"` — and for a while it was not set: the stack hardcoded `EXPOSE_DEBUG=true` and passed no `AUTH_MODE`, so the gateway fell to its own default of `off` and `/debug/*` answered anyone on the internet. The Protection Proxy was correct; its policy input was missing. **FIXED 2026-12-12** — `stack.py` now carries an `auth_mode` knob defaulting to `dev` and passes it to the gateway, so the gate has a policy to enforce. Deploy with `-c ops_admins=you@example.com` or the gate closes on everyone, which is the safe failure. |
 | Uploaded filenames are reduced to a bare name | They reach a `Content-Disposition` header and a Downloads folder. Path traversal and header injection are both removed at the boundary rather than trusted downstream. |
 
 ---
