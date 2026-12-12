@@ -34,34 +34,68 @@ flowchart TB
     subgraph aws["AWS"]
         ALB["Application Load Balancer"]
 
-        subgraph gw["Gateway — FastAPI"]
+        subgraph gw["Gateway — FastAPI (2+ tasks)"]
             PIPE["Request pipeline<br/>budgets, bucket, safety, admission"]
             GEN["Streaming generator<br/>splits prose from file blocks"]
-            ART["Artifact builders<br/>docx xlsx pptx pdf html csv json"]
+            LIM["Rate limiter + leases<br/><i>in process, on purpose</i>"]
             STATIC["Serves the built SPA"]
         end
 
+        BUILD["Builder — FastAPI<br/>docx xlsx pptx pdf html csv json<br/><i>stateless, CPU-heavy</i>"]
+        WORK["Analytics worker<br/><i>consumer group, at-least-once</i>"]
+
         ENGINE["vLLM — Qwen3-14B-AWQ<br/>on one L4 GPU"]
-        VALKEY[("Valkey<br/>bucket, leases, files, artifacts")]
+        VALKEY[("Valkey<br/>bucket, leases, files,<br/>artifacts, usage stream")]
         COGNITO["Cognito<br/>user identity"]
         CW["CloudWatch<br/>EMF metrics and logs"]
-        S3[("S3<br/>model weights")]
+        S3[("S3<br/>model weights, usage lake")]
     end
 
     WEB["Web search provider<br/>DuckDuckGo, Tavily or Brave"]
 
     SPA -->|"HTTPS, SSE"| ALB
     ALB --> gw
-    PIPE <-->|"token bucket<br/>admission leases"| VALKEY
+    LIM <-->|"token bucket<br/>admission leases"| VALKEY
     PIPE -->|"verify JWT"| COGNITO
     GEN -->|"OpenAI-compatible<br/>chat completions"| ENGINE
     GEN -->|"only when the model<br/>asks for it"| WEB
-    ART --> VALKEY
+    GEN -->|"POST /build<br/>trace header forwarded"| BUILD
+    BUILD -->|"built bytes"| GEN
+    GEN -->|"store + index"| VALKEY
+    GEN -.->|"usage event<br/>fire and forget"| VALKEY
+    VALKEY -.->|"XREADGROUP"| WORK
+    WORK -.-> S3
     ENGINE -->|"/metrics"| PIPE
     ENGINE -.->|"load weights at start"| S3
     gw --> CW
+    BUILD --> CW
     STATIC --> SPA
 ```
+
+Solid arrows are on the request path; dotted arrows are not. The only thing a
+user waits for outside the gateway is the engine and, when they asked for a
+file, the builder.
+
+### Why these boundaries and not others
+
+The split is not a matter of taste — it was measured. A full microservice
+variant and a monolith were built side by side in Docker and load-tested
+against each other; `app/experiments/README.md` has the numbers. The rule that
+came out of it:
+
+> **Extract what is heavy and whose failure is loud.
+> Keep what is hot and whose failure is silent.**
+
+| component | where it runs | what the measurement said |
+|---|---|---|
+| inference | its own tier | GPU vs CPU — different hardware, different scaling axis |
+| rate limiter | **inside the gateway** | 5 calls per request; extracted, it cost +131% p50, and when it died the gateway kept serving with **no capacity control and no log line** |
+| artifact builder | **its own service** | sharing a process cost chat −37% at p99 under document load; its failure is loud, local, and survivable |
+| analytics | **its own worker, async** | never on the request path at all |
+
+The limiter and the builder are both ordinary Python modules and both equally
+extractable. The measurements said to treat them oppositely. That is the part
+of this design worth arguing about.
 
 The gateway serves the SPA itself, so there is one origin and no CORS. That
 also means a generated `.html` file is same-origin content — which is why every
@@ -212,8 +246,25 @@ flowchart LR
         F["file:&lt;owner&gt;:&lt;id&gt;<br/><i>uploaded document text, 1h</i>"]
         A["artifact:&lt;owner&gt;:&lt;id&gt;<br/><i>generated file bytes, 24h</i>"]
         AL["artifacts:&lt;owner&gt;<br/><i>index, oldest evicted past 40</i>"]
+        DS["auth:dev:secret<br/><i>shared signing key, SETNX</i>"]
+        EV["events:usage<br/><i>stream, read by the worker</i>"]
     end
 ```
+
+**Identity is two questions, not one.** `limits.py` answers them separately
+because they want opposite things. *Billing* wants FEW identities — one noisy
+network should share one bucket — so it falls back to the client IP.
+*Ownership* wants NO collisions — two people behind one campus NAT must not
+see each other's files — so it falls back to a signed per-browser cookie.
+Collapsing the two into one `client_identity` is what made an anonymous
+visitor open the app and find eight files they had never generated.
+
+**The signing key is shared, not per process.** The dev verifier used to mint
+its secret at startup, so with two gateway tasks a token issued by one was
+rejected by the other and the user was silently signed out on every other
+request. It is now claimed in Valkey with `SETNX`: whichever task starts first
+sets it, the rest read it. This is the change that made `gateway_count: 2`
+safe, and it is why that default moved.
 
 **Leases expire on their own.** A gateway that crashes mid-request cannot leak
 GPU capacity forever — the lease falls out of the sorted set when its score
@@ -224,6 +275,47 @@ system.
 requests rather than refusing them, and logs that it is degraded. That is a
 deliberate trade: an outage of the thing that *counts* requests should not
 become an outage of the thing that *serves* them.
+
+**The builder fails closed, and says so.** The opposite choice, for the
+opposite reason. A limiter that cannot be reached can be guessed around; a
+document cannot. `RemoteBuilder.build_all` returns `None` on an outage —
+deliberately not `[]` — so "the builder is down" is never recorded as "the
+model produced no files". The answer is still delivered, because a builder
+outage must not cost the user their chat.
+
+Failing closed was not enough on its own. The streaming path strips the file
+fences out of the visible answer, so the first version of this shipped the
+user a sentence reading *"I have put together three files for you"* above
+nothing at all. `collect_artifacts` now returns `(records, degraded)`, and on
+an outage the stream emits `artifacts_degraded` carrying the unstripped
+source. The user gets the content and a line explaining that the files could
+not be built. **Failing closed is correct; failing closed quietly is not** —
+that is the lesson the extracted-limiter experiment taught, applied here.
+
+---
+
+## Observability across a process boundary
+
+The moment a request crosses from one service to another, "check the logs"
+stops meaning anything on its own. `tracing.py` carries an X-Ray-format
+`X-Amzn-Trace-Id` through `contextvars`, so it survives `await` without being
+threaded through every function signature. Every log line a request produces,
+in either service, carries the same short root id and that service's own span:
+
+```
+builder-1          event=built            trace=5cd9366ac6c7 span=1351fffed2e93c83
+gateway-hybrid-1   event=request_complete trace=5cd9366ac6c7 span=de798b7a54f11e07
+gateway-hybrid-1   event=artifacts_built  trace=5cd9366ac6c7 span=de798b7a54f11e07
+```
+
+An inbound header is honoured if the ALB or a client sent one, and generated
+if not. The response echoes the header with `Parent` set to the *gateway's
+own* span rather than the one it received, which is what X-Ray expects and
+what makes the gateway a real node in the trace instead of a pass-through.
+
+The root is logged in short form — the last 12 hex digits. The full 35-character
+value would otherwise be the widest column in every log line for the life of
+the project, and 12 digits is enough to grep one run.
 
 ---
 
@@ -245,20 +337,39 @@ become an outage of the thing that *serves* them.
 ```
 app/
   services/gateway/
-    main.py        routes, streaming, artifact storage, debug endpoints
-    pipeline.py    the stage chain and its context
-    limits.py      token bucket (Lua) and admission leases
-    artifacts.py   file generation — the gate, the parsers, the builders
-    tools.py       web search, the search router, upload text extraction
-    auth.py        dev and Cognito token verification
-                   (the safety scanner is a class in main.py)
+    main.py           routes, streaming, artifact storage, debug endpoints
+    pipeline.py       the stage chain and its context
+    limits.py         token bucket (Lua), admission leases, the two identities
+    artifacts.py      file generation — the gate, the parsers, the builders
+    tools.py          web search, the search router, upload text extraction
+    auth.py           dev and Cognito token verification
+    analytics.py      usage events — Noop / Log / Stream sinks
+    tracing.py        X-Amzn-Trace-Id through contextvars
+    remote_builder.py talks to the builder service; fails CLOSED
+    remote_limits.py  talks to a limiter service; fails OPEN
+                      (kept for the bake-off, NOT the shipped path)
+                      (the safety scanner is a class in main.py)
+  services/builder/   the extracted document builder — stateless
+  services/limiter/   the extracted limiter — the experiment that said "no"
+  services/worker/    Redis Streams consumer group → partitioned lake
   ui/src/
-    components/    Chat, Composer, Answer, Diagram, ArtifactPanel, Ops
-    lib/           SSE client, session storage, auth, types
-  cdk/             the AWS stack
-  tests/           one file, no GPU and no Redis server needed
-  dev/             mock engine and load generator
-design/            how the design was arrived at, and what was rejected
+    components/       Chat, Composer, Answer, Diagram, ArtifactPanel, Ops
+    lib/              SSE client, session storage, auth, types
+  cdk/                the AWS stack
+  tests/              one file, no GPU and no Redis server needed
+  dev/                mock engine
+  experiments/        the architecture bake-off: load generator, A/B runner,
+                      and README.md with the measurements that chose the shape
+design/               how the design was arrived at, and what was rejected
+```
+
+`services/limiter/` is deliberately still in the tree. It is the variant the
+measurements rejected, and keeping it means the claim "extracting the limiter
+was worse" can be re-run by anyone who doubts it rather than taken on trust:
+
+```bash
+docker compose --profile micro up -d --build   # the rejected shape
+docker compose --profile hybrid up -d --build  # the shipped shape
 ```
 
 ### Patterns, and where they actually are
@@ -268,9 +379,12 @@ These are load-bearing, not decoration:
 - **Chain of Responsibility** — `pipeline.py`. Stages reject or pass, and the
   chain unwinds on rejection so nothing stays reserved.
 - **Strategy** — artifact builders, search providers, safety scanners, token
-  verifiers. Each is swapped by configuration.
+  verifiers, and the analytics sinks (`NoopSink`, `LogSink`, `StreamSink`).
+  Each is swapped by configuration.
 - **Simple Factory** — `artifacts.make_builder`, `tools.make_search_provider`,
-  `auth.make_verifier`, `main.make_safety_filter`, `main.make_rate_limiter`.
+  `auth.make_verifier`, `main.make_safety_filter`, `main.make_rate_limiter`,
+  `analytics.make_sink`, `remote_builder.make_builder_client`,
+  `remote_limits.make_limiter`.
   These are parameterized factory *functions*, not GoF Factory Method: each
   resolves a config string to one of a closed set of products. The distinction
   is deliberate. The product set here is fixed and chosen at startup, so a
@@ -291,3 +405,16 @@ These are load-bearing, not decoration:
   spend a sequence slot on the search router. Capability advertisement is not
   null-safety, and keeping them apart is the point.
 - **Protection Proxy** — `ops_allowed` in front of every `/debug` route.
+- **Remote Proxy** — `RemoteBuilder` and `RemoteLimiter`. Each stands in for a
+  local object, duck-typing the interface the caller already used, so
+  `collect_artifacts` is one `if` away from either shape and the bake-off could
+  swap architectures with an environment variable instead of a rewrite. This
+  is the pattern that made "measure it rather than argue about it" affordable:
+  `BUILDER_URL` set or unset is the entire difference between the monolith and
+  the hybrid, which is also why their numbers are comparable at all.
+- **Null Object, again** — `make_builder_client()` returns `None` rather than a
+  no-op when `BUILDER_URL` is unset, and that is deliberate *against* the
+  pattern here. The caller must branch, because the two paths differ in more
+  than behaviour: the in-process path bundles the files into a `.zip` itself,
+  the remote one has the builder do it. A silent no-op would have produced
+  documents with no bundle and no error.

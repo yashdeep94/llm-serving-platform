@@ -67,6 +67,12 @@ flowchart TB
             VOL -->|reads| VL
         end
 
+        subgraph BLD["<b>Builder tier</b> · Fargate · min 1, max 4"]
+            BD["<b>Builder</b> :8000<br/>docx · xlsx · pptx · pdf · csv · svg<br/><i>stateless · CPU-heavy · no Redis</i><br/><b>fails CLOSED and logs it</b>"]
+        end
+
+        WK["<b>Analytics worker</b><br/>XREADGROUP consumer group<br/><i>at-least-once · XACK after flush</i>"]
+
         VPE(["<b>S3 Gateway Endpoint</b><br/><i>free</i> — carries the model<br/>and most ECR layers"])
     end
 
@@ -84,6 +90,11 @@ flowchart TB
     COG["<b>Cognito</b><br/>user pool · JWT<br/><i>anonymous → IP bucket</i><br/><i>authed → user bucket</i>"] -.->|verify JWT| GW
     R53["Route 53<br/>+ <b>ACM</b>"] -.-> ALB
     S3 -.-> VPE -.-> MF
+    GW -->|"POST /build · X-Amzn-Trace-Id forwarded"| BD
+    BD -->|"built bytes"| GW
+    GW -.->|"XADD events:usage"| RD
+    RD -.->|"XREADGROUP"| WK
+    WK -.->|"hour-partitioned JSONL"| S3
     GW -.->|off the request path| EB
     EB --> M1["metering"]
     EB --> M2["audit ledger"]
@@ -102,10 +113,19 @@ flowchart TB
     style OPS fill:#4a3728,color:#fff
     style DDB fill:#4a3728,color:#fff
     style COG fill:#1e3a5f,color:#fff
+    style BD fill:#1e3a5f,color:#fff
+    style WK fill:#4a3728,color:#fff
 ```
 
-Two tiers synchronously on the request path. Everything that need not be synchronous goes out the
-side — **and serverless is correct for that tail.**
+**Three tiers on the request path, and the third is conditional.** The gateway
+and the engine are on every request. The builder is on a request only when the
+user asked for a file, which is why extracting it cost idle chat **+0.4 ms**
+while extracting the limiter — called five times on *every* request — cost
+**+29 ms**. Same kind of hop, two orders of magnitude apart in what it is
+worth, and the difference is call frequency, not network.
+
+Everything that need not be synchronous goes out the side — **and serverless
+is correct for that tail.**
 
 > **The SPA is served by the gateway itself** (§9), so there is one origin, no CORS and no CDN in
 > the stream path. **Artillery hits the API, not the static files**, so the UI steals no CPU under
@@ -347,6 +367,78 @@ partly stale. The accurate position:
 > because it survives someone in the room knowing Lambda streams fine.
 >
 > **We do use serverless — on the event tail**, which is where it fits.
+
+### ⚠️ Correction, 2026-12-12 — the microservices rejection was argued wrongly too
+
+The box above says *"Every hop is TTFT."* **That is not what happened when it
+was measured.** The two shapes were built side by side in Docker and
+load-tested against each other rather than argued about; `app/experiments/README.md`
+has the full run. Two things came back, and only one of them supports the
+original claim.
+
+**The hop is real at the gateway's own speed.** Engine delay removed, so the
+only thing left to measure is the gateway path:
+
+| | p50 | p95 | p99 | rps |
+|---|---|---|---|---|
+| two-tier | 22.4 | 25.4 | 30.4 | 352.0 |
+| full microservices | 51.7 | 76.6 | 82.2 | 146.0 |
+| | +131% | +202% | +170% | **−58.5%** |
+
+**But it does not reach the user.** The same comparison with realistic engine
+timing (400 ms TTFT, 40 tok/s):
+
+| | p50 | p95 | p99 | rps |
+|---|---|---|---|---|
+| two-tier | 2366.3 | 3132.1 | 3179.9 | 3.0 |
+| full microservices | 2370.1 | 3131.1 | 3152.4 | 3.0 |
+| | +0.2% | −0.0% | −0.9% | +0.0% |
+
+**+0.2% at p50.** A 29 ms hop is invisible behind a 2.4-second generation, and
+the gateway has ~117x headroom over the 3 rps the GPU can sustain. So *"every
+hop is TTFT"* overstates it: the hop is paid in headroom we are not using.
+**The honest rejection is not latency — it is what breaks.**
+
+**What actually decided it.** The limiter was extracted and then killed:
+
+| | limiter in process | limiter extracted and stopped |
+|---|---|---|
+| two-tier | `ok:84, rate_limited:116` | `ok:84, rate_limited:116` |
+| microservices | `ok:1, rate_limited:199` | **`ok:200` — every request admitted** |
+
+`/health` returned `200 {"status":"ok"}` throughout, `/debug/slots` looked
+normal, and **not one log line in five minutes mentioned the limiter**. The
+split did not make the system fail; it made it fail *silently*, and it removed
+the only protection the GPU has. On a Build → Break → Defend project that is
+the worst possible failure mode.
+
+**And microservices do buy real things** — the original box gave them none,
+which was one-sided. Measured:
+
+* **Fault isolation.** Kill the monolith: `/health`, `/v1/quota`, `/v1/artifacts`
+  all `ConnectError`. Kill one service in the split: everything else answers
+  `200`, including `/v1/chat`.
+* **Blast radius.** Document rendering sharing a process with chat cost chat
+  **+123% p50 and 28 shed requests**. Moved out, chat stayed at baseline.
+
+### What this changes in the design
+
+Not "two-tier wins". The rule the measurements produced is:
+
+> **Extract what is heavy and whose failure is loud.
+> Keep what is hot and whose failure is silent.**
+
+| component | decision | the number behind it |
+|---|---|---|
+| inference | separate tier *(unchanged)* | GPU vs CPU |
+| rate limiter | **stays in the gateway** | 5 calls/request; dies silent; costs the GPU its only protection |
+| artifact builder | **extracted** *(built, 2026-12-12)* | −37% p99 on chat under document load; fails loud and local |
+| analytics | **extracted, async** | never on the request path |
+
+The limiter and the builder are the same kind of thing — a Python module with
+a clean interface — and the measurements said to treat them oppositely. That
+is the finding, and it is the one to lead with under questioning, because no
+amount of taste would have produced it.
 
 ---
 
@@ -1024,17 +1116,27 @@ Artillery numbers. Fix if wanted: keep a lowercased tail buffer instead of resca
 |---|---|
 | 1 | CDK / IaC — the whole deployment |
 | 3 | gateway as one deploy unit, one pool |
-| 4 | the two-tier split — **and the argument for why not more** |
-| 4 | **Bulkhead** — inference saturation must not stop reading old conversations |
+| 4 | the tier split — **and the argument for where it stops**, now measured rather than asserted |
+| 4 | **Bulkhead** — inference saturation must not stop reading old conversations, and document rendering must not slow chat (measured: +123% p50 when it shared a process) |
 | 4 | **independent scaling per tier** — only possible because the tiers are split |
-| 5 | Observer / Command, outbox, DLQ, idempotency → the event tail |
+| 5 | Observer / Command, outbox, DLQ, idempotency → the event tail, **built**: Redis Streams consumer group, `XACK` after flush, at-least-once |
 | 6 | **Little's Law** → the whole capacity argument |
 | 7 | **Chain of Responsibility** → the gateway pipeline |
 | midterm | waiting room → **admission control** |
 | 10 | **token bucket on tokens, not requests** — and why its state must be shared |
+| — | **Remote Proxy** → `RemoteBuilder` / `RemoteLimiter`: the pattern that let the architecture be swapped by one environment variable, which is what made the bake-off cheap enough to run |
+| — | **distributed tracing** → one `X-Amzn-Trace-Id` across both services; the cost of the split that nobody budgets for |
 
 **The rejections are the better half of this story** — §5 names a course principle, says why it does
 not hold here, and what replaces it.
+
+**And one rejection became a measurement.** "Why not microservices" was an
+argument until it was built both ways and load-tested. The answer changed:
+the latency objection turned out to be nearly wrong (+0.2% to the user), the
+real objection turned out to be silent failure, and the conclusion stopped
+being "no" and became "yes, for exactly one component." Course material said
+*split by responsibility*; the measurement said *split by failure mode and
+call frequency*. Both are in the final shape.
 
 ---
 

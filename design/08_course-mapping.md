@@ -23,8 +23,10 @@ design is built out of the course rather than decorated with it.
 | **2** | Mediator | the context assembler coordinating history + system prompt + retrieval | 8 |
 | **3** | monolith, pools, caching | the chat service — one deploy unit, one pool, cache-aside on materialised branch paths | 11-13 |
 | **3** | connection-pool ceilings | pool sizing against worker count; the per-worker ceiling is still the real limit | 12 |
-| **4** | microservices, bounded contexts | the three-way split and **why it is not a full split** — the deploy-time measurement is the argument | 14-16, `archive/03_architecture-style` |
-| **4** | blast radius / Bulkhead | inference saturation must not stop reading old conversations | 16 |
+| **4** | microservices, bounded contexts | the split, and **where it stops** — both shapes were built and load-tested against each other, so the argument is a table of numbers rather than a preference | `app/experiments/README.md`, 14-16 |
+| **4** | blast radius / Bulkhead | inference saturation must not stop reading old conversations — **and document rendering must not slow chat**: sharing a process cost chat +123% p50 and 28 shed requests, extracting it gave back 37% of the p99 | `app/experiments/README.md` Results 4-5 |
+| **4** | **Remote Proxy** | `RemoteBuilder` / `RemoteLimiter` duck-type the local object, so monolith and microservice differ by one environment variable — which is the only reason measuring both was affordable | `remote_builder.py`, `remote_limits.py` |
+| **4** | distributed tracing | one `X-Amzn-Trace-Id` through `contextvars`, same root and distinct spans in both services — the cost of a split that is usually left out of the comparison | `tracing.py` |
 | **5** | **Observer / Command** | `message.completed` fan-out; **the inference queue is Command** — a request packaged to execute later | 18-20, `07_the-hard-parts` §5 |
 | **5** | transactional outbox | message write + event publish in one transaction | 22 |
 | **5** | DLQ, idempotency, poison pill | every async consumer, **with payloads replaced by references** (`06_security` §2) | 23 |
