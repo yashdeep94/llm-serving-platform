@@ -678,7 +678,7 @@ export function Chat() {
                             </button>
                           </div>
                           <div className="min-w-0">
-                            <div className="whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-ink px-3.5 py-2.5 text-[14.5px] leading-relaxed text-paper">
+                            <div className="whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-3.5 py-2.5 text-[14.5px] leading-relaxed text-bubble-ink">
                               {m.content}
                             </div>
                             {m.attachments && m.attachments.length > 0 && (

@@ -133,7 +133,11 @@ export function Notice({
 
   return (
     <div
-      className={`mt-2 rounded-md border px-3.5 py-3 text-[13.5px] ${border}`}
+      // max-w, because a notice is an object rather than a band. At the
+      // 52rem column width these three short lines were an 832px tinted
+      // rectangle with content in the left 190px, which reads as a layout
+      // accident rather than a deliberate message.
+      className={`mt-2 max-w-[34rem] rounded-md border px-3.5 py-3 text-[13.5px] ${border}`}
     >
       <p className="font-medium text-ink">{heading}</p>
       {body && <p className="mt-0.5 text-ink-soft">{body}</p>}

@@ -33,6 +33,12 @@
   --color-paper-sunk: #f2f1ec;
   --color-rule: #e2e0d8;
   --color-ink: #1a2238;
+  /* The user's own message bubble. Its own token because in dark mode
+     --color-ink inverts to near-white, which made the bubble the brightest
+     object on the screen -- brighter than the answer, which is the thing
+     actually meant to be read, and a glare source at night. */
+  --color-bubble: #1a2238;
+  --color-bubble-ink: #fbfaf7;
   --color-ink-soft: #5b6478;
   /* 4.55:1 on --color-paper. The previous #8a92a3 measured 2.99:1, under
      the 4.5 AA needs at these sizes -- and this one token carries the
@@ -81,6 +87,8 @@
     --color-paper-sunk: #181e27;
     --color-rule: #262d38;
     --color-ink: #e7eaf0;
+    --color-bubble: #222a38;
+    --color-bubble-ink: #e7eaf0;
     --color-ink-soft: #9aa3b4;
     --color-ink-faint: #6f7889;
     --color-signal: #e0a141;
