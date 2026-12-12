@@ -214,9 +214,17 @@ def prompt_reserve(prompt: str) -> int:
     be causing the thing it guards against.
 
     AGENT_PROMPT is 112 tokens by this estimate against a constant of 128 --
-    sixteen to spare, on a block that is overridable with
-    AGENT_SYSTEM_RULES and that is where tool declarations are going to be
-    added next. Deriving it means that change cannot quietly overrun.
+    sixteen to spare, on a block that is overridable with AGENT_SYSTEM_RULES.
+    Deriving it means an edit to the rules cannot quietly overrun.
+
+    IT DOES NOT COVER TOOL DECLARATIONS, and an earlier version of this
+    docstring said it would. Native tool calling put the schemas in
+    payload["tools"], not in AGENT_PROMPT, so they never passed through
+    here: ~115 tokens for web_search alone and ~233 with generate_file,
+    charged against the context window and invisible to this reserve. The
+    caller subtracts them separately -- see schema_tokens() and the `room`
+    calculation on the agent path. Recorded here because the natural place
+    to look for that number is this function, and it is not in it.
 
     The 25% margin covers the estimator itself: CHARS_PER_TOKEN is 4, and
     real tokenizers do worse than that on punctuation and rare words.
@@ -226,11 +234,6 @@ def prompt_reserve(prompt: str) -> int:
 
 
 AGENT_PROMPT_RESERVE = prompt_reserve(AGENT_PROMPT)
-
-# Kept as a name because it reads as "the prompt" in older notes and in the
-# debug endpoint. It is the chat one: the lean path, and the default any
-# call site gets if it does not say which it wants.
-SYSTEM_PROMPT = CHAT_PROMPT
 
 
 # ----------------------------------------------------------------------------
@@ -463,13 +466,34 @@ def scan_outbound(text: str) -> Optional[str]:
     docstring calls itself deliberately naive.
 
     So the scan runs here, on the way out, for every outbound argument. It
-    is cheap, it is the SAME scanner the answer stream uses so there is one
-    definition of what must not escape, and it means the boundary holds by
-    construction instead of by accident.
+    is cheap, it is the SAME SCANNER CLASS the answer stream uses so there is
+    one definition of what must not escape, and it means the boundary holds
+    by construction instead of by accident.
+
+    DELIBERATELY NOT `safety.new_scan()`, and this is the whole point of the
+    function. SAFETY_MODE defaults to "off", which selects NoopSafetyFilter,
+    whose inherited new_scan() returns the base OutputScan, whose feed()
+    returns None for everything. Routing this through the configured filter
+    therefore made the check a no-op in the default configuration -- the
+    channel was "guarded" by a scanner that could not refuse anything, which
+    is worse than no guard because it reads as one.
+
+    SAFETY_MODE governs what reaches the USER'S SCREEN, and Break Scenario D
+    turns it off on /v1/chat on purpose to show the naive filter failing.
+    What reaches a THIRD PARTY is a different threat with a different blast
+    radius: the user's screen is the user's own secret to lose, Tavily's logs
+    are not. So this one is not a knob. Scenario D is untouched -- it runs
+    against /v1/chat output, which still honours SAFETY_MODE.
+
+    .lower() is required, not defensive: KeywordOutputScan.feed() lowercases
+    the incoming piece and then does a plain `in` test, so a secret that is
+    not already lowercase can never match. KeywordSafetyFilter does the same
+    normalisation in its constructor; dropping it here would reintroduce the
+    silent no-op by a different route.
     """
     if not text:
         return None
-    return safety.new_scan().feed(text)
+    return KeywordOutputScan(SAFETY_SECRET.lower()).feed(text)
 
 
 class SafetyFilter:
@@ -609,14 +633,23 @@ client: Optional[httpx.AsyncClient] = None
 # outage degrades search and nothing else -- the same argument as
 # UPLOAD_SLOTS, one level out.
 #
-# 20 is above the concurrency the agent path can actually generate (one
-# search per request, bounded by max_inflight) and far below anything that
-# could starve the host of sockets.
+# 20 is far below anything that could starve the host of sockets, and it is
+# chosen as a CAP on concurrent third-party calls rather than derived from
+# the agent path's own ceiling.
+#
+# CORRECTED: this used to say 20 was "above the concurrency the agent path
+# can actually generate". It is not. One search per request bounded by
+# max_inflight is MAX_NUM_SEQS + QUEUE_DEPTH_MAX, and the router is gated at
+# inflight() < MAX_NUM_SEQS -- both of which are larger than 20 at every
+# configuration this ships with. So the pool can saturate, and that is the
+# intended behaviour: searches queue for a connection instead of opening an
+# unbounded number of sockets to a third party. The number is still right;
+# the reason given for it was arithmetic that did not hold.
 search_client: Optional[httpx.AsyncClient] = None
 
 
 # ----------------------------------------------------------------------------
-# Background poller: llama-server /metrics -> CloudWatch
+# Background poller: vLLM /metrics -> CloudWatch
 # ----------------------------------------------------------------------------
 # CHANGED from the class stack: the engine is vLLM, so the Prometheus names
 # are different. The CloudWatch names are deliberately NOT changed, so the
@@ -732,11 +765,14 @@ async def lifespan(app: FastAPI):
     blob_store = artifact_store.make_blob_store(
         store, artifactmod.ARTIFACT_TTL_S)
 
-    global conversation_store
-    conversation_store = chat_store.make_chat_store()
-
-    global metadata_store
-    metadata_store = meta_store.make_meta_store()
+    # conversation_store and metadata_store are NOT rebuilt here. They were,
+    # identically and from the same inputs as the module-level construction
+    # above -- make_chat_store() takes no arguments and make_meta_store()
+    # only a defaulted one, so the second call could not produce anything
+    # different. blob_store and verifier above are a genuinely different
+    # case: they need the Valkey handle, which does not exist until now.
+    # Two constructions of the same object from the same inputs is just two
+    # places to edit, and one of them eventually gets missed.
     if metadata_store is not None and blob_store.name == "valkey":
         # Durable index in front of non-durable bytes is the mismatch
         # inverted, not fixed: the record would outlive the thing it points
@@ -847,7 +883,12 @@ class UpstreamError(Exception):
 
 
 # ----------------------------------------------------------------------------
-# Core: stream from llama-server
+# Core: the turn loop -- stream from vLLM, and dispatch native tool calls
+#
+# This section outgrew "stream from the engine". generate() is now a bounded
+# agentic loop: it streams, reassembles fragmented tool_calls, screens their
+# arguments, dispatches them, replays the assistant turn and re-prefills.
+# MAX_TOOL_ROUNDS is what keeps it bounded; see native_tools.py.
 # ----------------------------------------------------------------------------
 def build_messages(system_prompt: str, history: List[dict],
                    extra_system: Optional[str], file_instructions: Optional[str]):
@@ -902,7 +943,7 @@ def build_messages(system_prompt: str, history: List[dict],
     return base + history[:-1] + volatile + history[-1:]
 
 
-async def declare_tools(stats: dict) -> Optional[List[dict]]:
+async def declare_tools(stats: dict, allow_search: bool = True) -> Optional[List[dict]]:
     """Tool schemas for this turn, or None to send a bare completion.
 
     THIS IS THE SHEDDING PATH, and it exists because native tool calling
@@ -930,7 +971,22 @@ async def declare_tools(stats: dict) -> Optional[List[dict]]:
         stats["tools_shed"] = True
         log(event="tools_shed", reason="at_capacity")
         return None
-    return native_tools.schemas(include_file=bool(stats.get("wants_file")))
+    # `allow_search` folds together the user's own opt-out (req.web_search)
+    # and whether a provider actually exists. See native_tools.schemas() for
+    # why declaring a tool that cannot run costs a whole extra generation.
+    include_search = allow_search and search_provider.available
+    declared = native_tools.schemas(
+        include_file=bool(stats.get("wants_file")),
+        include_search=include_search,
+    )
+    # An EMPTY list is not the same as no list. Sending "tools": [] still
+    # puts the engine on the tool-calling path for a turn that has nothing
+    # to call, and it is the shape most likely to confuse a parser. If
+    # nothing qualified, send a bare completion -- which is also the branch
+    # that keeps the router available as the fallback it was before.
+    if not declared:
+        return None
+    return declared
 
 
 async def generate(req: ChatRequest, stats: dict, extra_system: Optional[str] = None,
@@ -1452,7 +1508,16 @@ async def stream_epilogue(splitter, stats: dict, owner: str,
     if degraded:
         # The fences are already stripped from what the user has read. Say so,
         # and hand back the source text so the work is not lost.
-        yield sse({"type": "artifacts_degraded", "source": splitter.full})
+        #
+        # askmod.strip() because `full` is the RAW answer, fences and all.
+        # On this path alone it goes straight to the client, so a turn that
+        # both asked a question and failed to build its artifact would print
+        # the ask block's raw JSON into the transcript -- the one payload the
+        # splitter exists to keep off the screen, leaking through the error
+        # path. The question itself is still delivered properly below, as an
+        # `ask` event.
+        yield sse({"type": "artifacts_degraded",
+                   "source": askmod.strip(splitter.full)})
     # The question, if the model asked one and this turn is allowed to carry
     # it. AFTER the artifacts and BEFORE done, so the client has everything
     # it needs to render the finished turn in one pass.
@@ -2488,7 +2553,13 @@ async def agent(req: AgentRequest, request: Request):
             # Native tool calling REPLACES the router rather than joining
             # it. When the model can ask for the search itself, asking it
             # separately first is paying twice for the same answer.
-            tools_for_turn = await declare_tools(stats)
+            # req.web_search is False only when the caller explicitly turned
+            # search OFF in the UI. That is an instruction, not a hint, and
+            # it has to reach declare_tools: gating only the `elif` below
+            # left the tool declared and callable on the very path that
+            # leaves the platform.
+            tools_for_turn = await declare_tools(
+                stats, allow_search=req.web_search is not False)
 
             search_query = ""
             if tools_for_turn:
@@ -2559,7 +2630,13 @@ async def agent(req: AgentRequest, request: Request):
             # rejects the whole thing -- after a sequence slot has been taken,
             # which is the failure InputBudget exists to prevent. Context is
             # the droppable part, so it is what gets trimmed.
+            # The declared schemas are charged against the same context
+            # window as the prompt, but they travel in payload["tools"] and
+            # so never passed through AGENT_PROMPT_RESERVE. Unsubtracted,
+            # they are a silent ~115-233 token overdraft on exactly the
+            # ceiling this trim is protecting.
             room = (MAX_PROMPT_TOKENS - AGENT_PROMPT_RESERVE
+                    - native_tools.schema_tokens(tools_for_turn)
                     - pipe.estimate_input_tokens(req))
             context_tokens = len(context) // tools.CHARS_PER_TOKEN if context else 0
             if context and context_tokens > room:
@@ -2569,8 +2646,41 @@ async def agent(req: AgentRequest, request: Request):
                 log(event="context_trimmed", user_id=req.user_id,
                     kept_tokens=context_tokens, room=room)
 
+            # A NATIVE TOOL RESULT IS RETRIEVED CONTEXT TOO, and it arrives
+            # after this point rather than before it. That timing opened two
+            # holes at once, because declaring tools skips the router: with
+            # no `results`, `context_tokens` counted attachments only, so the
+            # refund below handed back the WHOLE retrieval allowance -- and
+            # generate() then appended up to MAX_CONTEXT_CHARS//2 of search
+            # output into the prompt, untrimmed and uncharged.
+            #
+            # Billing: retrieval became free prefill again, on exactly the
+            # path that replaced the one where it wasn't.
+            #
+            # Correctness, and the worse of the two: a long conversation plus
+            # attachments plus ~1750 unbudgeted tokens can clear
+            # MAX_PROMPT_TOKENS, vLLM rejects the entire second pass, and the
+            # user loses the turn AFTER paying for the first generation and
+            # holding a sequence slot through it. That is the precise failure
+            # the re-check above exists to prevent, reintroduced one layer
+            # down where the re-check cannot see it.
+            #
+            # So the budget is reserved here, from the same `room` the
+            # assembled prompt was just measured against, and NOT refunded.
+            # The tool is then handed that budget instead of a constant, so
+            # what it returns is bounded by what the prompt can actually
+            # afford rather than by a number picked in isolation.
+            tool_budget_tokens = 0
+            if tools_for_turn:
+                tool_budget_tokens = max(
+                    min(tools.MAX_CONTEXT_CHARS // 2 // tools.CHARS_PER_TOKEN,
+                        room - context_tokens),
+                    0)
+            tool_budget_chars = tool_budget_tokens * tools.CHARS_PER_TOKEN
+
             # Hand back the slice of the allowance retrieval did not need.
-            unused = max(ctx.context_allowance - context_tokens, 0)
+            unused = max(
+                ctx.context_allowance - context_tokens - tool_budget_tokens, 0)
             ctx.input_charged = max(ctx.input_charged - unused, 0)
 
             messages = list(req.messages)
@@ -2614,12 +2724,20 @@ async def agent(req: AgentRequest, request: Request):
                         q = tools.clean_query(q)
                         if not q or not search_provider.available:
                             return "No results."
+                        # Bounded by what the assembled prompt can still
+                        # afford, not by a constant. Zero means the
+                        # conversation already fills the context window, so
+                        # say that rather than returning results the second
+                        # pass would be rejected for carrying.
+                        if not tool_budget_chars:
+                            return ("The conversation is too long to add "
+                                    "search results to it.")
                         try:
                             found = await search_provider.search(search_client, q)
                         except Exception:
                             return "The search did not return results."
                         stats["tool_sources"] = [r.as_dict() for r in found]
-                        return tools.render_sources(found, tools.MAX_CONTEXT_CHARS // 2)
+                        return tools.render_sources(found, tool_budget_chars)
                     if name == "generate_file":
                         # The model asked for a document explicitly, which
                         # is the whole point of the change: wants_file()'s

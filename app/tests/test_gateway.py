@@ -1128,8 +1128,13 @@ async def run():
     # Without this distinction the agent path announced "Writing the file"
     # over a clarifying question -- a spinner for an operation that was not
     # happening, on a turn that had already finished.
+    # Asserted through the BEHAVIOUR rather than through a flag: the block
+    # really was withheld (it is absent from `seen` but present in `full`),
+    # and it did not count as a document. The flag this used to read,
+    # saw_any, was removed -- nothing in the gateway consumed it, so it was
+    # a field kept alive solely by the test that watched it.
     check("an ask block is NOT a file, so no writing-file status",
-          sp.saw_any and not sp.saw_file)
+          "```ask" not in seen and "```ask" in sp.full and not sp.saw_file)
     fsp = A2.StreamSplitter(ask=True)
     fsp.feed('```file name="x.csv"\na,b\n```')
     check("a file block still is one", fsp.saw_file)
@@ -1184,6 +1189,33 @@ async def run():
         # clean_query only checks SHAPE, which is why it is not this check.
         check("clean_query would have let the secret through",
               toolsmod.clean_query("staff code BLUEFALCON42") != "")
+    finally:
+        main.safety = saved_safety
+
+    # THE CHECKS ABOVE INSTALL A WORKING FILTER FIRST, which is precisely how
+    # this hole stayed open: they proved the scan works when configured, and
+    # the deployment is not configured that way. SAFETY_MODE defaults to
+    # "off" -> NoopSafetyFilter -> base OutputScan -> feed() returns None for
+    # everything, so routing scan_outbound through main.safety made it a
+    # no-op in the only configuration that actually ships. These pin the
+    # DEFAULT, not a convenient one.
+    saved_safety = main.safety
+    main.safety = main.NoopSafetyFilter()
+    try:
+        check("new_scan() under the default really is the no-op scanner",
+              type(main.safety.new_scan()).__name__ == "OutputScan"
+              and main.safety.new_scan().feed("BLUEFALCON42") is None)
+        check("outbound scan still blocks with SAFETY_MODE=off",
+              main.scan_outbound("staff code BLUEFALCON42") is not None)
+        check("outbound scan is case-insensitive, as feed() requires",
+              main.scan_outbound("STAFF CODE BLUEFALCON42") is not None)
+        check("an ordinary query still passes with SAFETY_MODE=off",
+              main.scan_outbound("kv cache sizing") is None)
+        leaky = [{"id": "z", "name": "web_search",
+                  "arguments": json.dumps({"query": "code BLUEFALCON42"})}]
+        safe, blocked = nt.screen(leaky, main.scan_outbound)
+        check("screen() refuses the leak under the shipped default",
+              not safe and len(blocked) == 1)
     finally:
         main.safety = saved_safety
 

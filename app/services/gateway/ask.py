@@ -13,8 +13,17 @@ nothing happens until a human clicks.
 
 That makes it cheaper, not more expensive -- no second generation, no held
 slot, no disturbance to the admission arithmetic that design/13 section 4
-derives. Two receivers for the same Command, one the gateway and one the
-browser.
+derives. The accurate description is a CLIENT-RENDERED TERMINAL TOOL: the
+gateway parses the block out of the stream and ends the turn; the browser
+renders it and starts the next one.
+
+NOT A COMMAND, and the word is avoided deliberately. There is no invocable
+object here -- this module is a regex, a validator and three pure functions.
+design/08_course-mapping.md section "what is not in the code" already had to
+retract exactly this claim once ("admission is a lease, not a Command"), and
+re-introducing it in a new file is the most expensive kind of wrong comment
+in a course graded on pattern fidelity. A missing pattern name costs less
+than a wrong one.
 
 It also means this ships WITHOUT native tool calling. The transport already
 carries typed events and StreamSplitter already withholds fenced blocks, so
@@ -167,9 +176,18 @@ def strip(full: str) -> str:
     """`full` with every ask block removed.
 
     The visible answer never contained these -- StreamSplitter withheld them
-    live. This is for what gets STORED: the conversation history that goes
-    back to the model on the next turn, and the copy synced to the account.
-    Leaving the JSON in either one teaches the model that writing blocks is
-    normal, and shows the user raw protocol if they ever export the chat.
+    live, so on the ordinary path there is nothing here to remove.
+
+    THE CALLER IS THE ERROR PATH, which is the only place the raw answer is
+    handed to anyone. When artifact collection degrades, stream_epilogue
+    returns StreamSplitter.full as `source` so the user does not lose the
+    work -- and `full` is the unfiltered text, fences included. Without this
+    the one turn that both asked a question and failed to build its file
+    would print the ask block's JSON into the transcript.
+
+    The docstring used to claim this guarded stored history and "the copy
+    synced to the account". It never did: the server does not store
+    assistant text at all -- the browser PUTs the ChatSession it already
+    holds, which was assembled from the FILTERED stream.
     """
     return _BLOCK.sub("\n", full or "").strip()

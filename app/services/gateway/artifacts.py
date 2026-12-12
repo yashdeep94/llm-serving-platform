@@ -1021,8 +1021,8 @@ class StreamSplitter:
     scanner keeps an overlap window.
     """
 
-    __slots__ = ("buf", "out", "inside", "depth", "full", "saw_any",
-                 "saw_file", "greedy", "hints", "_open_re")
+    __slots__ = ("buf", "out", "inside", "depth", "full",
+                 "saw_file", "greedy", "hints", "_open_re", "_prev")
 
     def __init__(self, greedy: bool = False, ask: bool = False):
         # GREEDY mode is used on turns where the user asked for a file. There,
@@ -1052,7 +1052,8 @@ class StreamSplitter:
         names = "file" + ("|ask" if ask and not greedy else "")
         # The marker NAME is captured, because the two blocks mean different
         # things to the caller even though they are withheld identically.
-        # Without the capture, an ```ask block set saw_any and the agent path
+        # Without the capture there was only an undifferentiated "something
+        # was withheld" flag, so an ```ask block set it and the agent path
         # announced "Writing the file" over a clarifying question -- the
         # spinner for an operation that was not happening, on a turn that was
         # already finished. Caught by driving the browser, not by a unit
@@ -1064,9 +1065,13 @@ class StreamSplitter:
         self.inside = False  # currently inside a file fence
         self.depth = 0       # nested fences open INSIDE that file
         self.full = ""       # the complete answer, fences included
-        self.saw_any = False  # any withheld block at all
         self.saw_file = False  # specifically a DOCUMENT, which is what the
                                # "writing the file" status refers to
+        # The last character that LEFT the classifier, across chunks. "" is
+        # the start of the stream. self.out cannot be used for this: feed()
+        # empties it on every call, so it only ever remembers the current
+        # chunk. See _tail_can_open.
+        self._prev = ""
 
     def go_greedy(self) -> None:
         """Switch to greedy mode after construction.
@@ -1136,7 +1141,7 @@ class StreamSplitter:
 
             start = self._open_re.search(self.buf)
             if start:
-                self.out += self.buf[: start.start()]
+                self._release(self.buf[: start.start()])
                 self.buf = self.buf[start.start():]
                 # Wait for the end of the opening line before switching over,
                 # so a half-written name= attribute is not treated as content.
@@ -1146,7 +1151,6 @@ class StreamSplitter:
                 self.buf = self.buf[nl:]
                 self.inside = True
                 self.depth = 0
-                self.saw_any = True
                 # In greedy mode there is no captured name and every fence is
                 # the document, which is the mode's whole premise.
                 self.saw_file = (self.saw_file or self.greedy
@@ -1165,16 +1169,54 @@ class StreamSplitter:
                 # was held back a character at a time for no reason,
                 # fragmenting every delta and leaving a stray tail at the end
                 # of every answer.
-                if candidate and any(h.startswith(candidate) for h in self.hints):
+                if (candidate
+                        and any(h.startswith(candidate) for h in self.hints)
+                        and self._tail_can_open(n)):
                     keep = n
                     break
             if keep:
-                self.out += self.buf[:-keep]
+                self._release(self.buf[:-keep])
                 self.buf = self.buf[-keep:]
             else:
-                self.out += self.buf
+                self._release(self.buf)
                 self.buf = ""
             return
+
+    def _release(self, text: str) -> None:
+        """Hand text to the client and remember where that left us."""
+        if text:
+            self.out += text
+            self._prev = text[-1]
+
+    def _tail_can_open(self, keep: int) -> bool:
+        """Could buf[-keep:] still grow into a real OPENING fence?
+
+        A fence only opens at a line start -- _open_re anchors on (?:^|\\n).
+        The hold-back loop did not check that, and `lstrip` threw away the
+        evidence: for `see ```file` written mid-sentence it retained
+        " ```file", which then became position 0 of the next buffer, where
+        `^` matches. An inline mention of a fence opened a real one, and
+        everything after it was WITHHELD -- the one failure mode where the
+        user sees nothing at all rather than something wrong.
+
+        So: the tail may only be held if a line start actually precedes the
+        backticks, looking first inside the tail's own stripped whitespace,
+        then at the text before it in this buffer, then at the last
+        character that left the classifier on an earlier chunk.
+        """
+        tail = self.buf[-keep:]
+        stripped = tail.lstrip("\n \t")
+        if "\n" in tail[:len(tail) - len(stripped)]:
+            return True
+        before = self.buf[:-keep]
+        j = len(before) - 1
+        while j >= 0 and before[j] in " \t":
+            j -= 1
+        if j >= 0:
+            return before[j] == "\n"
+        # Ran off the front of this buffer too. "" is the start of the
+        # stream, which is a line start by definition.
+        return self._prev in ("", "\n")
 
     def finish(self) -> str:
         """Flush whatever is left once the stream ends."""

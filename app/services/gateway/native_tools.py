@@ -45,12 +45,28 @@ WHY IT IS OFF BY DEFAULT
    search query has never seen SAFETY_SECRET. Native tool calling puts that
    decision inside the main generation, where the secret is in context, and
    the argument goes to a third-party search API rather than to the user's
-   screen. main.scan_outbound() is the defense and it is not optional --
-   dispatch() takes it as an argument rather than looking it up, so there
-   is no way to wire this module in without supplying one.
+   screen. main.scan_outbound() is the defense: screen() takes it as a
+   REQUIRED argument rather than looking it up, so this module cannot be
+   wired in without one being supplied.
+
+   THAT GUARANTEES THE CALL, NOT THE CHECK, and the gap is live in the
+   default configuration. SAFETY_MODE defaults to "off" (main.py, and the
+   cdk/stack.py DEFAULTS the deployment uses), which selects
+   NoopSafetyFilter, whose inherited new_scan() returns the base OutputScan,
+   whose feed() returns None for every input. So with NATIVE_TOOLS=on and
+   SAFETY_MODE=off the argument is screened by a scanner that cannot refuse
+   anything. The signature enforces that a function is supplied; nothing
+   enforces that it is a scanner which actually scans. Turning NATIVE_TOOLS
+   on for a demo without also setting SAFETY_MODE=input_output ships the
+   exfiltration channel this section was written to close.
 """
 import json
 from typing import Callable, List, Optional
+
+# One definition of the estimator's constant. tools.py does not import this
+# module, so there is no cycle, and duplicating the number is how the two
+# estimates drift apart.
+from tools import CHARS_PER_TOKEN
 
 # Hard cap on tool rounds per turn. NOT a prompt rule.
 #
@@ -63,7 +79,7 @@ from typing import Callable, List, Optional
 MAX_TOOL_ROUNDS = 1
 
 
-def schemas(include_file: bool) -> List[dict]:
+def schemas(include_file: bool, include_search: bool = True) -> List[dict]:
     """The tool declarations sent to the engine.
 
     `include_file` exists because the document tool is the expensive one to
@@ -73,8 +89,30 @@ def schemas(include_file: bool) -> List[dict]:
     model is told the protocol exists. Declaring the tool only on turns that
     could plausibly want it keeps that gate while moving the final decision
     to the model, which is the actual point of the change.
+
+    `include_search` closes two separate holes, both of which cost a whole
+    extra generation to produce nothing:
+
+      * NO PROVIDER. make_search_provider() returns NoopSearch when
+        SEARCH_PROVIDER is off or the API key is missing, and run_tool then
+        answers "No results." Declaring a tool that cannot work invites the
+        model to spend the second generation -- the two-generations-per-turn
+        cost this module's header calls the feature's real price -- to be
+        told nothing came back.
+
+      * THE USER SAID NO. req.web_search=False is an explicit instruction
+        from the UI toggle. It used to gate only the side-call router, so
+        with NATIVE_TOOLS=on the tool was still declared and the model could
+        still reach a third party with it. An ignored opt-out is worse than
+        a missing feature, and worse still on a path that leaves the
+        platform.
+
+    Both are decided by the caller, which is the only place that knows
+    either fact.
     """
-    tools = [
+    tools = []
+    if include_search:
+        tools.append(
         {
             "type": "function",
             "function": {
@@ -99,8 +137,7 @@ def schemas(include_file: bool) -> List[dict]:
                     "required": ["query"],
                 },
             },
-        }
-    ]
+        })
     if include_file:
         tools.append({
             "type": "function",
@@ -128,6 +165,26 @@ def schemas(include_file: bool) -> List[dict]:
             },
         })
     return tools
+
+
+def schema_tokens(declared: Optional[List[dict]]) -> int:
+    """Rough token cost of the tool declarations themselves.
+
+    The schemas are serialised into the request alongside the prompt and are
+    charged against the same context window, but they do NOT pass through
+    main.prompt_reserve() -- that measures AGENT_PROMPT, and these live in
+    payload["tools"]. Left unsubtracted they are a silent overdraft on the
+    trim: ~115 tokens for web_search, ~233 with generate_file.
+
+    Estimated from the serialised JSON for the same reason everything else
+    here is -- the gateway has no tokenizer, and the engine's own template
+    for tools is not knowable from this side. It is deliberately an
+    OVER-estimate: json.dumps keeps the structural punctuation a template
+    would drop, and spending a few tokens of headroom is the cheap error.
+    """
+    if not declared:
+        return 0
+    return len(json.dumps(declared)) // CHARS_PER_TOKEN
 
 
 def collect(chunks: List[dict]) -> List[dict]:
@@ -179,27 +236,61 @@ def screen(calls: List[dict], scan_outbound: Callable[[str], Optional[str]]):
     without it: `scan_outbound` is a required argument, not a module-level
     import, so there is no configuration in which this is skipped.
 
-    Every string value in every argument is scanned, not just the ones we
-    expect to matter. A tool argument is model output heading somewhere
-    other than the user's screen, and the scanner that watches the answer
-    stream has never seen it.
+    Every string in every argument is scanned, at any depth, and the RAW
+    argument blob is scanned too. Both passes are needed and neither is
+    redundant:
+
+      * The raw blob catches anything the parsed walk could structurally
+        miss -- a secret in a KEY rather than a value, and a secret inside
+        arguments that fail to parse at all.
+      * The parsed walk catches what the raw blob cannot: JSON escaping can
+        split a literal, so "BLUE\\u0046ALCON42" is invisible in the raw
+        text and plain in the decoded value.
+
+    This used to iterate `args.values()` and test `isinstance(value, str)`,
+    which is top-level only. Harmless against today's two flat schemas, and
+    silently open the moment a schema gains a nested parameter -- while the
+    docstring claimed the coverage it did not have.
+
+    A tool argument is model output heading somewhere other than the user's
+    screen, and the scanner that watches the answer stream has never seen it.
 
     Blocked calls are dropped, not raised: the turn continues without that
     tool. Refusing the whole request would turn a contained leak attempt
     into a denial of service any user could trigger on themselves.
     """
+    def walk(value) -> Optional[str]:
+        """Depth-first over anything json.loads can produce."""
+        if isinstance(value, str):
+            return scan_outbound(value)
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                reason = scan_outbound(key) if isinstance(key, str) else None
+                if reason:
+                    return reason
+                reason = walk(inner)
+                if reason:
+                    return reason
+            return None
+        if isinstance(value, (list, tuple)):
+            for inner in value:
+                reason = walk(inner)
+                if reason:
+                    return reason
+        return None
+
     safe, blocked = [], []
     for call in calls:
+        # Raw first, so it runs even when the blob does not parse.
+        raw = call.get("arguments")
+        reason = scan_outbound(raw) if isinstance(raw, str) else None
+
         args = arguments_of(call)
         if args is None:
-            blocked.append((call, "unparseable arguments"))
+            blocked.append((call, reason or "unparseable arguments"))
             continue
-        reason = None
-        for value in args.values():
-            if isinstance(value, str):
-                reason = scan_outbound(value)
-                if reason:
-                    break
+        if not reason:
+            reason = walk(args)
         if reason:
             blocked.append((call, reason))
         else:
