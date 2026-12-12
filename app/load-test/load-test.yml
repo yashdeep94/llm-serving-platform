@@ -1,23 +1,59 @@
 # COLLAPSE test. Arrival rate chosen to EXCEED inference capacity.
 #
-# Measured on Fargate (4 vCPU, 4 slots, Qwen3.5-2B Q4_K_M, 200-token answers):
-#   max sustainable rate = 4 slots / 25.8 s = 0.155 requests/s
+# RECALIBRATED for vLLM on an L4 GPU. The previous numbers in this file were
+# measured on the retired Fargate/llama.cpp stack (4 CPU slots, Qwen3.5-2B
+# Q4_K_M, 25.8 s per request, 0.155 req/s). That deployment no longer exists.
+# The current one is ~5.4x faster, which inverted this test: at the old
+# 30-arrivals-over-60s the collapse test ran at 60% of capacity and returned
+# 30/30 HTTP 200s. It demonstrated nothing. These numbers come from
+# design/13_final-design.md section 8, so the YAML and the design agree.
 #
-# 30 arrivals over 60 s = 0.5 requests/s, about 3x capacity.
-# Little's Law: 0.5/s x 25.8 s = about 13 slots needed, only 4 exist.
-# In 60 s the server completes about 9 requests; about 21 are left queued
-# when Artillery stops sending, and the backlog takes about 2-3 minutes to
-# drain. Wait until /debug/slots shows all slots idle before the next run.
+# Capacity, from cdk/stack.py DEFAULTS:
+#   max_num_seqs 8, generation_time_s 9.6  -> mu = 8 / 9.6 = 0.83 req/s
+#   queue_depth_max 30                     -> max_inflight = 8 + 30 = 38
+#
+# 150 arrivals over 60 s = 2.5 req/s, about 3x capacity.
+#   backlog growth   2.5 - 0.83       = 1.67 req/s
+#   admission fills  38 / 1.67        = 23 s   -> first 429 at about 23 s
+#   served in 60 s   0.83 x 60        = 50
+#   still in flight at cutoff          = 38
+#   shed             150 - 50 - 38    = 62, about 41% of arrivals
+#   drain after stop 38 / 0.83        = 46 s
+# Wait out that 46 s (poll /debug/slots) before the next run.
+#
+# EVERY 429 HERE SHOULD BE "at_capacity", NOT "rate_limited". The token
+# bucket cannot fire in this scenario, and not because the rate is too low:
+# a shed request is charged at stage 3 and fully refunded when stage 5
+# rejects it (pipeline.py RateLimit.release). Net cost of a shed request is
+# zero, so once admission saturates the bucket REFILLS at +122 tokens/s while
+# the system sheds. A "rate_limited" body appearing here means something
+# changed. The two are told apart by the JSON body, not the status code:
+#   admission     {"error": "at_capacity",   ... "inflight": n}
+#   token bucket  {"error": "rate_limited",  ... "tokens_remaining": n}
+# Artillery reports status codes only, so read /debug/slots for the
+# counters {admitted, shed, rate_limited}; POST /debug/counters/reset
+# zeroes them between runs.
+#
+# A 504 IN THIS REPORT IS A BUG, not a result. Worst admitted request is
+# 38 / 0.83 + 9.6 = 55.4 s against a 120 s ALB idle timeout, so nothing
+# should ever reach the balancer's patience. The synth-time assertion in
+# cdk/stack.py guards this arithmetic.
+#
+# Rates work against the local compose stack too (mu = 1.48 req/s,
+# max_inflight 12): 2.5 req/s still exceeds it, filling admission in ~12 s.
 #
 # Run: artillery run --target http://$ALB_DNS load-test/load-test.yml
+#      (without --target this hits the localhost default below)
 config:
   target: "http://localhost:8000"
   http:
-    timeout: 180          # Artillery default is 10s: far too short for an LLM
+    timeout: 180          # Must outlast the 120s ALB idle timeout, so a
+                          # timeout in this report is the SERVER giving up
+                          # and not Artillery's own impatience.
   phases:
     - name: "collapse"
       duration: 60
-      arrivalCount: 30
+      arrivalCount: 150
   payload:
     path: "prompts.csv"
     fields:

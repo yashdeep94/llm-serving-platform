@@ -1,23 +1,49 @@
 # CONTAINMENT test. Arrival rate chosen to stay BELOW inference capacity,
 # so the queue stays near zero and individual failures are visible cleanly.
 #
-# Measured on Fargate (4 vCPU, 4 slots, Qwen3.5-2B Q4_K_M, 200-token answers):
-#   aggregate 31 tokens/s, 25.8 s per request at full load
-#   max sustainable rate = 4 slots / 25.8 s = 0.155 requests/s
+# RECALIBRATED for vLLM on an L4 GPU, alongside load-test.yml. The previous
+# numbers were measured on the retired Fargate/llama.cpp stack (4 CPU slots,
+# 25.8 s per request, 0.155 req/s). This test was never WRONG the way the
+# collapse test was -- it did stay under capacity -- but it ran at 6% of it,
+# which makes it a connectivity smoke test rather than a containment claim.
+# You cannot show "the queue stays near zero" when nothing ever arrives at
+# the queue. Its old header also described 10 arrivals over 120 s while the
+# config below specified 12 over 240. These numbers come from
+# design/13_final-design.md section 8, so the YAML and the design agree.
 #
-# 10 arrivals over 120 s = 0.083 requests/s, about half of capacity.
-# Little's Law: 0.083/s x 16-26 s = about 1.3-2.2 slots busy out of 4.
+# Capacity, from cdk/stack.py DEFAULTS:
+#   max_num_seqs 8, generation_time_s 9.6  -> mu = 8 / 9.6 = 0.83 req/s
+#   queue_depth_max 30                     -> max_inflight = 8 + 30 = 38
+#
+# 96 arrivals over 240 s = 0.4 req/s, about half of capacity.
+#   utilisation      0.4 / 0.83        = 48%
+#   Little's Law     0.4 x 9.6         = 3.84 of 8 slots busy
+#   gateway inflight                   ~ 4 of 38, about 10%
+#
+# WHAT PASSING LOOKS LIKE: zero 429s of either kind, zero 504s, and a p95
+# close to the uncontended generation time. That is the actual claim --
+# half-loaded, queue empty, latency flat. If a 429 appears here the capacity
+# constants are wrong, not the test.
+#
+# Rate works against the local compose stack too (mu = 1.48 req/s): 0.4 req/s
+# is 27% of local capacity, so it stays contained there as well.
+#
 # Recalibrate with scripts/measure_throughput.py if the deployment changes.
+# The 0.83 req/s above is DERIVED from max_num_seqs and generation_time_s,
+# not measured on the GPU being presented.
 #
 # Run: artillery run --target http://$ALB_DNS load-test/load-test-containment.yml
+#      (without --target this hits the localhost default below)
 config:
   target: "http://localhost:8000"
   http:
-    timeout: 180
+    timeout: 180          # Must outlast the 120s ALB idle timeout, so a
+                          # timeout in this report is the SERVER giving up
+                          # and not Artillery's own impatience.
   phases:
     - name: "containment"
       duration: 240
-      arrivalCount: 12
+      arrivalCount: 96
   payload:
     path: "prompts.csv"
     fields:
