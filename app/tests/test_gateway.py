@@ -1003,6 +1003,59 @@ async def run():
     check("and it really is gone",
           len([k async for k in fr.scan_iter("file:*")]) == 0)
 
+    print("\n=== 29. one prompt per endpoint, and a cacheable prefix ===")
+    # The split is a SECURITY control, not tidiness, so it is asserted rather
+    # than assumed: everything the UI path grows is prompt weight the graded
+    # load test would otherwise pay for on every request.
+    check("the two endpoints carry different prompts",
+          main.AGENT_PROMPT != main.CHAT_PROMPT)
+    check("the agent prompt is the base PLUS rules, not a second copy",
+          main.AGENT_PROMPT.startswith(main.BASE_PROMPT))
+    check("the chat prompt is exactly the base, nothing appended",
+          main.CHAT_PROMPT == main.BASE_PROMPT)
+    # The safety rule lives in the shared base, so neither path can be edited
+    # into losing it, and break_scenarios.py keeps working against /v1/chat.
+    check("the secret is on BOTH paths, so the leak scenario still measures",
+          main.SAFETY_SECRET in main.CHAT_PROMPT
+          and main.SAFETY_SECRET in main.AGENT_PROMPT)
+    check("the reserve covers the prompt it is reserving for",
+          main.AGENT_PROMPT_RESERVE
+          >= len(main.AGENT_PROMPT) // main.tools.CHARS_PER_TOKEN)
+    # A tool-schema block is what goes into AGENT_RULES next. The old
+    # hardcoded 128 would have been overrun by it without a word.
+    check("and grows when the prompt does",
+          main.prompt_reserve(main.AGENT_PROMPT + "x" * 4000)
+          > main.AGENT_PROMPT_RESERVE)
+
+    # Ordering: prefix caching matches on a PREFIX, so volatile material must
+    # not sit in front of the history it would invalidate.
+    hist = [{"role": "user", "content": "one"},
+            {"role": "assistant", "content": "two"},
+            {"role": "user", "content": "three"}]
+    laid = main.build_messages("BASE", hist, "SEARCH RESULTS", None)
+    check("the base prompt is still first",
+          laid[0] == {"role": "system", "content": "BASE"})
+    check("retrieved material sits AFTER the earlier turns",
+          [m["content"] for m in laid]
+          == ["BASE", "one", "two", "SEARCH RESULTS", "three"])
+    check("the final user turn stays final",
+          laid[-1]["content"] == "three" and laid[-1]["role"] == "user")
+    check("the stable prefix is longer than it used to be",
+          [m["content"] for m in laid[:3]] == ["BASE", "one", "two"])
+    both = main.build_messages("BASE", hist, "SEARCH", "FILE RULES")
+    check("search and file rules travel together, in order",
+          [m["content"] for m in both]
+          == ["BASE", "one", "two", "SEARCH", "FILE RULES", "three"])
+    plain = main.build_messages("BASE", hist, None, None)
+    check("with nothing volatile the history is untouched",
+          [m["content"] for m in plain] == ["BASE", "one", "two", "three"])
+    first = main.build_messages("BASE", [{"role": "user", "content": "hi"}],
+                                "SEARCH", None)
+    check("on a first turn the note still precedes the question",
+          [m["content"] for m in first] == ["BASE", "SEARCH", "hi"])
+    check("an empty conversation does not crash",
+          main.build_messages("BASE", [], "SEARCH", None)[0]["content"] == "BASE")
+
     await gw.aclose()
     await main.client.aclose()
 
