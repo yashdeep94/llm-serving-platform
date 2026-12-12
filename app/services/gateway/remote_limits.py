@@ -46,6 +46,13 @@ class RemoteLimiter:
         self.max_inflight = max_inflight
         self.lease_ttl_s = lease_ttl_s
         self.degraded = False
+        # Mirrors Limiter's surface so /debug/config reads the same keys in
+        # both architectures. The remote limiter cannot observe lease expiry
+        # -- that happens inside the limiter service -- so it reports zero
+        # rather than omitting the field and 500-ing the console.
+        self.degraded_ops = 0
+        self.last_degraded_at = 0.0
+        self.expired_leases = 0
         # One pooled client for the life of the process. A client per call
         # would open a new TCP connection per request and the benchmark would
         # be measuring connection setup, which is a mistake rather than an

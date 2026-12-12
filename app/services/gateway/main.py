@@ -545,6 +545,15 @@ async def lifespan(app: FastAPI):
         log(event="auth_init_failed", mode=AUTH_MODE, error=str(exc))
         raise
 
+    # Same posture as auth_init_failed above: refuse to start rather than
+    # serve a system that will refuse a class of legal requests forever.
+    try:
+        limits.check_burst_floor(MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS,
+                                 tools.MAX_CONTEXT_TOKENS)
+    except ValueError as exc:
+        log(event="burst_floor_violation", error=str(exc))
+        raise
+
     global analytics_sink
     analytics_sink = analytics.make_sink(analytics.ANALYTICS_MODE, limiter.redis)
 
@@ -1022,6 +1031,30 @@ async def stream_events(req: ChatRequest, stats: dict):
         status = exc.status
         stats["outcome"] = "upstream"
         yield sse({"type": "error", "error": "upstream", "status": exc.status, "detail": exc.message})
+    except Exception as exc:
+        # ADDED, and this is the one that was actually happening. generate()
+        # converts ConnectError to 503 and TimeoutException to 504, but an
+        # engine that dies MID-STREAM raises httpx.RemoteProtocolError, which
+        # is neither. It escaped this handler entirely, the finally below ran
+        # finish_metrics(stats, 200), and the request was recorded a success.
+        #
+        # Measured, before this block existed: engine killed 2 s into a
+        # stream, client received 58 delta frames and NO terminal frame, and
+        # the gateway logged
+        #     {"event":"request_complete","status":200,"output_tokens":58,
+        #      "tokens_per_second":35.5}
+        #     {"event":"usage","outcome":"ok",...}
+        # A truncated answer, a dead engine, and the system's own record says
+        # it went fine. Nothing to alarm on, and the analytics lake counts it
+        # as a satisfied user.
+        status = 502
+        stats["outcome"] = "upstream"
+        log(event="request_failed", user_id=req.user_id, stream=True,
+            error=type(exc).__name__, detail=str(exc)[:200],
+            output_tokens=stats["output_tokens"])
+        emit_metrics(UpstreamErrors=1)
+        yield sse({"type": "error", "error": "upstream", "status": status,
+                   "detail": "the engine closed the connection mid-answer"})
     finally:
         finish_metrics(stats, status)
         # ADDED. This finally is the ONLY correct place to release the lease on
@@ -1802,6 +1835,21 @@ async def agent(req: AgentRequest, request: Request):
                 yield sse({"type": "error", "error": "upstream",
                            "status": exc.status, "detail": exc.message})
                 return
+            except Exception as exc:
+                # Same gap as stream_events -- see the comment there. An
+                # engine that dies mid-stream raises RemoteProtocolError,
+                # which is not an UpstreamError, and without this the agent
+                # path also recorded a killed stream as a 200.
+                status = 502
+                stats["outcome"] = "upstream"
+                log(event="request_failed", user_id=req.user_id, agent=True,
+                    error=type(exc).__name__, detail=str(exc)[:200],
+                    output_tokens=stats["output_tokens"])
+                emit_metrics(UpstreamErrors=1)
+                yield sse({"type": "error", "error": "upstream",
+                           "status": status,
+                           "detail": "the engine closed the connection mid-answer"})
+                return
             finally:
                 finish_metrics(stats, status)
                 await settle(stats)
@@ -1936,6 +1984,13 @@ async def debug_config(request: Request):
         "auth_mode": AUTH_MODE,
         "redis_backed": limiter.backed,
         "redis_degraded": limiter.degraded,
+        # ADDED. `redis_degraded` alone is a latch -- it says the limiter is
+        # unhappy NOW but not for how long, how many requests went through
+        # unprotected, or whether it ever came back. These three are what an
+        # operator actually needs during an incident.
+        "degraded_ops": getattr(limiter, "degraded_ops", 0),
+        "last_degraded_at": getattr(limiter, "last_degraded_at", 0.0),
+        "expired_leases": getattr(limiter, "expired_leases", 0),
     }
 
 

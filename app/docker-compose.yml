@@ -94,7 +94,7 @@ services:
       # allows, so the measurement is the cost of asking rather than the cost
       # of being refused. Both variants get the identical override.
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
-      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-8000}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
       SAFETY_MODE: "off"
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"      # no CloudWatch locally
@@ -137,7 +137,7 @@ services:
       # same work. Outcome shape is the first thing to check in a comparison,
       # before any percentile.
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
-      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-8000}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
     depends_on:
       valkey:
         condition: service_healthy
@@ -165,7 +165,7 @@ services:
       QUEUE_DEPTH_MAX: "4"
       MAX_OUTPUT_TOKENS: "2048"
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
-      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-8000}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
       SAFETY_MODE: "off"
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"
@@ -253,7 +253,7 @@ services:
       QUEUE_DEPTH_MAX: "4"
       MAX_OUTPUT_TOKENS: "2048"
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
-      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-8000}"
+      ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
       SAFETY_MODE: "off"
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"

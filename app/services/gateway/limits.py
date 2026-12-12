@@ -53,6 +53,35 @@ import time
 import uuid
 from typing import Optional, Tuple
 
+try:
+    import tracing
+except Exception:                                      # pragma: no cover
+    tracing = None
+
+# How often a CONTINUING outage may re-log. The first degraded op always
+# logs; after that this floor stops a Valkey outage from writing one line per
+# request, which is its own kind of unreadable.
+DEGRADE_LOG_EVERY_S = float(os.environ.get("DEGRADE_LOG_EVERY_S", "30"))
+
+
+def _emit(fields: dict) -> None:
+    """Structured log line, carrying the trace id when there is one.
+
+    limits.py cannot import main.py -- main.py imports limits.py -- so this
+    duplicates main.log() rather than calling it. The duplication is small
+    and the alternative is this file's most important lines being the only
+    ones in the system a trace cannot join.
+    """
+    out = {"component": "gateway"}
+    out.update(fields)
+    if tracing is not None:
+        try:
+            out.update(tracing.log_fields())
+        except Exception:
+            pass
+    out["ts"] = round(time.time(), 3)
+    print(json.dumps(out), flush=True)
+
 try:  # redis is optional so the module still imports for local/unit runs
     import redis.asyncio as aioredis
 except ImportError:  # pragma: no cover
@@ -71,19 +100,65 @@ REDIS_URL = os.environ.get("REDIS_URL", "")
 # and the load test measures the GPU rather than this file.
 #
 # BURST HAS A FLOOR, and it is not a matter of taste: it must be at least the
-# cost of ONE maximal request (MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS, 6144 by
-# default). A bucket smaller than that is not a budget, it is a wall -- the
-# largest legal request can never be afforded no matter how long the caller
-# waits, because refill stops at `burst`. 6000 was below that floor and made
-# a full-sized conversation permanently un-sendable while /v1/quota cheerfully
-# reported a full bucket.
+# cost of ONE maximal request. A bucket smaller than that is not a budget, it
+# is a wall -- the largest legal request can never be afforded no matter how
+# long the caller waits, because refill stops at `burst`. 6000 was below that
+# floor and made a full-sized conversation permanently un-sendable while
+# /v1/quota cheerfully reported a full bucket.
+#
+# CHANGED, and the floor was wrong a SECOND time. It was computed as
+# MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS = 6144, which is right for /v1/chat
+# and WRONG for /v1/agent. The agent path also reserves MAX_CONTEXT_TOKENS
+# up front for search results and attachments it has not fetched yet, so a
+# maximal agent request costs 4096 + 3500 + 2048 = 9644 against a burst of
+# 8000. Measured, on the running stack: a 16,200-character conversation at
+# max_tokens=512 returned
+#
+#     /v1/agent  413 {"requested": 8064, "capacity": 8000}
+#     /v1/chat   200
+#     /v1/quota  {"balance": 8000, "capacity": 8000}
+#
+# -- the SAME conversation, refused forever on the product endpoint the UI
+# actually calls, served on the frozen one, with the meter reading full. The
+# identical failure the paragraph above says was already found and fixed,
+# reintroduced by a term nobody added to the sum.
+#
+# 10000 covers the agent's worst case with headroom. The floor is now
+# ASSERTED at startup (see check_burst_floor) rather than left as a comment,
+# because a comment has now failed to prevent this twice.
 ANON_REFILL_TPS = float(os.environ.get("ANON_REFILL_TPS", "300"))
-ANON_BURST_TOKENS = float(os.environ.get("ANON_BURST_TOKENS", "8000"))
+ANON_BURST_TOKENS = float(os.environ.get("ANON_BURST_TOKENS", "10000"))
 
 # Signed-in callers, bucketed by verified Cognito `sub`. Higher, because the
 # identity is not forgeable and the cost is attributable to a real account.
 USER_REFILL_TPS = float(os.environ.get("USER_REFILL_TPS", "1000"))
 USER_BURST_TOKENS = float(os.environ.get("USER_BURST_TOKENS", "20000"))
+
+
+def check_burst_floor(max_input: int, max_output: int, max_context: int) -> None:
+    """Refuse to start if a bucket is smaller than one maximal request.
+
+    This is an ASSERTION, not a warning, and it is deliberate. A burst below
+    the floor does not degrade gracefully -- it makes a class of legal
+    requests permanently unserveable while every meter in the system reports
+    a healthy, full bucket. There is no log line a user can see and no retry
+    that can succeed. Of the two failures, a gateway that will not boot is by
+    far the cheaper one to diagnose.
+
+    The constants live in main.py and tools.py, so they are passed in rather
+    than imported: limits.py must not import main.py, which imports limits.py.
+    """
+    floor = max_input + max_context + max_output
+    for name, burst in (("ANON_BURST_TOKENS", ANON_BURST_TOKENS),
+                        ("USER_BURST_TOKENS", USER_BURST_TOKENS)):
+        if burst < floor:
+            raise ValueError(
+                "{} is {:.0f}, below the floor of {} "
+                "(MAX_INPUT_TOKENS {} + MAX_CONTEXT_TOKENS {} + "
+                "MAX_OUTPUT_TOKENS {}). A bucket smaller than one maximal "
+                "request refuses that request forever while /v1/quota "
+                "reports a full balance.".format(
+                    name, burst, floor, max_input, max_context, max_output))
 
 # Admission. See §4: queue_depth_max is derived from the ALB idle timeout, not
 # picked. ADMISSION_MAX_INFLIGHT is the running batch plus the queue we are
@@ -207,7 +282,10 @@ class Limiter:
         self._give_back = None
         self._acquire = None
         self.degraded = False
-        self._degraded_logged = False
+        self.degraded_ops = 0
+        self.expired_leases = 0
+        self.last_degraded_at = 0.0
+        self._last_degrade_log = 0.0
         if redis_url and aioredis is not None:
             self.redis = aioredis.from_url(
                 redis_url, decode_responses=True,
@@ -225,13 +303,55 @@ class Limiter:
     def _degrade(self, op: str) -> None:
         """Fail-open is a policy, not an accident -- but a silent one is
         indistinguishable from working. Every protection in this file can be
-        switched off by a single Redis fault, so each one says so once."""
+        switched off by a single Redis fault, so each one says so.
+
+        CHANGED, and this was the project's own Result 3 happening inside the
+        component that experiment was about. Measured before this rewrite:
+        Valkey paused, three requests served with limits entirely OFF,
+        /health green throughout, and EXACTLY ONE log line ever produced --
+        after which `degraded` stayed true forever, including long after
+        recovery. Three separate defects in eight lines:
+
+          1. `_degraded_logged` was never reset, so a second outage an hour
+             later logged NOTHING. The first failing op won the label
+             permanently and no later one was ever named.
+          2. `degraded` was never cleared, so the one operator-visible flag
+             was wrong in BOTH directions: silent during the outage, lying
+             after it.
+          3. The module docstring claimed "both limiters allow the request
+             and emit a metric". No metric was emitted -- this was a bare
+             print(), so the single line it produced carried no trace, no
+             span and no timestamp, and could not be alarmed on.
+
+        Now: edge-triggered with a rate floor so an outage cannot flood the
+        log, a counter on every degraded op so the DURATION and VOLUME are
+        visible, and the structured logger so the line joins its trace.
+        """
+        self.degraded_ops += 1
+        now = time.time()
+        first = not self.degraded
         self.degraded = True
-        if not self._degraded_logged:
-            self._degraded_logged = True
-            print(json.dumps({"component": "gateway", "event": "limiter_degraded",
-                              "op": op, "note": "failing open; limits are OFF"}),
-                  flush=True)
+        self.last_degraded_at = now
+        if first or (now - self._last_degrade_log) >= DEGRADE_LOG_EVERY_S:
+            self._last_degrade_log = now
+            _emit({"event": "limiter_degraded", "op": op,
+                   "note": "failing open; limits are OFF",
+                   "degraded_ops": self.degraded_ops,
+                   "first": first})
+
+    def _recovered(self) -> None:
+        """Called after any successful Redis op.
+
+        The counterpart to _degrade, and the half that was missing. An
+        operator needs to know that limits came BACK, not only that they
+        went away -- a dashboard that latches on the first fault is a
+        dashboard nobody trusts by the second incident.
+        """
+        if self.degraded:
+            self.degraded = False
+            _emit({"event": "limiter_recovered",
+                   "degraded_ops": self.degraded_ops,
+                   "degraded_for_s": round(time.time() - self.last_degraded_at, 1)})
 
     async def charge(self, identity: str, authenticated: bool,
                      tokens: int) -> Tuple[bool, int, int]:
@@ -256,6 +376,7 @@ class Limiter:
         except Exception:
             self._degrade("charge")
             return True, -1, 0
+        self._recovered()
         return bool(int(allowed)), int(remaining), int(retry)
 
     def capacity(self, authenticated: bool) -> int:
@@ -317,6 +438,7 @@ class Limiter:
         except Exception:
             self._degrade("redis")
             return True, None, -1
+        self._recovered()
         if not int(granted):
             return False, None, int(inflight)
         return True, lease_id, int(inflight)
@@ -325,9 +447,32 @@ class Limiter:
         if lease_id is None or self.redis is None:
             return
         try:
-            await self.redis.zrem("admit:inflight", lease_id)
+            removed = await self.redis.zrem("admit:inflight", lease_id)
         except Exception:
             self._degrade("redis")
+            return
+        self._recovered()
+        # ADDED. zrem returning 0 means this lease was ALREADY swept by
+        # ACQUIRE_LUA's ZREMRANGEBYSCORE -- the request outlived its own
+        # lease and the GPU slot it stood for was handed to someone else
+        # while it was still generating.
+        #
+        # This return value used to be discarded, which is why the condition
+        # has never been observed rather than never occurred. It matters
+        # because the lease TTL is a fixed INFERENCE_READ_TIMEOUT_S + 30
+        # (90 s by default) while a legal max_tokens=2048 request takes
+        # 108-205 s at 32-way occupancy -- so under exactly the load
+        # admission control exists for, leases expire under live requests,
+        # inflight reads low, and MORE work is admitted. Admission control
+        # inverts into an amplifier.
+        #
+        # One counter is not the fix. It is what turns the paragraph above
+        # from an argument into a number, which is what the fix needs.
+        if not int(removed or 0):
+            self.expired_leases += 1
+            _emit({"event": "lease_expired_before_release",
+                   "lease_ttl_s": self.lease_ttl_s,
+                   "expired_leases": self.expired_leases})
 
     async def inflight(self) -> int:
         """Current depth, for /debug and for the queue-position hint the UI
