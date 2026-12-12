@@ -78,6 +78,11 @@ npm --prefix ui install && npm --prefix ui run build
 PYTHONPATH=services/gateway .venv/bin/python tests/test_gateway.py
 ```
 
+macOS, Linux and Windows all work. On Windows use `py -m venv`,
+`.venv\Scripts\python`, and set `PYTHONPATH` with `$env:` first — or run the
+whole thing in WSL2 and the block above works as written.
+[CONTRIBUTING.md](CONTRIBUTING.md) spells all of that out.
+
 Then bring up the local stack, which needs no GPU and no model at all:
 
 ```bash

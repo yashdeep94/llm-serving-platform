@@ -6,8 +6,10 @@
 > [../../CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 The real inference tier is vLLM on an NVIDIA L4. That image is x86-64 + CUDA
-only, so it **cannot** run on an Apple Silicon Mac — Rosetta does not provide a
-GPU. There are three local options instead, and they test different things.
+only, so setup C needs an actual NVIDIA GPU — on Linux, or on Windows through
+WSL2. It will not run on an Apple Silicon Mac (Rosetta does not provide a GPU)
+or on any machine without one. There are three local options, and they test
+different things.
 
 | | Engine | Real tokens? | Engine `/metrics`? | Good for |
 |---|---|---|---|---|
@@ -82,9 +84,10 @@ gateway's own figures — in flight, admitted, shed, rate limited — come from
 Valkey and are unaffected. That degradation is deliberate: engine metrics are
 best-effort, admission numbers are not.
 
-`INFERENCE_READ_TIMEOUT_S` is raised to 120 because a 14B model on Metal runs
-around 14 tok/s, well under the ~166 tok/s the L4 is sized for. Leave the
-deployed value at 60.
+`INFERENCE_READ_TIMEOUT_S` is raised to 120 because a 14B model on consumer
+hardware runs at roughly 10–20 tok/s — about 14 tok/s on Apple Silicon, similar
+on a mid-range desktop GPU — well under the ~166 tok/s the L4 is sized for.
+Leave the deployed value at 60.
 
 ---
 
