@@ -47,7 +47,7 @@ const SAVE_INTERVAL_MS = 700;
  *  be reachable without a mouse. */
 const ACTION =
   "flex items-center gap-1.5 rounded px-1.5 py-1 text-[12px] text-ink-faint " +
-  "opacity-0 transition hover:text-ink focus-visible:opacity-100 group-hover:opacity-100";
+  "touch-visible opacity-0 transition hover:text-ink focus-visible:opacity-100 group-hover:opacity-100";
 
 function Dots() {
   return (
@@ -216,6 +216,11 @@ export function Chat() {
   }, []);
 
   useEffect(() => {
+    // Not on an empty conversation. The welcome screen is centred and, on a
+    // short viewport, taller than its scrollport -- so sticking to the bottom
+    // scrolls the headline out of sight before the user has read a word of
+    // it. There is nothing to follow until there is a message to follow.
+    if (!active?.messages.length) return;
     if (stickRef.current) scrollToBottom();
   }, [active?.messages, scrollToBottom]);
 
@@ -345,8 +350,13 @@ export function Chat() {
     [patchSession, patchMessage],
   );
 
-  const send = useCallback(() => {
-    const text = draft.trim();
+  // `override` is for the suggestion chips, which used to call setDraft and
+  // nothing else -- they filled an input at the far bottom of the viewport
+  // while the chip itself sat centred, so clicking one read as a dead
+  // control. They send now, and the text comes from the chip rather than
+  // from state that has not been committed yet.
+  const send = useCallback((override?: string) => {
+    const text = (override ?? draft).trim();
     if ((!text && attachments.length === 0) || !active) return;
 
     // Sending while a reply is still arriving: stop that one first.
@@ -569,21 +579,21 @@ export function Chat() {
           className="relative min-h-0 flex-1 overflow-y-auto"
         >
           {isEmpty ? (
-            <div className="h-full px-4 pb-16 md:px-6">
-              <div className="mx-auto flex h-full max-w-[52rem] flex-col justify-center">
-                <h2 className="font-serif text-[2rem] leading-tight text-ink">
+            <div className="min-h-full px-4 py-6 sm:py-10 md:px-6">
+              <div className="mx-auto flex min-h-full max-w-[52rem] flex-col justify-center">
+                <h2 className="font-serif text-[1.625rem] leading-tight text-ink sm:text-[2rem]">
                   What should we work through?
                 </h2>
-                <p className="mt-2.5 max-w-[44ch] text-[14px] leading-relaxed text-ink-soft">
+                <p className="mt-2 max-w-[44ch] text-[13.5px] leading-relaxed text-ink-soft sm:mt-2.5 sm:text-[14px]">
                   Running Qwen3-14B on a single GPU. Responses stream as they are
                   generated, and you can stop one at any time.
                 </p>
-                <ul className="mt-7 grid gap-2 sm:grid-cols-2">
+                <ul className="mt-5 grid gap-2 sm:mt-7 sm:grid-cols-2">
                   {SUGGESTIONS.map((s) => (
                     <li key={s}>
                       <button
                         type="button"
-                        onClick={() => setDraft(s)}
+                        onClick={() => void send(s)}
                         className="h-full w-full rounded-lg border border-rule bg-paper-sunk/40
                                    px-3.5 py-3 text-left text-[13px] leading-snug text-ink-soft
                                    transition hover:border-ink/25 hover:text-ink"
@@ -649,7 +659,7 @@ export function Chat() {
                             <CopyButton
                               text={m.content}
                               label="Copy this message"
-                              className="rounded p-1 text-ink-faint opacity-0 transition
+                              className="rounded p-1 text-ink-faint touch-visible opacity-0 transition
                                          hover:text-ink focus-visible:opacity-100
                                          group-hover:opacity-100 [&>span]:hidden"
                             />
@@ -661,14 +671,14 @@ export function Chat() {
                               }}
                               aria-label="Edit this message"
                               title="Edit this message"
-                              className="rounded p-1 text-ink-faint opacity-0 transition
+                              className="rounded p-1 text-ink-faint touch-visible opacity-0 transition
                                          hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
                             >
                               <Pencil size={12.5} />
                             </button>
                           </div>
                           <div className="min-w-0">
-                            <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink px-3.5 py-2.5 text-[14.5px] leading-relaxed text-paper">
+                            <div className="whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-ink px-3.5 py-2.5 text-[14.5px] leading-relaxed text-paper">
                               {m.content}
                             </div>
                             {m.attachments && m.attachments.length > 0 && (
@@ -736,8 +746,14 @@ export function Chat() {
                         <Notice
                           key="notice"
                           failure={m.failure}
+                          // No retry on these two. "stopped" was the
+                          // user's own doing, and a conversation over the
+                          // input budget fails identically every time --
+                          // offering a button that cannot work is worse
+                          // than offering none.
                           onRetry={
-                            m.failure.kind === "stopped"
+                            m.failure.kind === "stopped" ||
+                            m.failure.kind === "context_full"
                               ? undefined
                               : () => retry(m.id)
                           }

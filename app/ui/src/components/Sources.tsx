@@ -34,9 +34,11 @@ export function Sources({ sources }: { sources: Source[] }) {
           size={13}
           className={`transition-transform ${open ? "" : "-rotate-90"}`}
         />
-        {sources.length} source{sources.length === 1 ? "" : "s"}
+        <span className="shrink-0">
+          {sources.length} source{sources.length === 1 ? "" : "s"}
+        </span>
         {!open && (
-          <span className="ml-1 truncate text-ink-faint">
+          <span className="ml-1 min-w-0 truncate text-ink-faint">
             {sources.slice(0, 3).map(s => hostOf(s.url)).join(", ")}
           </span>
         )}
@@ -61,7 +63,7 @@ export function Sources({ sources }: { sources: Source[] }) {
                     <span className="truncate">{s.title || hostOf(s.url)}</span>
                     <ExternalLink
                       size={11}
-                      className="shrink-0 text-ink-faint opacity-0 transition group-hover:opacity-100"
+                      className="shrink-0 text-ink-faint touch-visible opacity-0 transition group-hover:opacity-100"
                     />
                   </span>
                   <span className="mt-0.5 block truncate text-[11.5px] text-ink-faint">

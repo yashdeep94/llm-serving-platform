@@ -71,13 +71,15 @@ export function Sidebar({
       </div>
 
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-1" aria-label="Conversations">
-        {sessions.length === 0 && (
-          <p className="px-2 py-3 text-[12.5px] leading-relaxed text-ink-faint">
-            Your conversations stay on this device.
-          </p>
-        )}
         <ul>
-          {sessions.map((s) => {
+          {/* Most recently touched first. `updatedAt` was maintained
+              faithfully on every turn and never read, so the list stayed in
+              creation order -- reply in last week's thread and it stays
+              buried at the bottom. Sorting a copy, because props are not
+              ours to mutate. */}
+          {[...sessions]
+            .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+            .map((s) => {
             const active = s.id === activeId;
             return (
               <li key={s.id}>
@@ -126,7 +128,7 @@ export function Sidebar({
                         setDraft(s.title);
                       }}
                       aria-label={`Rename ${s.title}`}
-                      className="rounded p-1 text-ink-faint opacity-0 transition
+                      className="rounded p-1 text-ink-faint touch-visible opacity-0 transition
                                  hover:text-ink focus-visible:opacity-100
                                  group-hover:opacity-100"
                     >
@@ -136,7 +138,7 @@ export function Sidebar({
                       type="button"
                       onClick={() => onDelete(s.id)}
                       aria-label={`Delete ${s.title}`}
-                      className="mr-0.5 rounded p-1 text-ink-faint opacity-0 transition
+                      className="mr-0.5 rounded p-1 text-ink-faint touch-visible opacity-0 transition
                                  hover:text-alarm focus-visible:opacity-100
                                  group-hover:opacity-100"
                     >

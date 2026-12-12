@@ -46,7 +46,7 @@ function CodeBlock({ children }: { children?: React.ReactNode }) {
         type="button"
         onClick={onCopy}
         aria-label={copied ? "Copied" : "Copy code"}
-        className="absolute right-2 top-2 rounded-sm p-1.5 text-slate-soft opacity-0
+        className="touch-visible absolute right-2 top-2 rounded-sm p-1.5 text-slate-soft opacity-0
                    transition group-hover:opacity-100 focus-visible:opacity-100
                    hover:bg-slate-rule hover:text-slate-ink"
       >

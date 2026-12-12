@@ -34,7 +34,12 @@
   --color-rule: #e2e0d8;
   --color-ink: #1a2238;
   --color-ink-soft: #5b6478;
-  --color-ink-faint: #8a92a3;
+  /* 4.55:1 on --color-paper. The previous #8a92a3 measured 2.99:1, under
+     the 4.5 AA needs at these sizes -- and this one token carries the
+     composer placeholder, the keyboard hint, artifact metadata, source
+     hostnames and the Operations link, which read as DISABLED rather than
+     quiet. Hue preserved; only lightness moved. */
+  --color-ink-faint: #6d7381;
 
   /* Ops surface: the product surface's negative. */
   --color-slate: #0e1116;
@@ -63,6 +68,13 @@
    dark values that apply unconditionally, which is exactly the bug this
    replaced. Overriding the generated variables is the supported way to
    re-theme at runtime. */
+/* A lifted surface, not the same near-black as the page. In light mode a
+   code block is a confident dark slab; in dark mode it was invisible but for
+   its 1px border. A reader should know a region is code without reading it. */
+@media (prefers-color-scheme: dark) {
+  .prose-answer pre { background: #171d26; }
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     --color-paper: #10141b;
@@ -142,6 +154,7 @@ textarea:focus-visible {
    decision that most separates reading an answer from operating an interface.
 --------------------------------------------------------------------------- */
 .prose-answer {
+  overflow-wrap: anywhere;
   font-family: var(--font-serif);
   font-size: 1.0625rem;
   line-height: 1.7;
@@ -593,4 +606,44 @@ textarea:focus-visible {
   * {
     transition: none !important;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   TOUCH DEVICES
+
+   Every secondary action in this app was revealed on hover: copy, retry,
+   edit, rename, delete, code-block copy, open-diagram-full-screen. On a
+   phone `:hover` never fires, so all of them sat at opacity:0 -- still laid
+   out and still tappable, which is worse than absent, because the only way
+   to find one is to hit it by accident.
+
+   `hover: none` is the right query rather than a width breakpoint: it asks
+   about the pointer, which is the actual question. A touchscreen laptop
+   reports `hover: hover` and keeps the quiet hover-reveal design.
+--------------------------------------------------------------------------- */
+@media (hover: none) {
+  .touch-visible,
+  .diagram-expand {
+    opacity: 1 !important;
+  }
+
+  /* 44px is the documented minimum for a finger. These are the two controls
+     a phone user actually presses, and the diagram zoom pair, which were
+     26px. */
+  .diagram-zoom {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+}
+
+/* The composer and the sidebar's budget meter both sit at the bottom edge.
+   index.html declares viewport-fit=cover, which opts into drawing under the
+   home indicator -- declaring it without consuming the inset is strictly
+   worse than not declaring it, because the keyboard hint ends up under the
+   indicator on every notched iPhone. */
+.pad-safe-bottom {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+.pad-safe-bottom-sm {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }

@@ -83,6 +83,18 @@ async function failureFromResponse(res: Response): Promise<Failure> {
       detail: typeof body.limit === "number" ? String(body.limit) : undefined,
     };
   }
+  // 413 means "too big", and the gateway says so twice for two different
+  // reasons: InputBudget rejects a conversation past MAX_INPUT_TOKENS, and
+  // the bucket rejects a charge larger than the burst can ever hold. Both
+  // used to fall through to `upstream` -- "The model didn't respond", with a
+  // Retry button that reproduced the identical failure forever. The same
+  // mistake this file argues against for the two 429s.
+  if (res.status === 413) {
+    return {
+      kind: "context_full",
+      detail: typeof body.limit === "number" ? String(body.limit) : undefined,
+    };
+  }
   if (res.status === 400 && error === "blocked") {
     return { kind: "blocked", detail: body.reason as string | undefined };
   }

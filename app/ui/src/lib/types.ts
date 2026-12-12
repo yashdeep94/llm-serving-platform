@@ -79,6 +79,7 @@ export type FailureKind =
   | "at_capacity"
   | "rate_limited"
   | "max_tokens_too_large"
+  | "context_full"
   | "blocked"
   | "upstream"
   | "network"

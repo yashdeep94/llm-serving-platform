@@ -4,6 +4,7 @@ import { Answer } from "./Answer";
 import { CopyButton } from "./CopyButton";
 import { formatBytes } from "./ArtifactCard";
 import { authHeader } from "../lib/auth";
+import { downloadArtifact } from "../lib/download";
 import type { Artifact, ArtifactPreview } from "../lib/types";
 
 /**
@@ -125,14 +126,19 @@ export function ArtifactPanel({
                        text-ink-faint transition hover:text-ink"
           />
         )}
-        <a
-          href={`/v1/artifacts/${artifact.artifact_id}`}
-          download={artifact.name}
-          className="flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] text-paper transition hover:opacity-90"
-        >
-          <Download size={13} />
-          Download
-        </a>
+        {/* Hidden when the preview failed. The file is gone; a solid-ink
+            primary button that 404s is the loudest thing on screen telling
+            the user something that is not true. */}
+        {!failed && (
+          <button
+            type="button"
+            onClick={() => void downloadArtifact(artifact.artifact_id, artifact.name)}
+            className="flex items-center gap-1.5 rounded-lg bg-ink px-2.5 py-1.5 text-[12px] text-paper transition hover:opacity-90"
+          >
+            <Download size={13} />
+            Download
+          </button>
+        )}
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">

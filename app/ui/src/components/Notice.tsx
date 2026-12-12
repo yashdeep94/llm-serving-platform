@@ -71,6 +71,14 @@ function copyFor(f: Failure, left: number): Copy {
         heading: "That response length is too long",
         body: `The limit is ${f.detail ?? "a few thousand"} tokens per message.`,
       };
+    case "context_full":
+      return {
+        tone: "quiet",
+        heading: "This conversation is too long",
+        body:
+          "The model can only hold so much at once. Start a new chat to keep " +
+          "going, or shorten your message.",
+      };
     case "blocked":
       return {
         tone: "quiet",

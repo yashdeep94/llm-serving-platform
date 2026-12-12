@@ -131,7 +131,7 @@ export function AuthDialog({
         </h2>
         <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">
           {mode === "in"
-            ? "Sign in for a larger token budget and chats that follow your account."
+            ? "Sign in for a larger token budget."
             : "Accounts get a larger token budget. You can keep using it without one."}
         </p>
 

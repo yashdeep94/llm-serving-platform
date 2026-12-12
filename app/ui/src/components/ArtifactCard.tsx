@@ -6,6 +6,7 @@ import {
   Image,
   Package,
 } from "lucide-react";
+import { downloadArtifact } from "../lib/download";
 import type { Artifact } from "../lib/types";
 
 const ICONS = {
@@ -65,15 +66,15 @@ export function ArtifactCard({
           </span>
         </span>
       </button>
-      <a
-        href={`/v1/artifacts/${artifact.artifact_id}`}
-        download={artifact.name}
+      <button
+        type="button"
+        onClick={() => void downloadArtifact(artifact.artifact_id, artifact.name)}
         aria-label={`Download ${artifact.name}`}
         title="Download"
         className="shrink-0 rounded-lg p-2 text-ink-faint transition hover:bg-rule/50 hover:text-ink"
       >
         <Download size={15} />
-      </a>
+      </button>
     </div>
   );
 }

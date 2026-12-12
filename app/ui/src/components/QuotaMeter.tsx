@@ -64,7 +64,14 @@ export function QuotaMeter({ refreshKey }: { refreshKey: number }) {
     frac < 0.12 ? "text-alarm" : frac < 0.35 ? "text-signal" : "text-ink-faint";
 
   return (
-    <div className="px-3 pb-3 pt-2">
+    <div className="pad-safe-bottom-sm px-3 pt-2">
+      {/* Where the honest statement about storage actually lives now. It used
+          to sit in Sidebar's `sessions.length === 0` branch, which Chat.tsx
+          guarantees is never reached -- so the app claimed cross-device sync
+          in the sign-in dialog and never once said the true thing. */}
+      <p className="mb-2 text-[11.5px] leading-snug text-ink-faint">
+        Conversations are stored on this device.
+      </p>
       <div className="mb-1.5 flex items-baseline justify-between">
         <span className="text-[11.5px] text-ink-faint">Token budget</span>
         <span className={`tabular text-[11.5px] ${label}`}>

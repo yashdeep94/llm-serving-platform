@@ -116,7 +116,7 @@ export function Composer({
     (value.trim().length > 0 || attachments.length > 0) && !streaming && !disabled;
 
   return (
-    <div className="border-t border-rule bg-paper px-4 pb-5 pt-3.5">
+    <div className="pad-safe-bottom border-t border-rule bg-paper px-4 pt-3.5">
       <div className="mx-auto w-full max-w-[52rem]">
         {editingFile && (
           // Without this the composer looks identical whether the next
@@ -190,7 +190,7 @@ export function Composer({
             }}
             placeholder="Ask anything"
             aria-label="Message"
-            className="min-h-6 flex-1 resize-none bg-transparent py-1 text-[15px]
+            className="min-h-6 flex-1 resize-none bg-transparent py-1 text-base md:text-[15px]
                        leading-6 text-ink placeholder:text-ink-faint
                        focus:outline-none"
           />
@@ -214,7 +214,7 @@ export function Composer({
             disabled={uploading || disabled}
             aria-label="Attach a file"
             title="Attach a file"
-            className="mb-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg
+            className="mb-0.5 flex size-10 shrink-0 items-center justify-center md:size-8 rounded-lg
                        text-ink-soft transition hover:bg-rule/60 hover:text-ink
                        disabled:opacity-40"
           >
@@ -230,7 +230,7 @@ export function Composer({
               type="button"
               onClick={onStop}
               aria-label="Stop generating"
-              className="mb-0.5 flex size-8 shrink-0 items-center justify-center
+              className="mb-0.5 flex size-10 shrink-0 items-center justify-center md:size-8
                          rounded-lg border border-ink/25 text-ink transition
                          hover:bg-ink hover:text-paper"
             >
@@ -239,10 +239,13 @@ export function Composer({
           ) : (
             <button
               type="button"
-              onClick={onSend}
+              // () => onSend(), NOT onSend: React passes the MouseEvent as
+              // the first argument, and Chat's send() now takes an optional
+              // text override there. Handing it an event would crash.
+              onClick={() => onSend()}
               disabled={!canSend}
               aria-label="Send message"
-              className="mb-0.5 flex size-8 shrink-0 items-center justify-center
+              className="mb-0.5 flex size-10 shrink-0 items-center justify-center md:size-8
                          rounded-lg bg-ink text-paper transition
                          disabled:cursor-not-allowed disabled:bg-ink/15
                          disabled:text-ink-faint"
