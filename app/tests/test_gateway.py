@@ -553,6 +553,92 @@ async def run():
     check("a router failure is silent and means no search", q == "", q)
     await bad.aclose()
 
+    # ------------------------------------------------------------------
+    print("\n=== 20. uploads cannot exhaust the limiter's own storage ===")
+    # An upload used to be stored whole -- 8 MB kept to deliver 14k characters
+    # of prompt context. These live in the SAME Valkey as the token bucket and
+    # the admission leases, and that store fails OPEN, so one client's
+    # attachments could switch off the admission control this project is
+    # about. The artifact path already made this argument; uploads escaped it.
+    await fr.flushall()
+    big = ("lorem ipsum " * 200_000).encode()          # ~2.4 MB of text
+    r = await gw.post("/v1/files", files={"file": ("big.txt", big, "text/plain")})
+    check("a large upload is accepted", r.status_code == 200, r.status_code)
+    body = r.json()
+    check("the response still reports the WHOLE file, not what we kept",
+          body["chars"] == len(big.decode()), body["chars"])
+    check("and still says it will be truncated for the prompt",
+          body["truncated"] is True)
+
+    owner = "testclient"
+    keys = [k async for k in fr.scan_iter(match="file:*")]
+    stored = await fr.get(keys[0])
+    import tools as TT
+    kept = TT.unpack(stored)["text"]
+    check("but the STORED copy is bounded by the context budget",
+          len(kept) <= TT.MAX_CONTEXT_CHARS * 2, len(kept))
+    check("which is far smaller than the upload",
+          len(kept) < len(big) / 10, "%d vs %d" % (len(kept), len(big)))
+
+    # Oldest-first eviction, mirroring MAX_ARTIFACTS_PER_OWNER.
+    await fr.flushall()
+    small = b"a short attachment"
+    for _ in range(main.MAX_FILES_PER_OWNER + 5):
+        await gw.post("/v1/files", files={"file": ("s.txt", small, "text/plain")})
+    left = [k async for k in fr.scan_iter(match="file:*")]
+    check("one owner's uploads are capped",
+          len(left) == main.MAX_FILES_PER_OWNER, len(left))
+
+    # ------------------------------------------------------------------
+    print("\n=== 21. a VALID credential works (auth had only negative cases) ===")
+    # auth.py was exercised by exactly one check -- "an invalid token is
+    # ignored". Nothing proved a valid one is honoured, which is the half that
+    # carries the larger token budget and the durable artifact owner key.
+    import auth as A
+    await fr.flushall()
+    dev = A.DevVerifier(fr, "unit-test-secret")
+    ident = await dev.sign_up("person@example.com", "a-good-password")
+    check("sign-up returns an identity with a sub", bool(ident.sub))
+    again = await dev.sign_in("person@example.com", "a-good-password")
+    check("sign-in returns the SAME sub", again.sub == ident.sub)
+    token = dev.issue(ident)["token"]
+    back = await dev.verify(token)
+    check("a token this verifier issued verifies",
+          back is not None and back.sub == ident.sub)
+    other = A.DevVerifier(fr, "a-different-secret")
+    check("a token signed with another secret does not",
+          await other.verify(token) is None)
+    try:
+        await dev.sign_in("person@example.com", "the-wrong-password")
+        check("the wrong password is refused", False)
+    except A.AuthError:
+        check("the wrong password is refused", True)
+    try:
+        await dev.sign_up("person@example.com", "another-password")
+        check("signing up twice cannot reset a password", False)
+    except A.AuthError:
+        check("signing up twice cannot reset a password", True)
+
+    # ------------------------------------------------------------------
+    print("\n=== 22. the chain refuses a stage name it does not know ===")
+    # pipeline.py's own comment says a stage rename "would turn a typo into a
+    # disabled admission gate with no symptom". The guard written to prevent
+    # that was never executed by a test.
+    import pipeline as P
+    from starlette.requests import Request as SRequest
+    req = main.ChatRequest(messages=[main.Message(role="user", content="hi")])
+    ctx = P.Context(req, SRequest({
+        "type": "http", "method": "POST", "path": "/v1/chat",
+        "headers": [(b"x-forwarded-for", b"1.2.3.4")],
+        "client": ("1.2.3.4", 1234), "query_string": b"",
+    }))
+    for kwargs in ({"stop_before": "admissionn"}, {"start_at": "nope"}):
+        try:
+            await main.PIPELINE.run(ctx, **kwargs)
+            check("an unknown stage name raises: %r" % kwargs, False)
+        except ValueError:
+            check("an unknown stage name raises: %r" % kwargs, True)
+
     await gw.aclose()
     await main.client.aclose()
 

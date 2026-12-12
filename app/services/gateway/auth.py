@@ -24,6 +24,7 @@ in play -- the same Strategy shape as the safety filter. The dev backend
 REFUSES to start unless explicitly asked for, because a development identity
 provider reachable in production would be a straightforward account takeover.
 """
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -113,7 +114,16 @@ class CognitoVerifier(TokenVerifier):
         self.client_id = client_id
         # PyJWKClient caches keys, so this is one network call per key id, not
         # one per request.
-        self.jwks = PyJWKClient(self.issuer + "/.well-known/jwks.json")
+        # timeout=2, because PyJWKClient's default is 30 SECONDS and this
+        # call is synchronous on the single event loop. The JWK set is
+        # re-fetched every 5 minutes (lifespan default), inside whichever
+        # unlucky request arrives first after expiry -- so a slow or hanging
+        # Cognito endpoint freezes every concurrent stream AND /health for as
+        # long as it takes. At gateway_count 1 that is a total outage and the
+        # ALB deregisters the task. The Valkey client next door is configured
+        # at socket_timeout=0.25 for an operation far cheaper than this one.
+        self.jwks = PyJWKClient(
+            self.issuer + "/.well-known/jwks.json", timeout=2)
 
     async def verify(self, token):
         try:
@@ -169,6 +179,7 @@ class DevVerifier(TokenVerifier):
 
     @classmethod
     def _check(cls, password: str, stored: str) -> bool:
+        """Synchronous on purpose; callers must await _check_async instead."""
         try:
             salt_b64, hash_b64 = stored.split("$", 1)
             salt = base64.b64decode(salt_b64)
@@ -176,6 +187,20 @@ class DevVerifier(TokenVerifier):
         except Exception:
             return False
         return hmac.compare_digest(cls._hash(password, salt), expected)
+
+    @classmethod
+    async def _check_async(cls, password: str, stored: str) -> bool:
+        """240k PBKDF2 rounds measured 25 ms -- keep the rounds, lose the stall.
+
+        The round count is a deliberate security choice and stays. What is not
+        deliberate is spending it on the event loop: 25 ms here is 25 ms in
+        which none of up to 32 concurrent streams delivers a token, and an
+        unauthenticated caller can ask for it as often as they like."""
+        return await asyncio.to_thread(cls._check, password, stored)
+
+    @classmethod
+    async def _encode_async(cls, password: str) -> str:
+        return await asyncio.to_thread(cls._encode, password)
 
     # -- accounts -----------------------------------------------------------
     @staticmethod
@@ -192,7 +217,7 @@ class DevVerifier(TokenVerifier):
         record = {
             "sub": secrets.token_hex(16),
             "email": email,
-            "password": self._encode(password),
+            "password": await self._encode_async(password),
             "created_at": str(int(time.time())),
         }
         # NX: creating an account must not overwrite one. Without this, signing
@@ -207,7 +232,8 @@ class DevVerifier(TokenVerifier):
         record = await self.redis.hgetall(self._key(email))
         # Same message whether the account is missing or the password is wrong:
         # distinguishing them tells an attacker which emails are registered.
-        if not record or not self._check(password, record.get("password", "")):
+        ok = await self._check_async(password, record.get("password", ""))
+        if not record or not ok:
             raise AuthError(401, "Email or password is incorrect.")
         return Identity(record["sub"], record["email"], "dev")
 

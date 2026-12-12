@@ -1008,6 +1008,19 @@ async def auth_me(request: Request):
 # the only thing standing between one caller's document and another's, and an
 # id alone is a secret that leaks the moment it appears in a log or a referrer.
 # Namespacing by owner means guessing an id is not enough.
+# /v1/files is the one endpoint that cannot run the admission PIPELINE --
+# it has no token estimate to charge, because the cost is in bytes rather
+# than tokens. That made it the only unbounded door in the service: parsing
+# is pure CPU on the single event loop, so N concurrent uploads is N parses
+# deep and every SSE stream stalls behind them. A semaphore is the honest
+# minimum: uploads queue instead of trampling the streams.
+UPLOAD_SLOTS = asyncio.Semaphore(int(os.environ.get("UPLOAD_SLOTS", "4")))
+
+# Mirrors MAX_ARTIFACTS_PER_OWNER, and for the identical reason -- see the
+# eviction comment in store_artifacts. Uploads escaped that argument when it
+# was made for artifacts.
+MAX_FILES_PER_OWNER = int(os.environ.get("MAX_FILES_PER_OWNER", "20"))
+
 MAX_ARTIFACTS_PER_OWNER = int(os.environ.get("MAX_ARTIFACTS_PER_OWNER", "40"))
 
 
@@ -1099,7 +1112,12 @@ async def collect_artifacts(owner: str, answer: str, asked: bool,
         specs = artifactmod.salvage(answer, messages)
     if not specs:
         return []
-    records = artifactmod.build_all(specs)
+    # OFF THE EVENT LOOP. DocxBuilder.build measured 43 ms, PptxBuilder
+    # 23 ms -- and this runs inside the SSE generator, so every concurrent
+    # stream delivers zero tokens for that whole span. The work is pure CPU
+    # in a C extension that releases the GIL, which is exactly the case
+    # to_thread exists for.
+    records = await asyncio.to_thread(artifactmod.build_all, specs)
     zipped = artifactmod.bundle(records)
     if zipped:
         records.append(zipped)
@@ -1285,6 +1303,33 @@ async def quota(request: Request):  # noqa: D401
 # ----------------------------------------------------------------------------
 # Files
 # ----------------------------------------------------------------------------
+def _file_index(owner: str) -> str:
+    return "files:{}".format(owner)
+
+
+async def _evict_old_files(owner: str, file_id: str) -> None:
+    """Keep one owner's uploads bounded. Oldest first.
+
+    The same argument store_artifacts makes about generated documents, which
+    uploads were simply never given: these share the Valkey instance that the
+    token bucket and the admission leases depend on, so an unbounded pile is
+    not a storage problem, it is an admission-control outage. Best effort --
+    a failure here must not fail the upload the user just made."""
+    try:
+        await limiter.redis.zadd(_file_index(owner), {file_id: time.time()})
+        await limiter.redis.expire(_file_index(owner), tools.FILE_TTL_S)
+        extra = await limiter.redis.zcard(_file_index(owner))
+        if extra > MAX_FILES_PER_OWNER:
+            stale = await limiter.redis.zrange(
+                _file_index(owner), 0, extra - MAX_FILES_PER_OWNER - 1)
+            for old in stale:
+                await limiter.redis.delete("file:{}:{}".format(owner, old))
+            if stale:
+                await limiter.redis.zrem(_file_index(owner), *stale)
+    except Exception:
+        pass
+
+
 @app.post("/v1/files")
 async def upload_file(request: Request, file: UploadFile = File(...)):
     """Accept an attachment, extract its text, keep it for an hour.
@@ -1324,11 +1369,33 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
                  tools.MAX_FILE_BYTES // (1024 * 1024))},
             status_code=413,
         )
+    # Bounded, and off the event loop. A 51 KB .docx measured a 196 ms /health
+    # p50 against 3.6 ms idle -- the loop was blocked for essentially the whole
+    # parse, so every concurrent stream delivered nothing. python-docx and
+    # friends are C extensions that release the GIL, so a thread genuinely
+    # helps rather than merely moving the problem.
     try:
-        text = tools.extract_text(file.filename or "upload", data)
+        async with UPLOAD_SLOTS:
+            text = await asyncio.to_thread(
+                tools.extract_text, file.filename or "upload", data)
     except tools.ToolError as exc:
         return JSONResponse({"error": "unreadable", "reason": exc.message},
                             status_code=exc.status)
+
+    # STORE WHAT A PROMPT CAN CARRY, NOT WHAT THE FILE CONTAINED.
+    #
+    # The context budget was applied at render time, so an 8 MB upload was
+    # kept whole to deliver 14 k characters -- measured at 47 MB of Valkey for
+    # five files, a 570x amplification. That matters because this is the SAME
+    # Valkey the token bucket and the admission leases live in: fill it and
+    # _degrade() fires, which fails OPEN. One client's attachments could
+    # switch off the admission control this project is about.
+    #
+    # Double the budget, not exactly the budget: render-time trimming shares
+    # one allowance across several attachments, so a file that is the only
+    # attachment should still have room to be cut on its own terms.
+    full_chars = len(text)
+    text, _ = tools.truncate(text, tools.MAX_CONTEXT_CHARS * 2)
 
     file_id = uuid.uuid4().hex
     record = tools.file_record(file.filename or "upload", text)
@@ -1336,15 +1403,20 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
     # by guessing an id.
     await limiter.redis.setex("file:{}:{}".format(owner, file_id),
                               tools.FILE_TTL_S, tools.pack(record))
-    log(event="file_uploaded", chars=len(text), bytes=len(data))
+    await _evict_old_files(owner, file_id)
+    log(event="file_uploaded", chars=full_chars, stored_chars=len(text),
+        bytes=len(data))
     return {
         "file_id": file_id,
         "name": record["name"],
-        "chars": len(text),
+        # full_chars, not len(text): the user asked about THEIR file, and
+        # what we chose to keep is our business. Trimming the stored copy
+        # must not quietly change what the UI reports about the upload.
+        "chars": full_chars,
         # The UI shows this: a 200-page PDF that will be cut to 14k characters
         # should say so BEFORE the user asks about page 180.
-        "context_chars": min(len(text), tools.MAX_CONTEXT_CHARS),
-        "truncated": len(text) > tools.MAX_CONTEXT_CHARS,
+        "context_chars": min(full_chars, tools.MAX_CONTEXT_CHARS),
+        "truncated": full_chars > tools.MAX_CONTEXT_CHARS,
         "expires_in": tools.FILE_TTL_S,
     }
 
