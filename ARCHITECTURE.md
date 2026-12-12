@@ -143,7 +143,21 @@ flowchart TB
 | NAT gateway | public subnet | outbound only |
 | Gateway tasks | private subnet | no. No public IP, no inbound route; only the ALB's security group may reach `:8000` |
 | Internal ALB | private subnet | no. `internet_facing=False`, and `open=False` on the listener — only the gateway's security group may reach `:8080` |
-| Inference task | private subnet | no, and nothing outside the VPC can address the GPU at all |
+| Inference task | private subnet | no. Only the internal ALB's security group may reach `:8080` |
+
+The synthesized template has exactly **three** security-group ingress rules,
+and every one of them names another security group rather than a CIDR:
+
+```
+GatewaySg      :8000  <- PublicAlb SG      "Load balancer to target"
+InternalAlbSg  :8080  <- GatewaySg         "Gateway to internal ALB"
+InferenceSg    :8080  <- InternalAlb SG    "Load balancer to target"
+```
+
+A chain, not a mesh: each tier accepts traffic only from the one in front of
+it, and the GPU is three hops from anything addressable. The only rule in the
+stack that admits an address range at all is the public listener's own
+`0.0.0.0/0` on `:80`.
 | S3, DynamoDB | outside the VPC | reached from inside; S3 now via the gateway endpoint rather than the NAT |
 
 **The inference tier is private, not isolated, and the difference is worth

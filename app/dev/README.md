@@ -105,10 +105,10 @@ Needs an NVIDIA GPU and the container toolkit, with weights at `./models/model`.
 
 ```
 python -m venv .venv && . .venv/bin/activate
-pip install -r services/gateway/requirements.txt "fakeredis[lua]"
+pip install -r requirements-dev.txt
 python tests/test_gateway.py
 ```
 
-94 checks, no GPU, no Redis server, no Docker. The limiter's Lua runs for real
+166 checks, no GPU, no Redis server, no Docker. The limiter's Lua runs for real
 against fakeredis and a fake vLLM is mounted over an ASGI transport. Exits
 non-zero on failure, so it can gate a deploy.

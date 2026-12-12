@@ -7,8 +7,14 @@ for real against fakeredis, and a fake vLLM upstream is mounted over an ASGI
 transport.
 
     python3 -m venv .venv && . .venv/bin/activate
-    pip install -r ../services/gateway/requirements.txt "fakeredis[lua]"
+    pip install -r ../requirements-dev.txt
     python test_gateway.py
+
+One file rather than a list spelled out here, because this docstring was one
+of three places that spelled it out and they had already drifted: boto3
+became a gateway dependency when artifacts moved to S3 and none of the three
+said so, so a venv built from these instructions skipped the store tests
+without reporting anything.
 
 Exits non-zero if anything fails, so it can gate a deploy.
 

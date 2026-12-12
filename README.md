@@ -52,7 +52,7 @@ Everything else here follows from that.
 
 - AWS CDK for the whole stack
 - CloudWatch metrics through Embedded Metric Format
-- 94 checks that run with no GPU, no Redis server and no Docker
+- 166 checks that run with no GPU, no Redis server and no Docker
 
 ---
 
@@ -72,7 +72,7 @@ git clone git@github.com:yashdeep94/llm-serving-platform.git
 cd llm-serving-platform/app
 
 python3 -m venv .venv
-.venv/bin/pip install -r services/gateway/requirements.txt "fakeredis[lua]"
+.venv/bin/pip install -r requirements-dev.txt
 npm --prefix ui install && npm --prefix ui run build
 
 PYTHONPATH=services/gateway .venv/bin/python tests/test_gateway.py

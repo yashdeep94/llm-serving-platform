@@ -69,14 +69,14 @@ git clone git@github.com:yashdeep94/llm-serving-platform.git
 cd llm-serving-platform/app
 
 python3 -m venv .venv
-.venv/bin/pip install -r services/gateway/requirements.txt "fakeredis[lua]"
+.venv/bin/pip install -r requirements-dev.txt
 
 npm --prefix ui install
 npm --prefix ui run build
 ```
 
 On Windows that first Python line is `py -m venv .venv`, and the pip line is
-`.venv\Scripts\pip install ...`. The two `npm` lines are the same everywhere.
+`.venv\Scripts\pip install -r requirements-dev.txt`. The two `npm` lines are the same everywhere.
 
 Run the tests straight away — they need no GPU, no Redis server and no Docker,
 so if they pass your environment is sound:
@@ -85,7 +85,7 @@ so if they pass your environment is sound:
 PYTHONPATH=services/gateway .venv/bin/python tests/test_gateway.py
 ```
 
-94 checks. The limiter's Lua runs for real against fakeredis, and a fake engine
+166 checks. The limiter's Lua runs for real against fakeredis, and a fake engine
 is mounted over an ASGI transport. It exits non-zero on failure, so it can gate
 a deploy.
 
