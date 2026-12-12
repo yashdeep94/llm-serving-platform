@@ -1,19 +1,35 @@
-"""Gateway service: the front door of the "Design Claude" system.
+"""Gateway service: the front door of the LLM serving system.
 
-Request path for POST /v1/chat:
-  1. RateLimiter.check     (hook - allows everything until YOU design it)
-  2. SafetyFilter.input    (Strategy - Noop or naive keyword filter)
-  3. Stream from llama-server over the internal ALB (always streamed upstream,
-     so time-to-first-token is measured even for non-streaming clients)
-  4. SafetyFilter.output   (checked as text accumulates)
-  5. Emit metrics (CloudWatch Embedded Metric Format on stdout)
+Every request runs the SAME admission chain, in cost order, before anything
+reaches the GPU (pipeline.py owns the chain; the order is the design):
 
-There is no admission control and no per-request output budget in this core.
-Any client can ask for any max_tokens, and every request is accepted.
+  1. OutputBudget   -- cap max_tokens, so DECODE is bounded
+  2. InputBudget    -- cap the prompt, so PREFILL is bounded too
+  3. RateLimit      -- a token bucket in Valkey, charged prefill + decode
+                       up front and refunded on settle
+  4. InputSafety    -- a Strategy; Noop or a keyword filter
+  5. Admission      -- a lease in a sorted set, bounded by
+                       MAX_NUM_SEQS + QUEUE_DEPTH_MAX
 
-The API is stateless: the client sends the full conversation each time, the
-same way the real Claude Messages API works. A conversation store is a
-student extension, not part of the core.
+Over capacity the answer is 429 with Retry-After, not a queue and not a
+504 -- shedding early is the cheapest thing this service does, and it is the
+whole point. Rejections unwind the stages already passed, in reverse, so a
+request refused at stage 5 does not leave stage 3's tokens spent.
+
+TWO ENDPOINTS, ONE CHAIN
+  /v1/chat   the frozen contract the graded load test posts to. One shape in,
+             one JSON object out. Do not add keys to it.
+  /v1/agent  what the SPA uses: SSE, with web search, attachments and
+             generated files. Runs the chain in two halves so a search can
+             happen before a sequence slot is taken.
+
+Upstream is vLLM over the internal ALB, always streamed, so time-to-first-token
+is measured even for callers that asked for one JSON object.
+
+The API is stateless: the client sends the full conversation every turn, the
+same way the real Claude Messages API works. That is what makes N
+conversations cost the backend nothing, and it is a deliberate trade -- see
+ui/src/lib/sessions.ts for what it costs the user.
 """
 import asyncio
 import base64
@@ -27,7 +43,7 @@ from typing import List, Optional, Tuple
 from urllib.parse import quote
 
 import httpx
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
@@ -140,6 +156,12 @@ UNITS = {
     "RequestsQueued": "Count",
     "SafetyBlocks": "Count",
     "UpstreamErrors": "Count",
+    # Omitting these sent them to CloudWatch as Unit: "None" -- and they are
+    # the shed and rate-limit counters this project is actually about.
+    "Shed": "Count",
+    "InFlight": "Count",
+    "RateLimited": "Count",
+    "KvCacheUsage": "Percent",
 }
 
 
@@ -265,7 +287,12 @@ class TokenBucketRateLimiter(RateLimiter):
 # Strategy: safety filtering
 # ----------------------------------------------------------------------------
 class OutputScan:
-    """Per-request streaming scanner. Factory Method: a filter hands one out
+    """Per-request streaming scanner. The product of this file's one genuine
+    Factory Method -- SafetyFilter.new_scan() is declared on the base and
+    overridden by KeywordSafetyFilter, and generate() calls it through a
+    SafetyFilter reference without knowing which scan it gets back.
+
+    A filter hands one out
     for each response, so the scan can carry state without the filter itself
     becoming request-scoped (it is a module-level singleton shared by every
     concurrent request).
@@ -359,7 +386,7 @@ class KeywordSafetyFilter(SafetyFilter):
 
 
 # ----------------------------------------------------------------------------
-# Wiring (Factory)
+# Wiring (Simple Factory -- config string in, one of a closed set out)
 # ----------------------------------------------------------------------------
 def make_safety_filter(mode: str) -> SafetyFilter:
     if mode == "off":
@@ -949,6 +976,27 @@ async def ops_allowed(request: Request) -> bool:
     identity = await resolve_identity(request)
     email = (identity.email or "").lower() if identity else ""
     return email in OPS_ADMINS
+
+
+async def require_ops(request: Request) -> None:
+    """PROTECTION PROXY, structurally rather than by convention.
+
+    This used to be a two-line prologue copied into each /debug handler. The
+    protection was real, but the pattern was not: nothing stood in front of
+    anything, the handler simply chose to ask first. The weakness was exactly
+    what a Proxy exists to prevent -- a fifth /debug route added without the
+    prologue would expose occupancy and shed counts, and neither the type
+    system nor the test suite would notice.
+
+    As a dependency it is interposed between the client and the handler, and
+    the handler does not run unless it passes. 404, never 403: a 403 confirms
+    the console exists.
+
+    Note /v1/capabilities deliberately keeps calling ops_allowed() as a plain
+    predicate. It REPORTS access rather than enforcing it, so the same rule
+    serves both purposes without one of them pretending to be the other."""
+    if not await ops_allowed(request):
+        raise HTTPException(status_code=404)
 
 
 def _dev_auth() -> "authmod.DevVerifier":
@@ -1647,7 +1695,7 @@ async def agent(req: AgentRequest, request: Request):
 # ----------------------------------------------------------------------------
 # Debug endpoints (derived from vLLM internals)
 # ----------------------------------------------------------------------------
-@app.get("/debug/slots")
+@app.get("/debug/slots", dependencies=[Depends(require_ops)])
 async def debug_slots(request: Request):
     """SPEC question: this is exposed on the PUBLIC ALB. Should it be?
 
@@ -1665,8 +1713,6 @@ async def debug_slots(request: Request):
     right now, and is anything queued behind it?" -- without pretending to
     per-slot detail we do not have. Break Scenario A (slots=1) still shows
     up here as capacity 1 with waiting > 0 under load."""
-    if not await ops_allowed(request):
-        raise HTTPException(status_code=404)
 
     # Engine metrics are best-effort; GATEWAY metrics are not. The two halves
     # of this response come from different places and fail independently:
@@ -1722,27 +1768,21 @@ async def debug_slots(request: Request):
     }
 
 
-@app.post("/debug/counters/reset")
+@app.post("/debug/counters/reset", dependencies=[Depends(require_ops)])
 async def reset_counters(request: Request):
     """Zero the demo counters. Guarded by EXPOSE_DEBUG like the rest."""
-    if not await ops_allowed(request):
-        raise HTTPException(status_code=404)
     await limiter.reset_counters()
     return {"reset": True}
 
 
-@app.get("/debug/metrics")
+@app.get("/debug/metrics", dependencies=[Depends(require_ops)])
 async def debug_metrics(request: Request):
-    if not await ops_allowed(request):
-        raise HTTPException(status_code=404)
     resp = await client.get(INFERENCE_URL + "/metrics", timeout=5.0)
     return PlainTextResponse(resp.text, status_code=resp.status_code)
 
 
-@app.get("/debug/config")
+@app.get("/debug/config", dependencies=[Depends(require_ops)])
 async def debug_config(request: Request):
-    if not await ops_allowed(request):
-        raise HTTPException(status_code=404)
     return {
         "inference_read_timeout_s": INFERENCE_READ_TIMEOUT_S,
         "safety_mode": SAFETY_MODE,

@@ -269,8 +269,25 @@ These are load-bearing, not decoration:
   chain unwinds on rejection so nothing stays reserved.
 - **Strategy** — artifact builders, search providers, safety scanners, token
   verifiers. Each is swapped by configuration.
-- **Factory Method** — `artifacts.make_builder`, `tools.make_search_provider`,
-  `safety.new_scan`.
-- **Null Object** — `NoopSearch` and the off-mode safety filter, so no caller
-  needs to check whether the feature is enabled.
+- **Simple Factory** — `artifacts.make_builder`, `tools.make_search_provider`,
+  `auth.make_verifier`, `main.make_safety_filter`, `main.make_rate_limiter`.
+  These are parameterized factory *functions*, not GoF Factory Method: each
+  resolves a config string to one of a closed set of products. The distinction
+  is deliberate. The product set here is fixed and chosen at startup, so a
+  class hierarchy whose subclasses exist only to pick a sibling would be
+  ceremony. Naming it honestly is worth more than claiming the catalogue
+  entry.
+- **Factory Method** — `SafetyFilter.new_scan()`. This one *is* the GoF
+  pattern: the base class declares it, `KeywordSafetyFilter` overrides it, and
+  the caller at `generate()` holds a `SafetyFilter` and receives an
+  `OutputScan` whose concrete class the subclass chose. The motivation is
+  performance rather than style — see the quadratic-to-linear argument above
+  `OutputScan` — which is why the polymorphism earns its keep.
+- **Null Object** — `NoopSearch`, `NoopRateLimiter`, `NoopSafetyFilter` and
+  `NoopVerifier`, so no caller needs a null check on the *operation*:
+  `search()` is always safe to call and `make_search_provider` never returns
+  `None`. The separate `available` / `enabled` flags answer a different
+  question — whether to advertise the capability to the UI, and whether to
+  spend a sequence slot on the search router. Capability advertisement is not
+  null-safety, and keeping them apart is the point.
 - **Protection Proxy** — `ops_allowed` in front of every `/debug` route.

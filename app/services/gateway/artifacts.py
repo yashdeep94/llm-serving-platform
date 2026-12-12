@@ -588,7 +588,9 @@ class JsonBuilder(Builder):
             return body.encode("utf-8")
 
 
-# Factory Method. Extension -> builder, in ONE table, because the alternative
+# Simple Factory -- a parameterized function over a closed product set, NOT
+# GoF Factory Method (nothing is overridden and nothing is polymorphic here).
+# Extension -> builder, in ONE table, because the alternative
 # is this mapping appearing in the endpoint, the UI and the tests separately
 # and drifting between them.
 _PLAIN = {

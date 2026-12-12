@@ -190,10 +190,12 @@ return {1, inflight + 1}
 class Limiter:
     """Both limiters behind one object, so main.py has one dependency.
 
-    Strategy, in the course's vocabulary: swapping the Redis-backed instance
-    for NoopLimiter changes behaviour without changing the call sites. That is
-    what makes `RATE_LIMIT_ENABLED=false` a deploy-time knob rather than a
-    code change, and it is how the "before" half of a Break demo is produced.
+    This class is the MECHANISM -- the Redis-backed bucket and lease store
+    that both limiters share. It is not itself a Strategy and has no sibling;
+    the Strategy that selects between a real limiter and a Noop one lives in
+    main.py (RateLimiter / NoopRateLimiter / TokenBucketRateLimiter), and that
+    is what makes `RATE_LIMIT_ENABLED=false` a deploy-time knob rather than a
+    code change, and how the "before" half of a Break demo is produced.
     """
 
     def __init__(self, redis_url: str, max_inflight: int, lease_ttl_s: float):
