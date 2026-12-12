@@ -53,7 +53,14 @@ DEFAULTS = {
     # Gateway tier sizing and behavior
     "gateway_cpu": "512",             # SPEC
     "gateway_memory": "1024",         # SPEC
-    "gateway_count": "1",             # SPEC
+    "gateway_count": "2",             # SPEC: CHANGED from 1. Two is the
+                                      # smallest number that proves the tier
+                                      # is stateless, and the identity work
+                                      # is what made 2 safe: the dev auth
+                                      # secret is shared through Valkey, so a
+                                      # token minted on one task verifies on
+                                      # the other. At 1 a deploy is an outage
+                                      # and a crash is an outage.
     "inference_read_timeout_s": "60", # SPEC: max silence between upstream chunks
     "safety_mode": "off",             # SPEC: off | input | input_output
     "enable_thinking": "false",       # SPEC: Qwen3.5 thinking mode (Break bonus)
