@@ -108,10 +108,19 @@ class RemoteLimiter:
 
     @property
     def redis(self):
-        # Nothing here owns a Valkey handle. Routes that reach for
-        # `limiter.redis` directly -- artifact and upload storage -- are
-        # exactly the ones a real split would have to resolve, and this
-        # returning None is what makes that visible rather than silent.
+        # Nothing here owns a Valkey handle, and nothing needs one to.
+        #
+        # This used to be the hole in the microservice shape: main.py reached
+        # through the limiter for generic storage at 29 call sites, so with
+        # LIMITER_URL set, uploads and artifacts had nowhere to go and
+        # `make_verifier("dev", None)` raised outright -- LIMITER_URL plus
+        # AUTH_MODE=dev would not boot. The gateway now opens its own handle
+        # (limits.make_store), which is what it should always have done:
+        # storage is not the rate limiter's business.
+        #
+        # Kept returning None rather than deleted, because `backed` and the
+        # rest of this surface mirror Limiter and a missing attribute would
+        # be a different failure from an honest "I have no Valkey".
         return None
 
     def capacity(self, authenticated: bool) -> int:

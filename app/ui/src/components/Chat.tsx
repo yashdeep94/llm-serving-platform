@@ -685,6 +685,13 @@ export function Chat() {
         setOpenArtifact(a);
         onClose?.();
       }}
+      onArtifactDeleted={(id) => {
+        // Close the panel if it is showing the file that just went away.
+        // Leaving it open would offer Download on something the server has
+        // already forgotten, which answers 503 -- a confusing way to find
+        // out your own delete worked.
+        setOpenArtifact((cur) => (cur?.artifact_id === id ? null : cur));
+      }}
       openArtifactId={openArtifact?.artifact_id}
       onClose={onClose}
     />

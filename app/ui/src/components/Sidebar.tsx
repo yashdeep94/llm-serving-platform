@@ -21,6 +21,7 @@ export function Sidebar({
   onDelete,
   onClose,
   onOpenArtifact,
+  onArtifactDeleted,
   openArtifactId,
 }: {
   sessions: Session[];
@@ -36,6 +37,7 @@ export function Sidebar({
   onRename: (id: string, title: string) => void;
   onDelete: (id: string) => void;
   onOpenArtifact: (a: Artifact) => void;
+  onArtifactDeleted: (id: string) => void;
   openArtifactId?: string;
   onClose?: () => void;
 }) {
@@ -159,6 +161,7 @@ export function Sidebar({
           refreshKey={quotaKey}
           activeId={openArtifactId}
           onOpen={onOpenArtifact}
+          onDeleted={onArtifactDeleted}
         />
         <QuotaMeter refreshKey={quotaKey} syncOn={syncOn} />
         {/* The account row sits BELOW the budget meter on purpose: the meter is

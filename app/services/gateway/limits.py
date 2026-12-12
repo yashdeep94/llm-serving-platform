@@ -135,6 +135,39 @@ USER_REFILL_TPS = float(os.environ.get("USER_REFILL_TPS", "1000"))
 USER_BURST_TOKENS = float(os.environ.get("USER_BURST_TOKENS", "20000"))
 
 
+def make_store(redis_url: str = ""):
+    """A Valkey handle for STORAGE, separate from the limiter's own.
+
+    WHY THIS IS NOT `limiter.redis`. It was, at 29 call sites in main.py --
+    uploads, artifacts, the dev signing secret, the analytics stream. Reaching
+    through the rate limiter to get at a database is a service locator, and it
+    cost two real things rather than only being untidy:
+
+      * With LIMITER_URL set, RemoteLimiter.redis is None BY DESIGN -- it owns
+        no Valkey. So the microservice shape could not store an artifact, could
+        not accept an upload, and `make_verifier("dev", None)` raised outright:
+        LIMITER_URL plus AUTH_MODE=dev refused to boot.
+
+      * The limiter's handle is built with socket_timeout=0.25, which is right
+        for a token bucket -- fail fast, fail open, never let a rate limiter
+        delay a request. It is badly wrong for storage. A 2.7 MB artifact
+        write does not reliably finish inside 250 ms under load, so storage
+        inherited a timeout tuned for the opposite goal.
+
+    Two handles to the same server, with the timeouts each job actually wants.
+    They are deliberately not pooled together for that reason.
+    """
+    url = redis_url or REDIS_URL
+    if not url or aioredis is None:
+        return None
+    return aioredis.from_url(
+        url, decode_responses=True,
+        # 8x the limiter's. Storage would rather be slow than lose a file the
+        # user has already been shown a download button for.
+        socket_timeout=2.0, socket_connect_timeout=1.0,
+    )
+
+
 def check_burst_floor(max_input: int, max_output: int, max_context: int) -> None:
     """Refuse to start if a bucket is smaller than one maximal request.
 

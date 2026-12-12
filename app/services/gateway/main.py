@@ -470,6 +470,12 @@ PIPELINE = pipe.Pipeline([
     pipe.Admission(lambda: limiter, limits.RETRY_AFTER_S, emit_metrics, log),
 ])
 safety: SafetyFilter = make_safety_filter(SAFETY_MODE)
+# The gateway's OWN Valkey handle, for storage. Not the limiter's -- see
+# limits.make_store for the two bugs that sharing one caused. Built in
+# lifespan; declared here so every reference resolves even if startup did
+# not get that far.
+store = None
+
 client: Optional[httpx.AsyncClient] = None
 # Bulkhead. Web search gets its OWN connection pool, deliberately small.
 #
@@ -555,6 +561,11 @@ async def poll_inference_metrics():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # First, because the verifier, the analytics sink and the artifact store
+    # are all built below out of this handle.
+    global store
+    store = limits.make_store()
+
     global client
     client = httpx.AsyncClient(
         limits=httpx.Limits(max_connections=200, max_keepalive_connections=50)
@@ -573,8 +584,8 @@ async def lifespan(app: FastAPI):
         # The secret is resolved BEFORE the verifier is built, because every
         # task has to agree on it. See authmod.resolve_dev_secret.
         dev_secret = await authmod.resolve_dev_secret(
-            limiter.redis, authmod.DEV_SECRET)
-        verifier = authmod.make_verifier(AUTH_MODE, limiter.redis, dev_secret)
+            store, authmod.DEV_SECRET)
+        verifier = authmod.make_verifier(AUTH_MODE, store, dev_secret)
     except Exception as exc:
         # Refuse to start rather than silently fall back to anonymous-only.
         # A deploy that believes it has auth but does not is worse than one
@@ -592,11 +603,11 @@ async def lifespan(app: FastAPI):
         raise
 
     global analytics_sink
-    analytics_sink = analytics.make_sink(analytics.ANALYTICS_MODE, limiter.redis)
+    analytics_sink = analytics.make_sink(analytics.ANALYTICS_MODE, store)
 
     global blob_store
     blob_store = artifact_store.make_blob_store(
-        limiter.redis, artifactmod.ARTIFACT_TTL_S)
+        store, artifactmod.ARTIFACT_TTL_S)
 
     global conversation_store
     conversation_store = chat_store.make_chat_store()
@@ -640,6 +651,8 @@ async def lifespan(app: FastAPI):
         await builder_client.close()
     await client.aclose()
     await search_client.aclose()
+    if store is not None:
+        await store.aclose()
     await limiter.close()
 
 
@@ -1085,26 +1098,74 @@ def sse(obj: dict) -> str:
 LEASE_HEARTBEAT_S = max(limiter.lease_ttl_s / 3.0, 5.0)
 
 
+class LeaseHeartbeat:
+    """Pushes a live stream's admission lease forward as tokens arrive.
+
+    Driven from the token loop rather than a background task, deliberately: a
+    renewal has to mean "this stream is still producing". A task renewing on
+    its own schedule would keep a wedged stream's slot alive forever, which
+    is the failure the TTL exists to prevent.
+
+    A class rather than two copies of four lines, because there ARE two
+    streaming paths -- /v1/chat and /v1/agent -- and the first version of
+    this went into one of them only. The agent path would have kept the bug
+    it was written to fix. Same reason stream_epilogue exists below.
+    """
+
+    __slots__ = ("stats", "next_beat")
+
+    def __init__(self, stats: dict):
+        self.stats = stats
+        self.next_beat = time.monotonic() + LEASE_HEARTBEAT_S
+
+    async def tick(self) -> None:
+        now = time.monotonic()
+        if now < self.next_beat:
+            return
+        self.next_beat = now + LEASE_HEARTBEAT_S
+        ctx = self.stats.get("ctx")
+        if ctx is not None and getattr(ctx, "lease", None):
+            await limiter.renew(ctx.lease)
+
+
+async def stream_epilogue(splitter, stats: dict, owner: str,
+                          messages: List[dict], done_extra: Optional[dict] = None):
+    """Everything after the last token: flush, build files, say done.
+
+    Both streaming paths ended with their own copy of this, and the copies
+    had already drifted -- /v1/agent reports `cut_off` and /v1/chat does not,
+    which is a real difference, but it was sitting inside eight lines that
+    were supposed to be identical and no longer obviously were. The
+    difference is now the one argument this takes.
+
+    /v1/chat's `done` frame stays exactly as it was: `done_extra` defaults to
+    nothing, and that endpoint is the frozen contract the graded load test
+    drives.
+    """
+    tail = splitter.finish()
+    if tail:
+        yield sse({"type": "delta", "text": tail})
+    files, degraded = await collect_artifacts(
+        owner, splitter.full, stats["wants_file"], messages)
+    if files:
+        yield sse({"type": "artifacts", "artifacts": files})
+    if degraded:
+        # The fences are already stripped from what the user has read. Say so,
+        # and hand back the source text so the work is not lost.
+        yield sse({"type": "artifacts_degraded", "source": splitter.full})
+    yield sse({"type": "done", **public_stats(stats), **(done_extra or {})})
+
+
 async def stream_events(req: ChatRequest, stats: dict):
     status = 200
     # Holds back file blocks so the document does not scroll past as markdown
     # before the download appears.
     splitter = artifactmod.StreamSplitter(greedy=stats["wants_file"])
     announced = False
-    # Lease heartbeat. The lease TTL bounds the gap between CHUNKS, but a long
-    # answer legitimately outlives it -- see Limiter.renew. Driven from here,
-    # off the token loop, rather than from a background task: a renewal must
-    # mean "this stream is still producing", and a task that renews on its own
-    # schedule would keep renewing a stream that had already wedged.
-    next_beat = time.monotonic() + LEASE_HEARTBEAT_S
+    beat = LeaseHeartbeat(stats)
     try:
         async for kind, value in generate(req, stats):
-            now = time.monotonic()
-            if now >= next_beat:
-                next_beat = now + LEASE_HEARTBEAT_S
-                ctx = stats.get("ctx")
-                if ctx is not None and getattr(ctx, "lease", None):
-                    await limiter.renew(ctx.lease)
+            await beat.tick()
             if kind == "delta":
                 visible = splitter.feed(value)
                 if splitter.saw_any and not announced:
@@ -1157,19 +1218,10 @@ async def stream_events(req: ChatRequest, stats: dict):
         # stream would leak capacity until its lease expired.
         await settle(stats)
 
-    tail = splitter.finish()
-    if tail:
-        yield sse({"type": "delta", "text": tail})
-    files, degraded = await collect_artifacts(
-        stats["artifact_owner"], splitter.full, stats["wants_file"],
-        [m.model_dump() for m in req.messages])
-    if files:
-        yield sse({"type": "artifacts", "artifacts": files})
-    if degraded:
-        # The fences are already stripped from what the user has read. Say so,
-        # and hand back the source text so the work is not lost.
-        yield sse({"type": "artifacts_degraded", "source": splitter.full})
-    yield sse({"type": "done", **public_stats(stats)})
+    async for frame in stream_epilogue(
+            splitter, stats, stats["artifact_owner"],
+            [m.model_dump() for m in req.messages]):
+        yield frame
 
 
 # ----------------------------------------------------------------------------
@@ -1339,9 +1391,9 @@ async def _read_meta(owner: str, artifact_id: str) -> Optional[dict]:
     """
     if metadata_store is not None:
         return await metadata_store.get(owner, artifact_id)
-    if limiter.redis is None:
+    if store is None:
         return None
-    return tools.unpack(await limiter.redis.get(_artifact_key(owner, artifact_id)))
+    return tools.unpack(await store.get(_artifact_key(owner, artifact_id)))
 
 
 async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
@@ -1350,7 +1402,7 @@ async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
     The `data` never leaves this function: the response carries an id, a name
     and a size, and the bytes are fetched separately. Inlining a 2 MB document
     into an SSE frame would put it through the whole streaming path twice."""
-    if metadata_store is None and limiter.redis is None:
+    if metadata_store is None and store is None:
         return [{"name": r["name"], "error": "storage_unavailable"} for r in records]
 
     public = []
@@ -1374,16 +1426,16 @@ async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
                     # memory store with the limiter, and they no longer do.
                     await metadata_store.put(owner, payload)
                 else:
-                    await limiter.redis.setex(
+                    await store.setex(
                         _artifact_key(owner, record["artifact_id"]),
                         artifactmod.ARTIFACT_TTL_S,
                         tools.pack(payload),
                     )
-                    await limiter.redis.zadd(
+                    await store.zadd(
                         _artifact_index(owner),
                         {record["artifact_id"]: time.time()},
                     )
-                    await limiter.redis.expire(
+                    await store.expire(
                         _artifact_index(owner), artifactmod.ARTIFACT_TTL_S
                     )
             except Exception as exc:
@@ -1406,19 +1458,19 @@ async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
     if metadata_store is not None:
         return public
     try:
-        extra = await limiter.redis.zcard(_artifact_index(owner))
+        extra = await store.zcard(_artifact_index(owner))
         if extra > MAX_ARTIFACTS_PER_OWNER:
-            stale = await limiter.redis.zrange(
+            stale = await store.zrange(
                 _artifact_index(owner), 0, extra - MAX_ARTIFACTS_PER_OWNER - 1
             )
             for old_id in stale:
-                await limiter.redis.delete(_artifact_key(owner, old_id))
+                await store.delete(_artifact_key(owner, old_id))
                 # The blob outlives its metadata otherwise, and in S3 that
                 # is bytes nobody can reach and everybody pays for until the
                 # lifecycle rule notices.
                 await blob_store.delete(_blob_key(owner, old_id))
             if stale:
-                await limiter.redis.zrem(_artifact_index(owner), *stale)
+                await store.zrem(_artifact_index(owner), *stale)
     except Exception:
         pass
     return public
@@ -1482,7 +1534,7 @@ async def list_artifacts(request: Request):
     """Everything this caller has generated that has not expired yet."""
     await resolve_identity(request)
     owner, _ = limits.owner_identity(request)
-    if metadata_store is None and limiter.redis is None:
+    if metadata_store is None and store is None:
         return {"artifacts": [], "enabled": False}
     out = []
     try:
@@ -1493,8 +1545,8 @@ async def list_artifacts(request: Request):
             # SSE streams.
             records = await metadata_store.list(owner, 200)
         else:
-            ids = await limiter.redis.zrevrange(_artifact_index(owner), 0, 200)
-            records = [tools.unpack(await limiter.redis.get(
+            ids = await store.zrevrange(_artifact_index(owner), 0, 200)
+            records = [tools.unpack(await store.get(
                 _artifact_key(owner, i))) for i in ids]
         for record in records:
             if not record:
@@ -1522,7 +1574,7 @@ async def preview_artifact(artifact_id: str, request: Request):
     panel is showing the user exactly what the next revision will change."""
     await resolve_identity(request)
     owner, _ = limits.owner_identity(request)
-    if metadata_store is None and limiter.redis is None:
+    if metadata_store is None and store is None:
         raise HTTPException(status_code=503, detail="storage unavailable")
     record = await _read_meta(owner, artifact_id)
     if not record:
@@ -1584,7 +1636,7 @@ async def download_artifact(artifact_id: str, request: Request):
     injection."""
     await resolve_identity(request)
     owner, _ = limits.owner_identity(request)
-    if metadata_store is None and limiter.redis is None:
+    if metadata_store is None and store is None:
         raise HTTPException(status_code=503, detail="storage unavailable")
     record = await _read_meta(owner, artifact_id)
     if not record:
@@ -1735,6 +1787,53 @@ async def delete_chat(chat_id: str, request: Request):
     return {"ok": True, "id": chat_id}
 
 
+@app.delete("/v1/artifacts/{artifact_id}")
+async def delete_artifact(artifact_id: str, request: Request):
+    """Forget one generated file: the metadata AND the bytes.
+
+    There was no way to do this at all. A user could generate a file and
+    then had to wait out a 30-day lifecycle rule to be rid of it -- and on
+    the durable path the bytes sit in S3 under their owner prefix the whole
+    time. "I did not mean to make that" is an ordinary thing to want, and a
+    product that can create but not delete is not finished.
+
+    ORDER MATTERS: metadata first, bytes second.
+
+    The metadata is what makes the artifact reachable, so removing it first
+    means a crash in between leaves an unreferenced object -- invisible to
+    the user, swept by the lifecycle rule. The other order would leave a
+    record pointing at bytes that are gone, which is a 503 on a file the
+    sidebar still offers. One failure is silent and self-healing; the other
+    is visible and permanent.
+
+    Idempotent, like the chat delete and for the same reason: the client
+    removes it from the sidebar first, so a retry after a dropped response
+    is the normal case."""
+    await resolve_identity(request)
+    owner, _ = limits.owner_identity(request)
+    record = await _read_meta(owner, artifact_id)
+    if record is None:
+        # Already gone, or never theirs. Deliberately the same answer to
+        # both: a 404 that distinguished them would let anyone probe for
+        # which artifact ids exist under another owner.
+        return {"ok": True, "id": artifact_id}
+    try:
+        if metadata_store is not None:
+            await metadata_store.delete(owner, artifact_id)
+        else:
+            await store.delete(_artifact_key(owner, artifact_id))
+            await store.zrem(_artifact_index(owner), artifact_id)
+        blob = record.get("blob")
+        if blob:
+            await blob_store.delete(blob)
+    except Exception as exc:
+        log(event="artifact_delete_failed", error=type(exc).__name__,
+            artifact=artifact_id)
+        raise HTTPException(status_code=503, detail="could not delete")
+    log(event="artifact_deleted", artifact=artifact_id, name=record.get("name"))
+    return {"ok": True, "id": artifact_id}
+
+
 @app.get("/v1/capabilities")
 async def capabilities(request: Request):
     """What this deployment offers, so the UI can ask instead of guess.
@@ -1801,18 +1900,43 @@ async def _evict_old_files(owner: str, file_id: str) -> None:
     not a storage problem, it is an admission-control outage. Best effort --
     a failure here must not fail the upload the user just made."""
     try:
-        await limiter.redis.zadd(_file_index(owner), {file_id: time.time()})
-        await limiter.redis.expire(_file_index(owner), tools.FILE_TTL_S)
-        extra = await limiter.redis.zcard(_file_index(owner))
+        await store.zadd(_file_index(owner), {file_id: time.time()})
+        await store.expire(_file_index(owner), tools.FILE_TTL_S)
+        extra = await store.zcard(_file_index(owner))
         if extra > MAX_FILES_PER_OWNER:
-            stale = await limiter.redis.zrange(
+            stale = await store.zrange(
                 _file_index(owner), 0, extra - MAX_FILES_PER_OWNER - 1)
             for old in stale:
-                await limiter.redis.delete("file:{}:{}".format(owner, old))
+                await store.delete("file:{}:{}".format(owner, old))
             if stale:
-                await limiter.redis.zrem(_file_index(owner), *stale)
+                await store.zrem(_file_index(owner), *stale)
     except Exception:
         pass
+
+
+@app.delete("/v1/files/{file_id}")
+async def delete_file(file_id: str, request: Request):
+    """Forget one uploaded attachment before its hour is up.
+
+    Uploads already expire on their own, so this is about intent rather than
+    storage: attaching the wrong document and having no way to take it back
+    until the TTL runs out is the kind of small helplessness that makes a
+    tool feel unfinished. It also means a user who pasted something they
+    should not have can actually undo it."""
+    if store is None:
+        raise HTTPException(status_code=503, detail="file storage unavailable")
+    await resolve_identity(request)
+    owner, _ = limits.owner_identity(request)
+    try:
+        # Scoped to the owner by the key itself, so there is no authorisation
+        # check to forget here -- another owner's id simply names a key this
+        # caller cannot address.
+        await store.delete("file:{}:{}".format(owner, file_id))
+        await store.zrem(_file_index(owner), file_id)
+    except Exception as exc:
+        log(event="file_delete_failed", error=type(exc).__name__)
+        raise HTTPException(status_code=503, detail="could not delete")
+    return {"ok": True, "id": file_id}
 
 
 @app.post("/v1/files")
@@ -1826,7 +1950,7 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
     Valkey with a TTL rather than S3: an attachment is scoped to a conversation
     that will not outlive the session, and a bucket would add a lifecycle
     policy, a permission boundary and a cleanup job to the same effect."""
-    if limiter.redis is None:
+    if store is None:
         raise HTTPException(status_code=503, detail="file storage unavailable")
     await resolve_identity(request)
     owner, _ = limits.owner_identity(request)
@@ -1886,7 +2010,7 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
     record = tools.file_record(file.filename or "upload", text)
     # Namespaced by owner so one caller cannot attach another caller's upload
     # by guessing an id.
-    await limiter.redis.setex("file:{}:{}".format(owner, file_id),
+    await store.setex("file:{}:{}".format(owner, file_id),
                               tools.FILE_TTL_S, tools.pack(record))
     await _evict_old_files(owner, file_id)
     log(event="file_uploaded", chars=full_chars, stored_chars=len(text),
@@ -1926,7 +2050,7 @@ class AgentRequest(ChatRequest):
 async def load_files(owner: str, file_ids: List[str]) -> List[dict]:
     out = []
     for fid in file_ids[:5]:
-        raw = await limiter.redis.get("file:{}:{}".format(owner, fid))
+        raw = await store.get("file:{}:{}".format(owner, fid))
         record = tools.unpack(raw)
         if record:
             out.append(record)
@@ -2001,7 +2125,7 @@ async def agent(req: AgentRequest, request: Request):
         try:
             # Attachments first: they are already in Valkey, so they cost a
             # read, while search costs a network round trip the user waits on.
-            if req.file_ids and limiter.redis is not None:
+            if req.file_ids and store is not None:
                 files = await load_files(owner, req.file_ids)
 
             # Does this turn need the web? The user is not asked -- they
@@ -2089,8 +2213,10 @@ async def agent(req: AgentRequest, request: Request):
             status = 200
             splitter = artifactmod.StreamSplitter(greedy=stats["wants_file"])
             announced = False
+            beat = LeaseHeartbeat(stats)
             try:
                 async for kind, value in generate(inner, stats, extra_system=context):
+                    await beat.tick()
                     if kind == "delta":
                         visible = splitter.feed(value)
                         if splitter.saw_any and not announced:
@@ -2129,19 +2255,11 @@ async def agent(req: AgentRequest, request: Request):
                 finish_metrics(stats, status)
                 await settle(stats)
 
-            tail = splitter.finish()
-            if tail:
-                yield sse({"type": "delta", "text": tail})
-            built, degraded = await collect_artifacts(
-                owner, splitter.full, stats["wants_file"],
-                [m.model_dump() for m in req.messages])
-            if built:
-                yield sse({"type": "artifacts", "artifacts": built})
-            if degraded:
-                yield sse({"type": "artifacts_degraded",
-                           "source": splitter.full})
-            yield sse({"type": "done", **public_stats(stats),
-                       "cut_off": stats.get("finish_reason") == "length"})
+            async for frame in stream_epilogue(
+                    splitter, stats, owner,
+                    [m.model_dump() for m in req.messages],
+                    {"cut_off": stats.get("finish_reason") == "length"}):
+                yield frame
         finally:
             # Covers the paths that return before the generator block above,
             # and a client that disconnects mid-search.
