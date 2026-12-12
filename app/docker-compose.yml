@@ -46,6 +46,10 @@ services:
       #   MOCK_TTFT_MS=0 MOCK_TOKENS_PER_SEC=100000 docker compose up -d inference
       # With engine time near zero, whatever latency remains is the gateway
       # path -- which is the only way an added network hop is visible at all.
+      # The load tests need the OPPOSITE override. The mock truncates a canned
+      # 66-96 token reply to max_tokens instead of generating 200, so at 40
+      # tok/s it serves 3.3 req/s and load-test.yml's 2.5 req/s never saturates
+      # admission. Run it with MOCK_TOKENS_PER_SEC=16; see load-test.yml.
       MOCK_TOKENS_PER_SEC: "${MOCK_TOKENS_PER_SEC:-40}"
       MOCK_TTFT_MS: "${MOCK_TTFT_MS:-400}"
 

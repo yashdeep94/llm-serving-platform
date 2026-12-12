@@ -25,8 +25,13 @@
 # half-loaded, queue empty, latency flat. If a 429 appears here the capacity
 # constants are wrong, not the test.
 #
-# Rate works against the local compose stack too (mu = 1.48 req/s): 0.4 req/s
-# is 27% of local capacity, so it stays contained there as well.
+# LOCAL RUN: slow the mock exactly as load-test.yml describes
+# (MOCK_TOKENS_PER_SEC=16 -> 5.0 s per request -> mu = 1.60 req/s), so both
+# tests are read against one local capacity figure. 0.4 req/s is then 25% of
+# local capacity. Measured: 96/96 HTTP 200s, zero 429s of either kind,
+# admitted 96 / shed 0 / rate_limited 0, p95 6.7 s against an uncontended
+# 5.0 s. At the compose default of 40 tok/s this test still passes, but it
+# drops to 12% utilisation and stops being a containment claim.
 #
 # Recalibrate with scripts/measure_throughput.py if the deployment changes.
 # The 0.83 req/s above is DERIVED from max_num_seqs and generation_time_s,

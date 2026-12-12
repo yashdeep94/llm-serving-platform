@@ -39,8 +39,18 @@
 # should ever reach the balancer's patience. The synth-time assertion in
 # cdk/stack.py guards this arithmetic.
 #
-# Rates work against the local compose stack too (mu = 1.48 req/s,
-# max_inflight 12): 2.5 req/s still exceeds it, filling admission in ~12 s.
+# LOCAL RUN: the same rates work against the compose stack, but ONLY if the
+# mock is slowed down first. mock_vllm.py truncates a canned reply to
+# max_tokens rather than generating that many -- tokenize(pick(prompt))
+# [:max_tokens] -- and the canned replies are 66-96 tokens, so it never
+# produces the 200 this scenario asks for. At the compose default of 40
+# tok/s a request takes 2.4 s, so local mu = 8 / 2.4 = 3.3 req/s, which is
+# ABOVE the 2.5 req/s arrival rate: the run returns 150/150 HTTP 200s and
+# demonstrates nothing, the same failure described at the top of this file.
+#   MOCK_TOKENS_PER_SEC=16 docker compose up -d inference
+# puts a request at 5.0 s -> mu = 1.60 req/s against max_inflight 12, so
+# admission fills in 12 / (2.5 - 1.60) = 13 s. Measured over 150 arrivals:
+# 91 x 200, 59 x 429, all 59 counted "shed", rate_limited 0, no 504s.
 #
 # Run: artillery run --target http://$ALB_DNS load-test/load-test.yml
 #      (without --target this hits the localhost default below)
