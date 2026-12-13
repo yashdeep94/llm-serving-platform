@@ -256,8 +256,8 @@ The image still contains the SPA as well. It costs nothing, and it means the
 ALB URL serves the whole application if the distribution ever misbehaves.
 
 **Load tests keep hitting the ALB directly, and that is not laziness.**
-CloudFront's origin response timeout is time-to-first-byte, capped at 60 s
-without a quota increase. The SPA streams (`stream: true`), so a human request
+CloudFront's origin response timeout is time-to-first-byte, configurable to
+120 s before a support case (the default is 30 s, and it is set to 120 here). The SPA streams (`stream: true`), so a human request
 produces its first byte in ~57 ms and never approaches it. Artillery sends
 `stream: false`, so the gateway buffers the whole generation — measured at
 56.3 s under the collapse run. Routing that through the edge would add a

@@ -1,0 +1,337 @@
+REDEPLOY -- builder extracted, CloudFront edge, Multi-AZ cache, REDIS_URL guard
+started: 2026-12-13T04:29:42Z
+$ cdk deploy --all --require-approval never -c health_grace_s=1800
+---
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+Bundling asset LlmServingStack/SpaDeployment/Asset1/Stage...
+
+added 269 packages, and audited 276 packages in 15s
+
+105 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+npm notice
+npm notice New major version of npm available! 10.9.9 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+
+> ui@0.0.0 build
+> tsc -b && vite build
+
+vite v8.4.2 building client environment for production...
+transforming...
+✓ 4234 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                                   0.65 kB │ gzip:   0.38 kB
+dist/assets/newsreader-vietnamese-wght-normal-Czsa-EzN.woff2     11.93 kB
+dist/assets/ibm-plex-mono-latin-400-normal-VQZwGNOI.woff         13.11 kB
+dist/assets/ibm-plex-mono-latin-500-normal-DRBRHyJt.woff         13.12 kB
+dist/assets/ibm-plex-mono-latin-400-normal-B6RhGwqP.woff2        14.64 kB
+dist/assets/ibm-plex-mono-latin-500-normal-DCk7SIos.woff2        14.90 kB
+dist/assets/ibm-plex-sans-latin-400-normal-CYLoc0-x.woff         22.10 kB
+dist/assets/ibm-plex-sans-latin-400-normal-CDDApCn2.woff2        22.58 kB
+dist/assets/ibm-plex-sans-latin-600-normal-Cu4Hd6ag.woff         23.87 kB
+dist/assets/ibm-plex-sans-latin-500-normal-BgVn5rGT.woff         23.91 kB
+dist/assets/ibm-plex-sans-latin-500-normal-6ng42L7E.woff2        24.18 kB
+dist/assets/ibm-plex-sans-latin-600-normal-CuJfVYMP.woff2        24.25 kB
+dist/assets/newsreader-latin-ext-wght-normal-C-3rgBeH.woff2      36.24 kB
+dist/assets/newsreader-latin-wght-normal-CCVVNp6i.woff2          58.08 kB
+dist/assets/index-jMfGZnLF.css                                   40.90 kB │ gzip:   9.03 kB
+dist/assets/pie-XZMESJXO-Cgb5NbGB.js                              0.07 kB │ gzip:   0.09 kB
+dist/assets/info-OHQRW6UA-CHVSHzfq.js                             0.07 kB │ gzip:   0.09 kB
+dist/assets/radar-ABXABTNO-DrLBOJvL.js                            0.07 kB │ gzip:   0.09 kB
+dist/assets/packet-JDAUHWVQ-Cvs1u9tK.js                           0.07 kB │ gzip:   0.09 kB
+dist/assets/cynefin-EF2NZ3EQ-CQ73iyHE.js                          0.07 kB │ gzip:   0.09 kB
+dist/assets/treemap-SAJKECNS-07ktp762.js                          0.07 kB │ gzip:   0.09 kB
+dist/assets/wardley-7MLQ67FV-Dk2R-hmv.js                          0.07 kB │ gzip:   0.09 kB
+dist/assets/gitGraph-VSP46ZUC-KjKF2Q7D.js                         0.07 kB │ gzip:   0.09 kB
+dist/assets/railroad-I3PHUGI6-D33wlZbe.js                         0.07 kB │ gzip:   0.09 kB
+dist/assets/treeView-D4JQ5SDB-YhuMZwfA.js                         0.07 kB │ gzip:   0.09 kB
+dist/assets/railroad-peg-JR7BVNR7-B5_UdUX1.js                     0.07 kB │ gzip:   0.09 kB
+dist/assets/architecture-WOLXFQ4H-CJ32N0XV.js                     0.07 kB │ gzip:   0.09 kB
+dist/assets/railroad-abnf-LNEFI6M7-Do8t4jh6.js                    0.07 kB │ gzip:   0.09 kB
+dist/assets/railroad-ebnf-DWYD2UWJ-1Mx2KVYa.js                    0.07 kB │ gzip:   0.09 kB
+dist/assets/eventmodeling-K75KTNOO-BUVDRPfb.js                    0.08 kB │ gzip:   0.09 kB
+dist/assets/chunk-2Q5K7J3B-BZ6B5Xmd.js                            0.19 kB │ gzip:   0.15 kB
+dist/assets/chunk-3BJB4PZV-BRiEwEWz.js                            0.19 kB │ gzip:   0.17 kB
+dist/assets/flowDiagram-JAYNFW54-B6_29ovQ.js                      0.20 kB │ gzip:   0.16 kB
+dist/assets/chunk-JWPE2WC7-U9DNqdHC.js                            0.22 kB │ gzip:   0.16 kB
+dist/assets/chunk-XXDRQBXY-sZxjgRSj.js                            0.23 kB │ gzip:   0.20 kB
+dist/assets/chunk-5VM5RSS4-Cd-CQc98.js                            0.36 kB │ gzip:   0.26 kB
+dist/assets/swimlanesDiagram-BA3ZWDFA-DG3c-akn.js                 0.43 kB │ gzip:   0.30 kB
+dist/assets/chunk-KTR4FSNJ-BPnZm4uB.js                            0.44 kB │ gzip:   0.31 kB
+dist/assets/chunk-CNRTWJTD-CR1DOaQh.js                            0.50 kB │ gzip:   0.35 kB
+dist/assets/infoDiagram-ATMJ4U3S-HY7TSrup.js                      0.54 kB │ gzip:   0.36 kB
+dist/assets/sizeCapture-2Q2CQKSF-AUcyTlH2.js                      1.35 kB │ gzip:   0.67 kB
+dist/assets/railroadDiagram-JIZHGYPL-Cs9fPMCq.js                  1.56 kB │ gzip:   0.71 kB
+dist/assets/abnfDiagram-XWFEHMT6-DTmxg5P8.js                      1.71 kB │ gzip:   0.84 kB
+dist/assets/chunk-D5HYT7QG-BKwEv2g-.js                            1.86 kB │ gzip:   0.82 kB
+dist/assets/pegDiagram-D4NLKWP3-Ch-S_G9b.js                       1.91 kB │ gzip:   0.88 kB
+dist/assets/ebnfDiagram-N527522P-C3TDjjOv.js                      1.96 kB │ gzip:   0.83 kB
+dist/assets/diagram-WERXNKYE-BLI29L_x.js                          4.20 kB │ gzip:   1.82 kB
+dist/assets/pieDiagram-36ENHN4W-BPwO5m-g.js                       4.82 kB │ gzip:   2.04 kB
+dist/assets/bpmnIcons-APHXDYXF-C0jbCElo.js                        5.21 kB │ gzip:   1.15 kB
+dist/assets/chunk-3GCGMST5-BqiR8xJD.js                            5.52 kB │ gzip:   2.52 kB
+dist/assets/diagram-7YQZDPLS-Epz32yl-.js                          5.93 kB │ gzip:   2.49 kB
+dist/assets/diagram-RJJCUUZO-8FWkxyQT.js                          7.94 kB │ gzip:   3.55 kB
+dist/assets/cynefinDiagram-NJNITYFG-Be-_-fzC.js                   9.80 kB │ gzip:   3.44 kB
+dist/assets/chunk-EBZ3SEQC-xh2eVUPN.js                           10.17 kB │ gzip:   4.19 kB
+dist/assets/diagram-YHHI257C-D6Febp-n.js                         10.78 kB │ gzip:   4.16 kB
+dist/assets/chunk-7U7NFRK5-CHWZb0qQ.js                           15.53 kB │ gzip:   4.28 kB
+dist/assets/diagram-YR4HJLHV-C-68eCUB.js                         15.94 kB │ gzip:   5.56 kB
+dist/assets/ishikawaDiagram-S3EKX5GW-IR-cfeVq.js                 17.12 kB │ gzip:   6.43 kB
+dist/assets/kanban-definition-BH5XI6FM-CHLd2GqZ.js               19.59 kB │ gzip:   6.94 kB
+dist/assets/mindmap-definition-WVAN44T4-BeJhBx_Z.js              22.21 kB │ gzip:   7.46 kB
+dist/assets/journeyDiagram-POQNLL5X-DCP2aonD.js                  23.05 kB │ gzip:   8.10 kB
+dist/assets/graphlib-7nQ5Ng6P.js                                 23.77 kB │ gzip:   8.19 kB
+dist/assets/wardleyDiagram-F3OXNVQS-SsYvidfN.js                  25.06 kB │ gzip:   6.47 kB
+dist/assets/gitGraphDiagram-VXDFKS5L-Dk16X6VR.js                 28.89 kB │ gzip:   8.46 kB
+dist/assets/erDiagram-GT5GOJPG-U2vlhUjo.js                       30.11 kB │ gzip:  10.37 kB
+dist/assets/timeline-definition-7Z437IG3-BFGYMdhk.js             30.23 kB │ gzip:   9.92 kB
+dist/assets/requirementDiagram-AXW2TVFA-CDLA-fpz.js              30.61 kB │ gzip:   9.60 kB
+dist/assets/quadrantDiagram-ZQUDMS73-Cu2oX9HR.js                 33.44 kB │ gzip:   9.70 kB
+dist/assets/sankeyDiagram-FBCJTAIF-BqO51vnX.js                   38.73 kB │ gzip:  14.62 kB
+dist/assets/d3-scale-okpWUcMn.js                                 40.66 kB │ gzip:  14.71 kB
+dist/assets/vennDiagram-SHRQU5PJ-DwduPAsx.js                     40.98 kB │ gzip:  15.00 kB
+dist/assets/blockDiagram-BEDRHYPZ-DbjKj8lZ.js                    41.06 kB │ gzip:  13.62 kB
+dist/assets/stateDiagram-v2-XZFR63ZJ-1Ml61-5f.js                 41.10 kB │ gzip:  13.72 kB
+dist/assets/xychartDiagram-GDYJKCDI-D19WQ2rS.js                  42.88 kB │ gzip:  11.74 kB
+dist/assets/dagre-KIHZ2IZ3-coFsKQrz.js                           47.48 kB │ gzip:  16.90 kB
+dist/assets/classDiagram-v2-IZLYA2OM-BdRAUO2f.js                 49.63 kB │ gzip:  16.10 kB
+dist/assets/ganttDiagram-3PRQTZWP-BX0G1IgX.js                    52.79 kB │ gzip:  17.50 kB
+dist/assets/render-VIF2ZAQL-sud-DJqh.js                          60.28 kB │ gzip:  24.38 kB
+dist/assets/c4Diagram-M2UUVUY5-DkHHQQiD.js                       64.67 kB │ gzip:  18.48 kB
+dist/assets/chunk-VN5WK6U6-6iLSR11T.js                           65.19 kB │ gzip:  21.28 kB
+dist/assets/diagram-QBROCOUO-BcxPPBGV.js                         79.71 kB │ gzip:  24.97 kB
+dist/assets/cose-bilkent-JH36ORCC-BZAea-Va.js                    81.16 kB │ gzip:  21.50 kB
+dist/assets/sequenceDiagram-3LA2ROMG-Ck2GQ9Hi.js                117.13 kB │ gzip:  31.26 kB
+dist/assets/swimlanes-YQL5WMAO-D8ops0d8.js                      122.89 kB │ gzip:  42.22 kB
+dist/assets/grid-E2QIVN74-B0LCFpJL.js                           129.92 kB │ gzip:  40.81 kB
+dist/assets/architectureDiagram-CSQXQB3N-DWNTjLet.js            148.60 kB │ gzip:  40.96 kB
+dist/assets/usecaseDiagram-RDK6N6HP-CSN8KsQ-.js                 187.32 kB │ gzip:  49.00 kB
+dist/assets/katex-BPBIahaX.js                                   258.69 kB │ gzip:  77.62 kB
+dist/assets/cytoscape.esm-nGYc383L.js                           441.62 kB │ gzip: 139.60 kB
+dist/assets/index-DZ9tkMdZ.js                                   633.48 kB │ gzip: 195.45 kB
+dist/assets/mermaid-parser.core-Yqqt5R-u.js                     644.06 kB │ gzip: 130.56 kB
+dist/assets/mermaid.core-lramWnhy.js                            669.86 kB │ gzip: 165.76 kB
+dist/assets/elk-O5DQBFGD-C9t2O4BP.js                          1,502.01 kB │ gzip: 467.20 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 347ms
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmpg8rurbds/lib/program.js:1:63996
+WARNING desiredCapacity has been configured. Be aware this will reset the size of your AutoScalingGroup on every deployment. See https://github.com/aws/aws-cdk/issues/5215 (Construct Annotations)
+   LlmServingStack/InferenceAsg
+   Acknowledge with 'Annotation::@aws-cdk/aws-autoscaling:desiredCapacitySet'
+
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmpg8rurbds/lib/program.js:1:63996
+WARNING Enable the 'circuitBreaker' property to trigger a quicker deployment failure if tasks are failing to start up (without this setting deployments may take up to 3 hours to fail). (Construct Annotations)
+   LlmServingStack/InferenceService
+   Acknowledge with 'Annotation::@aws-cdk/aws-ecs:shouldUseCircuitBreaker'
+
+✨  Synthesis time: 21.92s
+
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-image-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-image-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStorageStack
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStack: start: Building SpaDeployment/AwsCliLayer/Code
+LlmServingStack: success: Built SpaDeployment/AwsCliLayer/Code
+LlmServingStack: start: Building Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/Code
+LlmServingStack: success: Built Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/Code
+LlmServingStack: start: Building SpaDeployment/Asset1
+LlmServingStack: success: Built SpaDeployment/Asset1
+LlmServingStack: start: Building LlmServingStack Template
+LlmServingStack: success: Built LlmServingStack Template
+LlmServingStack: start: Building BuilderTask/Builder/AssetImage
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.24kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim
+#2 DONE 1.0s
+LlmServingStorageStack: deploying... [1/2]
+
+✅  LlmServingStorageStack (no changes)
+
+✨  Deployment time: 0s
+
+Outputs:
+LlmServingStorageStack.ArtifactBucketName = info7375-artifacts-558378327459-us-east-1
+LlmServingStorageStack.ArtifactTableName = info7375-state-558378327459-us-east-1
+LlmServingStorageStack.DeployHint = cdk deploy --all  (serving stack derives all three names)
+LlmServingStorageStack.ModelBucketName = info7375-models-558378327459-us-east-1
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStorageStack/a66441d0-f69e-11f1-b596-12ffd3ee69df
+
+#3 [internal] load .dockerignore
+#3 transferring context: 806B done
+#3 DONE 0.0s
+
+#4 [1/7] FROM docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+#4 resolve docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30 done
+#4 DONE 0.0s
+
+#5 [2/7] WORKDIR /app
+#5 CACHED
+
+#6 [internal] load build context
+#6 transferring context: 63.65kB done
+#6 DONE 0.0s
+
+#7 [3/7] COPY services/gateway/requirements.txt /tmp/requirements.txt
+#7 DONE 0.0s
+
+#8 [4/7] RUN pip install --no-cache-dir -r /tmp/requirements.txt
+LlmServingStack: start: Publishing SpaDeployment/Asset1 (558378327459-us-east-1-00919040)
+LlmServingStack: start: Publishing SpaDeployment/AwsCliLayer/Code (558378327459-us-east-1-5f01716e)
+LlmServingStack: start: Publishing Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/Code (558378327459-us-east-1-90746478)
+LlmServingStack: start: Publishing LlmServingStack Template (558378327459-us-east-1-cb44ff79)
+LlmServingStack: success: Published Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/Code (558378327459-us-east-1-90746478)
+LlmServingStack: success: Published LlmServingStack Template (558378327459-us-east-1-cb44ff79)
+#8 1.482 Collecting fastapi>=0.110 (from -r /tmp/requirements.txt (line 1))
+LlmServingStack: success: Published SpaDeployment/Asset1 (558378327459-us-east-1-00919040)
+#8 1.965   Downloading fastapi-0.168.0-py3-none-any.whl.metadata (27 kB)
+#8 2.236 Collecting uvicorn>=0.29 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 2.283   Downloading uvicorn-0.56.0-py3-none-any.whl.metadata (6.8 kB)
+#8 2.446 Collecting httpx>=0.27 (from -r /tmp/requirements.txt (line 3))
+#8 2.501   Downloading httpx-0.29.0-py3-none-any.whl.metadata (7.1 kB)
+#8 3.698 Collecting pydantic>=2.6 (from -r /tmp/requirements.txt (line 4))
+#8 3.757   Downloading pydantic-2.14.4-py3-none-any.whl.metadata (143 kB)
+#8 4.171 Collecting redis>=5.0 (from -r /tmp/requirements.txt (line 5))
+#8 4.199   Downloading redis-8.2.0-py3-none-any.whl.metadata (18 kB)
+#8 4.480 Collecting pyjwt>=2.8 (from pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#8 4.501   Downloading pyjwt-2.15.1-py3-none-any.whl.metadata (3.5 kB)
+LlmServingStack: success: Published SpaDeployment/AwsCliLayer/Code (558378327459-us-east-1-5f01716e)
+#8 4.937 Collecting pypdf>=5.0 (from -r /tmp/requirements.txt (line 7))
+#8 5.007   Downloading pypdf-7.3.1-py3-none-any.whl.metadata (7.6 kB)
+#8 5.104 Collecting python-multipart>=0.0.9 (from -r /tmp/requirements.txt (line 8))
+#8 5.125   Downloading python_multipart-0.0.34-py3-none-any.whl.metadata (6.3 kB)
+#8 5.291 Collecting python-docx>=1.1 (from -r /tmp/requirements.txt (line 9))
+#8 5.306   Downloading python_docx-1.2.0-py3-none-any.whl.metadata (2.0 kB)
+#8 5.421 Collecting openpyxl>=3.1 (from -r /tmp/requirements.txt (line 10))
+#8 5.446   Downloading openpyxl-3.1.5-py2.py3-none-any.whl.metadata (2.5 kB)
+#8 5.956 Collecting reportlab>=4.0 (from -r /tmp/requirements.txt (line 11))
+#8 5.972   Downloading reportlab-5.1.3-py3-none-any.whl.metadata (1.7 kB)
+#8 6.041 Collecting python-pptx>=1.0 (from -r /tmp/requirements.txt (line 12))
+#8 6.070   Downloading python_pptx-1.0.2-py3-none-any.whl.metadata (2.5 kB)
+#8 8.951 Collecting boto3>=1.34 (from -r /tmp/requirements.txt (line 13))
+#8 8.967   Downloading boto3-1.44.23-py3-none-any.whl.metadata (7.6 kB)
+#8 9.546 Collecting starlette>=1.6.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#8 9.568   Downloading starlette-1.10.0-py3-none-any.whl.metadata (6.6 kB)
+#8 9.791 Collecting anyio>=4.1.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#8 9.810   Downloading anyio-4.16.0-py3-none-any.whl.metadata (4.7 kB)
+#8 9.953 Collecting typing-extensions>=4.13.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#8 10.00   Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+#8 10.04 Collecting typing-inspection>=0.4.2 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#8 10.06   Downloading typing_inspection-0.4.5-py3-none-any.whl.metadata (2.6 kB)
+#8 10.11 Collecting annotated-doc>=0.0.2 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#8 10.14   Downloading annotated_doc-0.0.7-py3-none-any.whl.metadata (6.4 kB)
+#8 10.34 Collecting opentelemetry-api>=1.44.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#8 10.36   Downloading opentelemetry_api-1.46.1-py3-none-any.whl.metadata (1.5 kB)
+#8 10.51 Collecting click>=7.0 (from uvicorn>=0.29->uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 10.54   Downloading click-8.5.1-py3-none-any.whl.metadata (2.6 kB)
+#8 10.60 Collecting h11>=0.8 (from uvicorn>=0.29->uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 10.65   Downloading h11-0.16.0-py3-none-any.whl.metadata (8.3 kB)
+#8 10.79 Collecting certifi (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#8 10.81   Downloading certifi-2026.11.20-py3-none-any.whl.metadata (2.5 kB)
+#8 10.89 Collecting httpcore==1.* (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#8 10.95   Downloading httpcore-1.0.9-py3-none-any.whl.metadata (21 kB)
+#8 11.46 Collecting idna (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#8 11.51   Downloading idna-3.22-py3-none-any.whl.metadata (7.2 kB)
+#8 11.60 Collecting annotated-types>=0.6.0 (from pydantic>=2.6->-r /tmp/requirements.txt (line 4))
+#8 11.64   Downloading annotated_types-0.8.0-py3-none-any.whl.metadata (15 kB)
+#8 17.25 Collecting pydantic-core==2.50.5 (from pydantic>=2.6->-r /tmp/requirements.txt (line 4))
+#8 17.27   Downloading pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (6.6 kB)
+#8 19.09 Collecting lxml>=3.1.0 (from python-docx>=1.1->-r /tmp/requirements.txt (line 9))
+#8 19.11   Downloading lxml-6.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl.metadata (4.6 kB)
+#8 19.16 Collecting et-xmlfile (from openpyxl>=3.1->-r /tmp/requirements.txt (line 10))
+#8 19.20   Downloading et_xmlfile-2.0.0-py3-none-any.whl.metadata (2.7 kB)
+#8 21.39 Collecting pillow>=13.0.0 (from reportlab>=4.0->-r /tmp/requirements.txt (line 11))
+#8 21.41   Downloading pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (9.1 kB)
+#8 23.69 Collecting charset-normalizer (from reportlab>=4.0->-r /tmp/requirements.txt (line 11))
+#8 23.72   Downloading charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (43 kB)
+#8 24.40 Collecting XlsxWriter>=0.5.7 (from python-pptx>=1.0->-r /tmp/requirements.txt (line 12))
+#8 24.42   Downloading xlsxwriter-3.3.5-py3-none-any.whl.metadata (3.2 kB)
+#8 28.53 Collecting botocore<1.45.0,>=1.44.23 (from boto3>=1.34->-r /tmp/requirements.txt (line 13))
+#8 28.55   Downloading botocore-1.44.23-py3-none-any.whl.metadata (5.6 kB)
+#8 28.61 Collecting jmespath<2.0.0,>=0.7.1 (from boto3>=1.34->-r /tmp/requirements.txt (line 13))
+#8 28.64   Downloading jmespath-1.1.0-py3-none-any.whl.metadata (7.6 kB)
+#8 28.82 Collecting s3transfer<0.20.0,>=0.19.0 (from boto3>=1.34->-r /tmp/requirements.txt (line 13))
+#8 28.83   Downloading s3transfer-0.19.3-py3-none-any.whl.metadata (1.7 kB)
+#8 30.37 Collecting cryptography>=3.4.0 (from pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#8 30.39   Downloading cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl.metadata (4.5 kB)
+#8 30.82 Collecting httptools>=0.8.0 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 30.84   Downloading httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (3.5 kB)
+#8 31.06 Collecting python-dotenv>=0.13 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 31.10   Downloading python_dotenv-1.2.4-py3-none-any.whl.metadata (29 kB)
+#8 31.86 Collecting pyyaml>=5.1 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 31.88   Downloading pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.3 kB)
+#8 32.21 Collecting uvloop>=0.15.1 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 32.24   Downloading uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (4.9 kB)
+#8 32.72 Collecting watchfiles>=0.20 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 32.74   Downloading watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (4.9 kB)
+#8 33.75 Collecting websockets>=13.0 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#8 33.79   Downloading websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (6.3 kB)
+#8 33.85 Collecting python-dateutil<3.0.0,>=2.1 (from botocore<1.45.0,>=1.44.23->boto3>=1.34->-r /tmp/requirements.txt (line 13))
+#8 33.86   Downloading python_dateutil-2.9.0.post0-py2.py3-none-any.whl.metadata (8.4 kB)
+#8 33.98 Collecting urllib3!=2.2.0,<3,>=1.25.4 (from botocore<1.45.0,>=1.44.23->boto3>=1.34->-r /tmp/requirements.txt (line 13))
+#8 34.04   Downloading urllib3-2.8.0-py3-none-any.whl.metadata (7.4 kB)
+#8 34.94 Collecting cffi>=2.0.0 (from cryptography>=3.4.0->pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#8 34.96   Downloading cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.5 kB)
+#8 35.18 Collecting pycparser (from cffi>=2.0.0->cryptography>=3.4.0->pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#8 35.25   Downloading pycparser-3.12-py3-none-any.whl.metadata (9.7 kB)
+#8 35.32 Collecting six>=1.5 (from python-dateutil<3.0.0,>=2.1->botocore<1.45.0,>=1.44.23->boto3>=1.34->-r /tmp/requirements.txt (line 13))
+#8 35.35   Downloading six-1.17.0-py2.py3-none-any.whl.metadata (1.7 kB)
+#8 35.38 Downloading fastapi-0.168.0-py3-none-any.whl (162 kB)
+#8 36.22 Downloading uvicorn-0.56.0-py3-none-any.whl (88 kB)
+#8 36.43 Downloading httpx-0.29.0-py3-none-any.whl (73 kB)
+#8 36.57 Downloading httpcore-1.0.9-py3-none-any.whl (78 kB)
+#8 36.71 Downloading pydantic-2.14.4-py3-none-any.whl (494 kB)
+#8 37.42 Downloading pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+#8 51.71    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 150.9 kB/s eta 0:00:00
+#8 51.74 Downloading redis-8.2.0-py3-none-any.whl (732 kB)
+#8 55.66    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 732.9/732.9 kB 327.5 kB/s eta 0:00:00
+#8 55.69 Downloading pyjwt-2.15.1-py3-none-any.whl (33 kB)
+#8 55.75 Downloading pypdf-7.3.1-py3-none-any.whl (437 kB)
+#8 58.55 Downloading python_multipart-0.0.34-py3-none-any.whl (32 kB)
+#8 58.66 Downloading python_docx-1.2.0-py3-none-any.whl (252 kB)
+#8 59.38 Downloading openpyxl-3.1.5-py2.py3-none-any.whl (250 kB)
+#8 60.43 Downloading reportlab-5.1.3-py3-none-any.whl (2.0 MB)
+#8 66.72    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.0/2.0 MB 315.4 kB/s eta 0:00:00
+#8 66.78 Downloading python_pptx-1.0.2-py3-none-any.whl (472 kB)
+#8 70.18 Downloading boto3-1.44.23-py3-none-any.whl (140 kB)
+#8 70.60 Downloading annotated_doc-0.0.7-py3-none-any.whl (5.3 kB)
+#8 70.65 Downloading annotated_types-0.8.0-py3-none-any.whl (13 kB)
+#8 70.71 Downloading anyio-4.16.0-py3-none-any.whl (134 kB)
+#8 70.92 Downloading botocore-1.44.23-py3-none-any.whl (17.6 MB)

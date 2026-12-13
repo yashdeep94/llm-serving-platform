@@ -989,7 +989,7 @@ the stream path.**
 > ### Why CloudFront cannot substitute for this
 > | | |
 > |---|---|
-> | CloudFront in front of **everything** | free TLS, one origin — **but its origin response timeout is 30 s (60 s max via console)**. Artillery runs `stream: false`, so the gateway **buffers** and CloudFront sees zero bytes for the whole generation. Under the collapse test that is well past 60 s. **This is the API Gateway 29-second problem wearing a different hat** |
+> | CloudFront in front of **everything** | free TLS, one origin — **but its origin response timeout defaults to 30 s** (⚠️ this draft said "60 s max via console" — the quotas page gives **1–120 s**, raisable beyond only by support case). Artillery runs `stream: false`, so the gateway **buffers** and CloudFront sees zero bytes for the whole generation. Under the collapse test that is well past 60 s. **This is the API Gateway 29-second problem wearing a different hat** |
 > | CloudFront for the **SPA only** | an HTTPS page cannot `fetch` an HTTP API — **mixed content**, blocked outright |
 >
 > ⚠️ **Correction to §9:** an earlier draft said CORS costs *"a preflight round trip on every chat
@@ -1004,7 +1004,7 @@ the stream path.**
 >
 > | the objection | why it no longer applies |
 > |---|---|
-> | *"origin response timeout is 30 s, Artillery buffers past 60 s"* | The timeout measures **time to first byte**, and the two traffic classes differ on exactly that. The SPA sends `stream: true` — first byte at **~57 ms**, nowhere near the limit. Artillery sends `stream: false` and buffers the whole generation (**56.3 s** measured, evidence 09), so **Artillery keeps hitting the ALB directly**. That also keeps the graded numbers comparable with every earlier run instead of introducing a new failure mode into the measurement. Origin timeout is set to **60 s**, the maximum without a quota increase. |
+> | *"origin response timeout is 30 s, Artillery buffers past 60 s"* | The timeout measures **time to first byte**, and the two traffic classes differ on exactly that. The SPA sends `stream: true` — first byte at **~57 ms**, nowhere near the limit. Artillery sends `stream: false` and buffers the whole generation (**56.3 s** measured, evidence 09), so **Artillery keeps hitting the ALB directly**. That also keeps the graded numbers comparable with every earlier run instead of introducing a new failure mode into the measurement. Origin timeout is set to **120 s** — the documented maximum before a support case, not the 60 s this document claimed twice. At 60 s a 56.3 s request has 3.7 s of margin against a figure that is itself a measurement with spread; at 120 s it has 63.7 s. |
 > | *"an HTTPS page cannot `fetch` an HTTP API — mixed content"* | Only true for *SPA-only*. The API is on the **same distribution** under `/v1/*`, `/debug/*` and `/health`, so the browser makes same-origin HTTPS requests and CloudFront speaks HTTP to the ALB on the AWS backbone. One origin is preserved; the gateway/SPA coupling is not. |
 >
 > Three settings carry it, each a way this normally breaks: **`CachingDisabled`** on the API

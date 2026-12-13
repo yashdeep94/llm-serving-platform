@@ -201,11 +201,31 @@ DEFAULTS = {
     #    removed the parser's access to credentials.
     #
     # Lambda is the better shape -- bursty, stateless, scale-to-zero, and an
-    # ALB can target one directly so remote_builder.py would not change. It
-    # is blocked on one number: ALB->Lambda caps the response at 1 MB
-    # base64-encoded (~750 KB of bytes) and MAX_ARTIFACT_BYTES is 2 MB. That
-    # needs the builder to write to S3 and return keys, which is a protocol
-    # change. Fargate until then.
+    # ALB can target one directly so remote_builder.py would not change.
+    #
+    # It is blocked on one documented number. The ELB docs say: "The maximum
+    # size of the response JSON that the Lambda function can send is 1 MB."
+    # MAX_ARTIFACT_BYTES is 2 MB, so the ceiling is HALF what a single
+    # artifact is already allowed to be. The limit does not appear in Service
+    # Quotas at all -- no quota code, no increase path -- so treat it as
+    # architectural rather than adjustable.
+    #
+    # Two things NOT to claim, both of which an earlier version of this note
+    # got wrong:
+    #   * AWS does not document whether the 1 MB is measured before or after
+    #     base64. The wording is "response JSON", which implies the encoded
+    #     body as it appears in the envelope, so assume encoded size counts --
+    #     but that is an engineering assumption, not a cited figure. Do not
+    #     quote a derived "~750 KB" as documented.
+    #   * The 1.33 MB figure that turns up in search results is Lambda@Edge,
+    #     a different service, and does not transfer.
+    # The conclusion survives either reading: 1 MB < 2 MB.
+    #
+    # Lambda's OWN synchronous payload ceiling is 6 MB, so it is the ALB that
+    # binds, 6x tighter. Response streaming raises Lambda to 200 MB but ALB
+    # does not support it, so it does not rescue this path. The fix is for the
+    # builder to write to S3 and return keys -- a protocol change to
+    # remote_builder.py. Fargate until then.
     "max_specs_per_call": "8",        # a bound on how much one turn can ask
                                       # the builder to do. The model decides
                                       # how many files it writes, so without
@@ -1431,11 +1451,20 @@ class LlmServingStack(Stack):
                 # AWS backbone in cleartext. Honest limitation: closing it
                 # needs a domain and an ACM cert on the ALB.
                 #
-                # 60s is the MAXIMUM without a service quota increase, and it
-                # is needed: a stream:false request under load measured 56.3s
-                # (evidence/week-final-deploy/09). At the 30s default those
-                # requests would 504 at the edge while succeeding at the ALB.
-                read_timeout=Duration.seconds(60),
+                # 120s, which is the documented maximum before a support
+                # case -- the CloudFront quotas page gives "Response timeout
+                # per origin: 1-120 seconds". An earlier version of this
+                # comment, and design/13 section 11.1 before it, both said
+                # 60s was the ceiling. That was wrong, and it was not a free
+                # error: the default is 30s and a stream:false request under
+                # load measured 56.3s (evidence 09), so 60s left 3.7s of
+                # margin on a number that is itself a measurement with
+                # spread. 120s leaves 63.7s.
+                #
+                # The timeout is time to FIRST byte, which is why streaming
+                # traffic never approaches it: TTFT is ~57ms. This matters
+                # only for the non-streaming path.
+                read_timeout=Duration.seconds(120),
                 keepalive_timeout=Duration.seconds(60),
             ),
             viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
