@@ -80,7 +80,7 @@ flowchart TB
     end
 
     PIPE -->|"bucket · leases"| VALKEY[("Valkey")]
-    PIPE -->|"verify JWT · AUTH_MODE=dev"| COGNITO["Dev verifier · Valkey-backed<br/>CognitoVerifier exists but<br/>no user pool is provisioned"]
+    PIPE -->|"verify JWT · AUTH_MODE=dev"| COGNITO["Dev verifier · DynamoDB-backed<br/>CognitoVerifier exists but<br/>no user pool is provisioned"]
     GEN <-->|"always streamed"| ENGINE["vLLM<br/>Qwen3-14B-AWQ<br/>one L4 GPU"]
     GEN <-->|"only when a file<br/>was asked for"| BUILD["Builder<br/>docx · xlsx<br/>pptx · pdf"]
     GEN -->|"only when the<br/>model asks"| WEB["Web search"]
@@ -404,8 +404,13 @@ costs a user nothing of their chat history either way.
 Two things worth saying out loud from that last column. **Only two of the
 seven are cache** in the sense that losing them is free. And **the one with no
 TTL and the worst failure — `auth:dev:secret` — lives in a store whose own
-documentation says durability is not supported**, which is the strongest
-argument for moving account state to DynamoDB.
+documentation says durability is not supported.**
+
+That row used to be an argument, not an observation: accounts themselves were
+in Valkey too, so losing the node lost the accounts. They have since moved —
+see below — which changes what this row costs. Losing `auth:dev:secret` now
+signs everyone out and nothing more, because the account they signed up with
+is still there to sign back into. A session, not data.
 
 ### Generated files moved out of Valkey
 
@@ -450,6 +455,49 @@ What this does *not* fix: a missing object now returns **503, not 404**. A
 404 would tell the user their file is gone, and a transient S3 error is not
 that. The distinction only exists because the metadata survives independently
 of the bytes, which is itself a consequence of the split.
+
+### Accounts moved out of Valkey too
+
+Same reasoning, one step further, and the generalisation is the point: the
+question is never *"is this hot?"* but *"what does losing it cost?"*
+
+An account was the worst case in the whole table. A user creates it once and
+expects it to outlive everything else they do, and it was sitting in a single
+`cache.t4g.micro` with no replica, no snapshots, and `volatile-lru` eviction —
+a node chosen to be disposable *because* nothing durable was supposed to be in
+it. The moment accounts arrived, the justification for that node stopped being
+true, and nothing said so.
+
+| | where | key |
+|---|---|---|
+| before | Valkey hash | `user:<email>` |
+| now | DynamoDB | `pk = USER#<email>`, `sk = ACCOUNT`, record as one JSON `doc` |
+
+Three things that are better rather than merely different:
+
+- **The create is atomic.** Valkey needed `HSETNX` for the "do not overwrite"
+  guarantee and then a second `HSET` for the rest of the record — a crash in
+  between left an account holding only its `sub`. DynamoDB does it in one
+  conditional write, `attribute_not_exists(pk)`. Two simultaneous signups for
+  one address cannot both win.
+- **No `ttl` attribute is written, deliberately.** The table has TTL enabled
+  for artifacts, and DynamoDB only expires items that carry the attribute, so
+  leaving it off is what makes an account permanent. One stray `ttl` here
+  would delete every account thirty days after signup, silently. A test
+  asserts its absence.
+- **The cache went back to being a cache**, which is what lets the single
+  unreplicated node stay the right answer instead of becoming a liability.
+
+Accounts share the artifact table by default — one table, two item collections
+(`USER#` and `OWNER#`). That is not a shortcut: the deployed stack has exactly
+**one data-owning service**, since the inference tier owns no data at all, so
+database-per-service has nothing to separate. The `user_table` context key
+exists so that stops being a one-way door — set it and accounts get their own
+table, because `user_store.py` reads `USER_TABLE` first and falls back to
+`ARTIFACT_TABLE`. The split costs an environment variable and no code.
+
+Synth refuses `auth_mode=dev` with neither table configured, rather than
+quietly writing accounts back into the cache.
 
 **Storage does not go through the rate limiter.** It used to: `limiter.redis`
 was reached at 29 call sites for uploads, artifacts, the dev signing secret
@@ -567,6 +615,7 @@ app/
     artifacts.py      file generation — the gate, the parsers, the builders
     artifact_store.py where the BYTES go — Valkey or S3
     meta_store.py     where the INDEX goes — Valkey or DynamoDB
+    user_store.py     where ACCOUNTS go — DynamoDB, or Valkey for local dev
     chat_store.py     conversations, for signed-in callers only
     tools.py          web search, the search router, upload text extraction
     auth.py           dev and Cognito token verification

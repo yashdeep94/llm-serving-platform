@@ -26,6 +26,7 @@ Supersedes the open questions in `04_decisions.md` §3 and the CPU framing in `r
 | **TLS** | **Route 53 domain + ACM cert.** `:443` all traffic; **`:80` forwards `/v1/*` and redirects only the SPA** | Without it `navigator.clipboard` is **undefined** and peers see **"Not Secure"** during the vote. **A blanket 301 would turn Artillery's POST into a GET → 405** (§11.1, §17) |
 | **Identity** | **Cognito** — *anonymous gets an IP bucket, authenticated gets a user bucket* | 🔴 **Auth on `/v1/chat` would break the TA's Artillery run.** The two-tier bucket is both production-correct and gradeable (§11) |
 | **Conversations** | **`localStorage` anonymous · DynamoDB when signed in** | the real product behaviour, and it keeps the anonymous path working (§11) |
+| **Accounts** | **DynamoDB**, `pk = USER#<email>` — *not the cache* | The cache is one node with no replica and no snapshots. An account is the one thing a user expects to outlive the demo (§11) |
 | **UI** | **Vite + React + shadcn/ui**, served by the gateway. **No chat framework** | The SSE contract is **fixed by the professor**; every chat SDK expects its own protocol (§9) |
 | **Agentic layer** | **Phase 2**, behind a **separate `/v1/agent`** endpoint | Tool calling costs **~30% of sustainable arrival rate** — keep the graded path pure (§10) |
 
@@ -55,7 +56,7 @@ flowchart TB
         end
 
         RD[("<b>Redis / Valkey</b><br/>limiter + admission state<br/><i>mandatory once gateway > 1</i>")]
-        DDB[("<b>DynamoDB</b><br/>conversations<br/>PK = verified identity sub<br/><i>dev verifier deployed; Cognito not provisioned</i>")]
+        DDB[("<b>DynamoDB</b><br/>accounts · conversations · artifact index<br/>USER# / CHAT# / OWNER# in one table<br/><i>dev verifier deployed; Cognito not provisioned</i>")]
         IALB["<b>Internal ALB</b> :8080<br/>health-gates traffic until<br/>the model has loaded"]
 
         subgraph INF["<b>Inference tier</b> · ECS on EC2 · g6.xlarge · <b>pinned at 1</b> — no autoscaling, quota-bound"]

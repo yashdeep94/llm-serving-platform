@@ -865,27 +865,31 @@ class LlmServingStack(Stack):
             "Cache",
             engine=ctx("cache_engine"),
             cache_node_type=ctx("cache_node_type"),
-            # SPEC: one node, no replica, no automatic failover. Most of
-            # what is kept here is derivable or short lived -- rate-limit
-            # windows, in-flight counts, a dev secret.
+            # SPEC: one node, no replica, no automatic failover. Everything
+            # kept here is derivable or short lived -- rate-limit windows,
+            # in-flight counts, a dev signing secret. A replication group
+            # would roughly double the bill to protect state whose whole
+            # purpose is to be transient.
             #
-            # CORRECTED 2026-12-12, because auth_mode now defaults to "dev":
-            # this node ALSO holds the user accounts, at user:<email> --
-            # sub, email, display name, a PBKDF2-SHA256 hash with a per-user
-            # salt, and created_at. That is neither derivable nor transient,
-            # so "losing the node costs a reset, not data" is no longer true:
-            # it costs the accounts, and everyone signs up again.
+            # That sentence was briefly FALSE and is worth recording. When
+            # auth_mode began defaulting to "dev", this node also started
+            # holding user accounts at user:<email> -- sub, email, display
+            # name, a PBKDF2-SHA256 hash with a per-user salt. Neither
+            # derivable nor transient, in a store with no snapshots. Accounts
+            # now live in DynamoDB (see user_table in DEFAULTS and
+            # user_store.py), which is what makes the first paragraph true
+            # again rather than aspirational.
             #
-            # Deliberately left at one unencrypted node anyway. No snapshots,
-            # no at-rest or in-transit encryption, destroyed with the stack --
-            # which for a short-lived demo is the privacy-preserving choice,
-            # since nothing outlives `cdk destroy`. It would be the WRONG
-            # choice for anything that had to keep an account tomorrow. See
-            # auth_mode in DEFAULTS for the path that fixes this properly. A replication group would roughly double the bill to
-            # protect state whose whole purpose is to be transient. The one
-            # thing that would change this is artifact_bucket being left
-            # empty, because then the artifact BYTES live here too; that is
-            # called out in the artifact_bucket SPEC note above.
+            # What is STILL here and still has no TTL is auth:dev:secret.
+            # Losing it signs every user out, because their JWTs stop
+            # verifying -- but the accounts survive, so they sign back in.
+            # A session, not data. That is the whole difference the move
+            # bought, and it is why one node is still the right answer.
+            #
+            # Two things would change this. artifact_bucket left empty, which
+            # puts the artifact BYTES here too -- called out in the
+            # artifact_bucket SPEC note above. And anything that had to keep
+            # state until tomorrow, which nothing in this stack now does.
             num_cache_nodes=1,
             vpc_security_group_ids=[cache_sg.security_group_id],
             cache_subnet_group_name=cache_subnets.ref,
