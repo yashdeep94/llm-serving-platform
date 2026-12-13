@@ -1,0 +1,23 @@
+=== document service: lambda ===
+target: http://LlmSer-Publi-TY006FGWN8zO-470201111.us-east-1.elb.amazonaws.com
+date:   2026-12-13T05:45:39Z
+
+--- inbound: upload a .docx (parsed off-gateway) ---
+  attempt 1  http=200 time=2.165379s
+{"file_id":"6137dd70778741a688f464cd0022ce76","name":"up.docx","chars":55,"context_chars":55,"truncated":false,"expires_in":3600}
+  attempt 2  http=200 time=0.193631s
+{"file_id":"515790fbf4a2456f970927a69451e5d9","name":"up.docx","chars":55,"context_chars":55,"truncated":false,"expires_in":3600}
+  attempt 3  http=200 time=0.191569s
+{"file_id":"eacc02f79b664a0cb47d785de43b1b43","name":"up.docx","chars":55,"context_chars":55,"truncated":false,"expires_in":3600}
+
+--- outbound: a turn that produces documents ---
+  http=200 time=9.236501s
+  artifacts: 1
+     capacity_review.docx       37104
+  answer chars: 119
+2026/12/13/[$LATEST]4996571531084af79abf8d0ef3487d5a {"event": "extracted", "filename": "up.docx", "ms": 976.9, "cold": true, "chars": 55, "error": null, "component": "builder", "runtime": "lambda", "trace": "c64c6585a98a", "span": "36fb2e1e6750b33a", "ts": 1797140741.686}
+2026/12/13/[$LATEST]4996571531084af79abf8d0ef3487d5a REPORT RequestId: 9f026fd4-0d62-4db1-90d9-102a26d3de55	Duration: 980.67 ms	Billed Duration: 1638 ms	Memory Size: 1024 MB	Max Memory Used: 60 MB	Init Duration: 656.75 ms	
+2026/12/13/[$LATEST]4996571531084af79abf8d0ef3487d5a {"event": "extracted", "filename": "up.docx", "ms": 28.3, "cold": false, "chars": 55, "error": null, "component": "builder", "runtime": "lambda", "trace": "b6536591402f", "span": "6365789f64ec67f2", "ts": 1797140741.908}
+2026/12/13/[$LATEST]4996571531084af79abf8d0ef3487d5a REPORT RequestId: 2f41cc39-6908-489d-be67-0ac9048df174	Duration: 31.00 ms	Billed Duration: 32 ms	Memory Size: 1024 MB	Max Memory Used: 65 MB	
+2026/12/13/[$LATEST]4996571531084af79abf8d0ef3487d5a {"event": "extracted", "filename": "up.docx", "ms": 11.2, "cold": false, "chars": 55, "error": null, "component": "builder", "runtime": "lambda", "trace": "59df7cda2438", "span": "7bffad477851fef8", "ts": 1797140742.111}
+2026/12/13/[$LATEST]4996571531084af79abf8d0ef3487d5a REPORT RequestId: 538a6cf0-6987-454e-8718-ba8dc062a479	Duration: 13.84 ms	Billed Duration: 14 ms	Memory Size: 1024 MB	Max Memory Used: 65 MB	

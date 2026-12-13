@@ -1,0 +1,262 @@
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+[WARNING] aws-cdk-lib.aws_lambda.FunctionOptions#logRetention is deprecated, and will be removed in the next major release.
+  use `logGroup` instead
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+Including dependency stacks: LlmServingStorageStack
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmpp_f5losk/lib/program.js:1:63996
+WARNING desiredCapacity has been configured. Be aware this will reset the size of your AutoScalingGroup on every deployment. See https://github.com/aws/aws-cdk/issues/5215 (Construct Annotations)
+   LlmServingStack/InferenceAsg
+   Acknowledge with 'Annotation::@aws-cdk/aws-autoscaling:desiredCapacitySet'
+
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmpp_f5losk/lib/program.js:1:63996
+WARNING Enable the 'circuitBreaker' property to trigger a quicker deployment failure if tasks are failing to start up (without this setting deployments may take up to 3 hours to fail). (Construct Annotations)
+   LlmServingStack/InferenceService
+   Acknowledge with 'Annotation::@aws-cdk/aws-ecs:shouldUseCircuitBreaker'
+
+✨  Synthesis time: 1.94s
+
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-image-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStorageStack
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStack: start: Building LlmServingStack Template
+LlmServingStack: success: Built LlmServingStack Template
+LlmServingStack: start: Building BuilderFunction/AssetImage
+LlmServingStorageStack: deploying... [1/2]
+
+✅  LlmServingStorageStack (no changes)
+
+✨  Deployment time: 0s
+
+Outputs:
+LlmServingStorageStack.ArtifactBucketName = info7375-artifacts-558378327459-us-east-1
+LlmServingStorageStack.ArtifactTableName = info7375-state-558378327459-us-east-1
+LlmServingStorageStack.DeployHint = cdk deploy --all  (serving stack derives all three names)
+LlmServingStorageStack.ModelBucketName = info7375-models-558378327459-us-east-1
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStorageStack/a66441d0-f69e-11f1-b596-12ffd3ee69df
+LlmServingStack: start: Publishing LlmServingStack Template (558378327459-us-east-1-495bbd34)
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.lambda
+#1 transferring dockerfile: 1.90kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for public.ecr.aws/lambda/python:3.12
+#2 DONE 0.4s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 806B done
+#3 DONE 0.0s
+
+#4 [1/8] FROM public.ecr.aws/lambda/python:3.12@sha256:2b94013d5fd6b422dbf33863f5ffe54ce6319fa309d80e47762ec555eb517365
+#4 resolve public.ecr.aws/lambda/python:3.12@sha256:2b94013d5fd6b422dbf33863f5ffe54ce6319fa309d80e47762ec555eb517365 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 82.15kB done
+#5 DONE 0.0s
+
+#6 [3/8] RUN pip install --no-cache-dir -r /tmp/requirements.txt
+#6 CACHED
+
+#7 [2/8] COPY services/gateway/requirements.txt /tmp/requirements.txt
+#7 CACHED
+
+#8 [5/8] COPY services/gateway/tracing.py   /var/task/tracing.py
+#8 CACHED
+
+#9 [4/8] COPY services/gateway/artifacts.py /var/task/artifacts.py
+#9 CACHED
+
+#10 [6/8] COPY services/gateway/readers.py /var/task/readers.py
+#10 CACHED
+
+#11 [7/8] COPY services/builder/core.py      /var/task/core.py
+#11 CACHED
+
+#12 [8/8] COPY services/builder/lambda_handler.py /var/task/lambda_handler.py
+#12 DONE 0.0s
+
+#13 exporting to image
+#13 exporting layers 0.0s done
+#13 exporting manifest sha256:a846ca94d19d04226c8ef13ed389b410deedf3b41a879d7477d183206db8154f done
+#13 exporting config sha256:d930df6f5b43ee3ca830c7fe0524b6bd86188c92c9fd48ffd1ba690745449434 done
+#13 naming to docker.io/library/cdkasset-4171e91c18a381022a3e64aa9d281f94c22dadefa2b8c1cf2bc63a0c2356655a:latest done
+#13 DONE 0.0s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/6r92yvw1jsx41k4vg7gtxux45
+LlmServingStack: success: Built BuilderFunction/AssetImage
+LlmServingStack: start: Publishing BuilderFunction/AssetImage (558378327459-us-east-1-7cac1631)
+LlmServingStack: start: Building GatewayTask/Gateway/AssetImage
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+LlmServingStack: success: Published LlmServingStack Template (558378327459-us-east-1-495bbd34)
+b98a46e469c2: Waiting
+275900752625: Waiting
+729e65b123b2: Waiting
+5812d068116d: Waiting
+b98a46e469c2: Waiting
+275900752625: Layer already exists
+590286d1caf4: Waiting
+dd6e03a1a1f8: Waiting
+729e65b123b2: Layer already exists
+5812d068116d: Waiting
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 2.38kB done
+#1 WARN: FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 26)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/node:22-alpine
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 806B done
+#4 DONE 0.0s
+
+#5 [ui 1/6] FROM docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+#5 resolve docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 done
+#5 DONE 0.0s
+
+#6 [stage-1 1/6] FROM docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+#6 resolve docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30 done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 836.58kB 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-1 3/6] COPY services/gateway/requirements.txt .
+#8 CACHED
+
+#9 [stage-1 2/6] WORKDIR /app
+#9 CACHED
+
+#10 [stage-1 4/6] RUN pip install --no-cache-dir -r requirements.txt
+#10 CACHED
+
+#11 [ui 4/6] RUN npm ci
+#11 CACHED
+
+#12 [ui 5/6] COPY ui/ ./
+#12 CACHED
+
+#13 [ui 2/6] WORKDIR /ui
+#13 CACHED
+
+#14 [ui 3/6] COPY ui/package.json ui/package-lock.json ./
+#14 CACHED
+
+#15 [ui 6/6] RUN npm run build
+#15 CACHED
+
+#16 [stage-1 5/6] COPY services/gateway/ ./
+#16 DONE 0.0s
+
+#17 [stage-1 6/6] COPY --from=ui /ui/dist /app/ui
+#17 DONE 0.0s
+dd6e03a1a1f8: Layer already exists
+75ecdb5512f8: Waiting
+ae9e7c707c0b: Waiting
+49ec9792d69e: Waiting
+5812d068116d: Layer already exists
+b98a46e469c2: Layer already exists
+f2828562a6f8: Waiting
+590286d1caf4: Layer already exists
+
+#18 exporting to image
+#18 exporting layers 0.1s done
+cd64ef39f885: Layer already exists
+f2828562a6f8: Layer already exists
+33a4d2b09880: Waiting
+75ecdb5512f8: Layer already exists
+ae9e7c707c0b: Layer already exists
+49ec9792d69e: Layer already exists
+b54caf2f83dc: Layer already exists
+#18 exporting manifest sha256:d658b79402adcde0f486eec20c2c496f6ab23599c93a44de18e1d621c1819867 done
+#18 exporting config sha256:0110c2101d59cb0e9d7d284d2f09be0b6af7035ef21cc7197890ef97056c30df done
+#18 naming to docker.io/library/cdkasset-cff545b18e67a17660cb1e800175ed7c52948189ac6e1d80985e67e09a64dc61:latest done
+#18 DONE 0.2s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 26)
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/bz4c24q19wghiqrljwidj5qj0
+LlmServingStack: success: Built GatewayTask/Gateway/AssetImage
+LlmServingStack: start: Publishing GatewayTask/Gateway/AssetImage (558378327459-us-east-1-fa367f2a)
+33a4d2b09880: Waiting
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+33a4d2b09880: Waiting
+3eb771151506: Waiting
+6fc242d221a6: Waiting
+6fc242d221a6: Layer already exists
+f574edac59d9: Waiting
+acca7542dfc7: Waiting
+5197badb058f: Waiting
+3eb771151506: Layer already exists
+acca7542dfc7: Layer already exists
+5197badb058f: Layer already exists
+a9dac3596d65: Waiting
+1d59ae66b57d: Waiting
+07a4154286b7: Layer already exists
+785a63ab56f3: Layer already exists
+f574edac59d9: Layer already exists
+a9dac3596d65: Waiting
+1d59ae66b57d: Waiting
+33a4d2b09880: Pushed
+a9dac3596d65: Waiting
+4171e91c18a381022a3e64aa9d281f94c22dadefa2b8c1cf2bc63a0c2356655a: digest: sha256:a846ca94d19d04226c8ef13ed389b410deedf3b41a879d7477d183206db8154f size: 2763
+LlmServingStack: success: Published BuilderFunction/AssetImage (558378327459-us-east-1-7cac1631)
+a9dac3596d65: Pushed
+1d59ae66b57d: Pushed
+cff545b18e67a17660cb1e800175ed7c52948189ac6e1d80985e67e09a64dc61: digest: sha256:d658b79402adcde0f486eec20c2c496f6ab23599c93a44de18e1d621c1819867 size: 2006
+LlmServingStack: success: Published GatewayTask/Gateway/AssetImage (558378327459-us-east-1-fa367f2a)
+LlmServingStack
+LlmServingStack: creating CloudFormation changeset...
+LlmServingStack: deploying... [2/2]
+
+✅  LlmServingStack
+
+✨  Deployment time: 187.88s
+
+Outputs:
+LlmServingStack.CacheEndpoint = redis://llc1g75f2ix5kp3u.g2rrfd.ng.0001.use1.cache.amazonaws.com:6379
+LlmServingStack.ClusterName = LlmServingStack-ClusterEB0386A7-w6rluVgg5DW8
+LlmServingStack.DashboardUrl = https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards:name=info7375-llm-serving
+LlmServingStack.EdgeUrl = https://d11ixc27gyv0mz.cloudfront.net
+LlmServingStack.GatewayServiceName = LlmServingStack-GatewayService20F4B805-60qmZwSUu3gx
+LlmServingStack.InferenceServiceName = LlmServingStack-InferenceService1C7A7625-ScoC65rkL9f3
+LlmServingStack.PublicAlbDns = LlmSer-Publi-TY006FGWN8zO-470201111.us-east-1.elb.amazonaws.com
+LlmServingStack.PublicAlbUrl = http://LlmSer-Publi-TY006FGWN8zO-470201111.us-east-1.elb.amazonaws.com
+LlmServingStack.SpaBucketName = llmservingstack-spabucket48e1059f-odxzbtrkfb1e
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStack/608fdf60-f6ae-11f1-bb3f-0affca6c2909
+
+✨  Total time: 212.12s
+
+EXIT=0

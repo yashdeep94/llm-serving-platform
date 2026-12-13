@@ -85,7 +85,7 @@ flowchart TB
     PIPE -->|"bucket · leases"| VALKEY[("Valkey")]
     PIPE -->|"verify JWT · AUTH_MODE=dev"| COGNITO["Dev verifier · DynamoDB-backed<br/>CognitoVerifier exists but<br/>no user pool is provisioned"]
     GEN <-->|"always streamed"| ENGINE["vLLM<br/>Qwen3-14B-AWQ<br/>one L4 GPU"]
-    GEN <-->|"only when a file<br/>was asked for"| BUILD["Builder<br/>docx · xlsx<br/>pptx · pdf"]
+    GEN <-->|"only when a file<br/>was asked for"| BUILD["Builder · AWS Lambda<br/>docx · xlsx<br/>pptx · pdf"]
     GEN -->|"only when the<br/>model asks"| WEB["Web search"]
     GEN -->|"store + index"| VALKEY
 
@@ -111,7 +111,7 @@ flowchart TB
     WEIGHTS[("S3 · model weights")] -.->|"loaded once at start"| ENGINE["vLLM engine"]
     ENGINE -.->|"/metrics · polled"| GW
     GW -.-> CW["CloudWatch<br/>EMF metrics · logs"]
-    BUILD["Builder"] -.-> CW
+    BUILD["Builder · Lambda"] -.-> CW
 
     style LAKE fill:#1e3a2a,color:#fff
     style STREAM fill:#4a3728,color:#fff
@@ -235,12 +235,60 @@ came out of it:
 |---|---|---|
 | inference | its own tier | GPU vs CPU — different hardware, different scaling axis |
 | rate limiter | **inside the gateway** | 5 calls per request; extracted, it cost +131% p50, and when it died the gateway kept serving with **no capacity control and no log line** |
-| artifact builder | **its own service** | sharing a process cost chat −37% at p99 under document load; its failure is loud, local, and survivable |
+| artifact builder | **its own service, on Lambda** | sharing a process cost chat −37% at p99 under document load; its failure is loud, local, and survivable. It runs on a minority of turns, so it is billed per build rather than per hour |
 | analytics | **its own worker, async** | never on the request path at all |
 
 The limiter and the builder are both ordinary Python modules and both equally
 extractable. The measurements said to treat them oppositely. That is the part
 of this design worth arguing about.
+
+#### Extracting it was one decision. Where it then runs was another.
+
+Once the builder was out of the gateway it became a thing being billed, and
+the two ways to host it are priced on opposite axes. Both were built, both
+were deployed to AWS, and one fixture was run through each:
+
+| | first call | warm, at the client | warm, inside the service | billed |
+|---|---|---|---|---|
+| Fargate task | 0.254 s | 0.143 s | 15.6 ms | **$18.02/month, always** |
+| Lambda function | 2.165 s | 0.192 s | 11.2 ms | **$0.005 per 1,000 builds** |
+
+Break-even is around **3.5 million builds a month**. This system's measured
+peak is single digits per minute, so the always-on task was spending 720 hours
+a month to do roughly twenty seconds of work. **The builder runs on Lambda.**
+
+Two things in that table matter more than the row that decided it.
+
+**Lambda is slower warm at the client while being faster inside it** — 192 ms
+against 143 ms, on 11.2 ms of parsing against 15.6. The ~60 ms difference is
+ALB→Lambda invoke overhead, and it is charged on *every* call, where the cold
+start is charged once per idle period. The honest summary of this choice is
+not "serverless is cheaper": it is *a small constant tax per request to escape
+a large constant tax per hour*, and that trade only pays because this
+particular service is idle most of the time.
+
+**Cold start is 656.75 ms**, measured twice thirteen milliseconds apart. It is
+survivable here for a reason specific to this system rather than a general
+one: it lands on a turn that has already waited ~7 s for the model, and only
+on the first file after the function goes idle. On a latency-sensitive path it
+would not be.
+
+Both runtimes have a cold path, incidentally, and that is easy to miss. The
+Fargate task's first call was 102.7 ms against 15.6 ms warm — the same lazy
+`python-docx` import, on a container that was already running. Lambda pays
+that *plus* container init. It is not that one design has a cold start and the
+other does not.
+
+**The Fargate deployment was then deleted rather than kept as a toggle.** It
+is in git history, and `services/builder/main.py` still runs it for local
+development under docker-compose. Both front doors import `core.py`, which is
+why the table above compares two deployments of one program instead of two
+programs that happen to agree — and why a local reproduction is still worth
+something now that the comparison is over.
+
+The scenario that would reverse this is a burst: N concurrent uploads pay N
+cold starts on Lambda, where one warm container would have serialized them.
+That is a real limit of the choice, not a hypothetical one.
 
 The SPA is served from S3 through CloudFront, and the API reaches the same
 distribution under `/v1/*`, so there is still **one origin and no CORS** — the

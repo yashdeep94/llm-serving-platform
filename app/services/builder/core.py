@@ -2,11 +2,17 @@
 
 WHY THIS FILE EXISTS
 --------------------
-The builder now has two entry points -- a FastAPI app on Fargate and a Lambda
-handler behind the same ALB -- and they must produce byte-identical responses
-or the `builder_runtime` knob measures two different programs instead of two
-runtimes. A knob that selects between two implementations is worthless as a
-comparison.
+The builder has two entry points -- a Lambda handler, which is what AWS runs,
+and a FastAPI app, which is what docker-compose runs for local development.
+They must produce byte-identical responses, for two reasons that outlived the
+one it was written for.
+
+It was written so the Fargate/Lambda comparison measured two RUNTIMES rather
+than two programs; a bake-off between two implementations proves nothing about
+either. That comparison is settled and the Fargate deployment is gone. What
+remains is the reason it still matters: local development is only worth
+anything if the thing you debug on your laptop behaves like the thing in
+production. The day those diverge, every local reproduction becomes a guess.
 
 So the transport lives in main.py and lambda_handler.py, and everything that
 decides WHAT COMES BACK lives here. Same reason this service imports the
@@ -14,7 +20,7 @@ gateway's artifacts.py rather than carrying a copy: one place to be correct.
 
 THE RESPONSE BUDGET, AND WHY ONLY ONE RUNTIME NEEDS IT
 ------------------------------------------------------
-On Fargate the response is an ordinary HTTP body and the only ceiling is
+Run locally the response is an ordinary HTTP body and the only ceiling is
 MAX_ARTIFACT_BYTES per file (2 MB). Behind an ALB, Lambda has a documented
 hard limit:
 

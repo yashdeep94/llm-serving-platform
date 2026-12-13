@@ -19,12 +19,16 @@ WHY IT IS AN ALB TARGET AND NOT A FUNCTION URL
 remote_builder.py speaks HTTP to BUILDER_URL. Pointing that at an ALB
 listener whose target is a Lambda means the gateway's code does not change at
 all -- not the client, not the failure handling, not the trace propagation.
-The runtime becomes a deployment choice rather than an application one, which
-is the only way `builder_runtime` is an honest A/B.
+The runtime stayed a deployment choice rather than an application one, which
+is what made the Fargate/Lambda comparison honest -- one program, measured
+twice. It is also why the gateway kept working unchanged when the Fargate
+deployment was deleted.
 
 A Function URL would lift the response ceiling (Lambda's own sync limit is
 6 MB, and response streaming reaches 200 MB) but it needs SigV4 from inside
-the VPC and a different client path, so it would be comparing two programs.
+the VPC and a different client path in the gateway -- so adopting it would
+mean changing the caller to suit the callee's hosting, which is the coupling
+this whole split exists to avoid.
 
 THE CONSTRAINT THIS RUNTIME ADDS
 --------------------------------

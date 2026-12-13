@@ -6,14 +6,16 @@
 # fonts. A zip deployment caps at 250 MB unzipped and would need a Lambda
 # layer built per-architecture to get there; a container image allows 10 GB
 # and, more usefully here, is built from THE SAME requirements.txt and the
-# SAME artifacts.py as the Fargate builder. The `builder_runtime` knob is
-# only an honest comparison if the two runtimes are running identical code.
+# SAME artifacts.py as the local-dev image next door. That kept the
+# Fargate/Lambda comparison honest while it was being made, and it now keeps
+# a laptop reproduction worth trusting: same dependencies, same parsers, same
+# bytes out.
 #
 # Context is app/, for the reason services/builder/Dockerfile gives: this
 # image needs the gateway's own artifacts.py and tracing.py.
 FROM public.ecr.aws/lambda/python:3.12
 
-# The GATEWAY'S requirements file, same as the Fargate image. A hand-trimmed
+# The GATEWAY'S requirements file, same as the local-dev image. A hand-trimmed
 # copy would drift, and the first draft of the Fargate Dockerfile proved it by
 # pinning pypdf and python-pptx at different versions than the gateway.
 # fastapi, uvicorn and pydantic come along unused -- a few MB of image against
