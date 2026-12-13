@@ -1,0 +1,35 @@
+LOCAL HYBRID VERIFICATION -- builder extracted from the gateway
+date: 2026-12-13T04:00:38Z
+
+$ docker compose --profile hybrid up -d --build valkey inference builder gateway-hybrid
+gateway-hybrid /health: 200   (BUILDER_URL=http://builder:8000)
+builder /health: 200, 30 formats
+
+--- 1. the hop is real: document request through the extracted builder ---
+POST /v1/chat  http=200  time=7.094653s
+artifacts: 4
+   capacity-review.docx  37092  wordprocessingml.document
+   measurements.csv        176  text/csv
+   throughput.svg          492  image/svg+xml
+   files.zip             35388  application/zip
+
+builder log (note the trace id is the gateway's):
+  {"event": "built", "count": 4, "ms": 72.6, "component": "builder", "trace": "555eab818bcc"}
+gateway log:
+  {"event": "artifacts_built", "count": 4, "component": "gateway", "trace": "555eab818bcc"}
+
+--- 2. blast radius: builder stopped, same request ---
+$ docker compose stop builder
+POST /v1/chat  http=200  time=6.980197s
+answer delivered : True (1571 chars, 229 output tokens)
+artifacts        : 0
+gateway log:
+  {"event": "builder_unavailable", "specs": 3, "component": "gateway", "trace": "8e8895e3869d"}
+
+A total builder outage costs the files and nothing else. Chat is unaffected
+and no slower (6.98s vs 7.09s) -- a stopped container refuses the connection
+rather than hanging.
+
+--- 3. per-build CPU cost, measured directly ---
+artifacts.build_all on 4 files (docx+pdf+xlsx+md), 10 iterations:
+  CPU per call 22.2 ms   .docx 11.8  .pdf 4.8  .xlsx 5.3  .md 0.0

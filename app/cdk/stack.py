@@ -27,11 +27,15 @@ time without editing this file, for example:
 import os
 
 from aws_cdk import (
+    BundlingOptions,
     CfnOutput,
+    DockerImage,
     Duration,
     RemovalPolicy,
     Stack,
     aws_autoscaling as autoscaling,
+    aws_cloudfront as cloudfront,
+    aws_cloudfront_origins as origins,
     aws_cloudwatch as cw,
     aws_ec2 as ec2,
     aws_ecr_assets as ecr_assets,
@@ -41,6 +45,7 @@ from aws_cdk import (
     aws_iam as iam,
     aws_logs as logs,
     aws_s3 as s3,
+    aws_s3_deployment as s3_deploy,
 )
 from constructs import Construct
 
@@ -52,6 +57,7 @@ SERVICE_DIRS = {
     "Gateway": "gateway",
     "Inference": "inference",
     "ModelFetcher": "model_fetcher",
+    "Builder": "builder",
 }
 APP_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SERVICES_ROOT = os.path.join(APP_ROOT, "services")
@@ -164,6 +170,60 @@ DEFAULTS = {
                                       # welcome screen. The UI used to hardcode
                                       # it, so changing the model left the
                                       # interface naming the old one.
+    # Builder tier -- document assembly, extracted from the gateway.
+    #
+    # WHY IT IS EXTRACTED, and why the reason is NOT throughput.
+    #
+    # experiments/README.md Result 5 measured the split against a mock engine
+    # with the GPU delay removed: chat p99 -37%, rps +25%, gateway CPU down
+    # from 135-143% to 72%. Real numbers, and they do not transfer to THIS
+    # deployment. One build costs 22.2 ms of CPU (measured: .docx 11.8,
+    # .pdf 4.8, .xlsx 5.3). At the deployed ceiling of mu = 1.09 req/s split
+    # over two tasks, building four files on EVERY request would cost 1.2% of
+    # a core. The benchmark saw contention at ~360 rps; the L4 gates arrivals
+    # 330x below that. On throughput alone this split is a no-op here.
+    #
+    # It is deployed for the two reasons that survive the arithmetic:
+    #
+    # 1. BLAST RADIUS. build_all() already catches per-file exceptions, so a
+    #    BUG is contained in-process. Memory is not. A pathological document
+    #    can take the whole 1024 MiB gateway task down with it, and that is
+    #    the one failure a try/except cannot hold. Verified: with the builder
+    #    stopped the answer is still delivered in full (1571 chars, 229
+    #    tokens, 6.98s vs 7.09s) and the gateway logs builder_unavailable.
+    #
+    # 2. CREDENTIALS. This is where untrusted model-generated content meets
+    #    python-docx, pypdf, python-pptx and zipfile -- XML entity expansion
+    #    inside OOXML, zip bombs, PDF parser bugs. That surface now runs in a
+    #    task holding no REDIS_URL, no bucket, no table and no identity. Note
+    #    what this is NOT: artifacts.py executes nothing, so model-written
+    #    code was never run anywhere. The protocol removed the RCE; the split
+    #    removed the parser's access to credentials.
+    #
+    # Lambda is the better shape -- bursty, stateless, scale-to-zero, and an
+    # ALB can target one directly so remote_builder.py would not change. It
+    # is blocked on one number: ALB->Lambda caps the response at 1 MB
+    # base64-encoded (~750 KB of bytes) and MAX_ARTIFACT_BYTES is 2 MB. That
+    # needs the builder to write to S3 and return keys, which is a protocol
+    # change. Fargate until then.
+    "max_specs_per_call": "8",        # a bound on how much one turn can ask
+                                      # the builder to do. The model decides
+                                      # how many files it writes, so without
+                                      # this an answer emitting 200 fences is
+                                      # 200 builds on one request.
+    "trace_sample_rate": "1.0",       # one trace id spans the hop, which is
+                                      # the only way a two-service request is
+                                      # debuggable at all. Cheap at mu = 1.09.
+    "builder_cpu": "512",
+    "builder_memory": "1024",         # the OOM headroom this split buys the
+                                      # gateway only exists if the builder
+                                      # has somewhere to blow up.
+    "builder_count": "1",             # availability is not the point: the
+                                      # gateway fails CLOSED on a builder
+                                      # outage and loses only the files, so a
+                                      # second task would buy a degraded
+                                      # feature rather than an outage avoided.
+
     # Gateway tier sizing and behavior
     "gateway_cpu": "512",             # SPEC
     "gateway_memory": "1024",         # SPEC
@@ -720,7 +780,14 @@ class LlmServingStack(Stack):
             header says so in capitals. Only CDK disagreed, which is why local
             builds passed and the deploy did not.
             """
-            if service == "Gateway":
+            # Builder joins Gateway on this branch for the same reason, one
+            # level down: services/builder/Dockerfile does
+            # `COPY services/gateway/requirements.txt` and
+            # `COPY services/gateway/artifacts.py`, because the extracted
+            # service runs the gateway's OWN builders rather than a second
+            # copy of them. Build it with services/builder/ as the context and
+            # both COPYs reach outside it and the asset build fails.
+            if service in ("Gateway", "Builder"):
                 return ecs.ContainerImage.from_asset(
                     APP_ROOT,
                     file=os.path.join("services", SERVICE_DIRS[service], "Dockerfile"),
@@ -994,6 +1061,84 @@ class LlmServingStack(Stack):
             cache.attr_redis_endpoint_address, cache.attr_redis_endpoint_port)
 
         # ------------------------------------------------------------------
+        # Builder tier: document assembly, off the gateway's process
+        # ------------------------------------------------------------------
+        # See the builder_* entries in DEFAULTS for why this is extracted at
+        # all -- the short version is blast radius and credentials, not
+        # throughput.
+        builder_sg = ec2.SecurityGroup(
+            self, "BuilderSg", vpc=vpc, description="Builder tasks", allow_all_outbound=True
+        )
+        builder_task = ecs.FargateTaskDefinition(
+            self,
+            "BuilderTask",
+            cpu=ctx_int("builder_cpu"),
+            memory_limit_mib=ctx_int("builder_memory"),
+            runtime_platform=x86,
+        )
+        # NOTE what is absent from this environment, because it is the point:
+        # no REDIS_URL, no ARTIFACT_BUCKET, no ARTIFACT_TABLE, no USER_TABLE,
+        # no AUTH_MODE. The builder takes specs and returns bytes. It cannot
+        # read a user's artifacts because it does not know they exist, and the
+        # task role below is left at its CDK default -- ECS needs it to pull
+        # the image and write logs, and it grants nothing else. A compromised
+        # document parser gets a container and no credentials.
+        builder_task.add_container(
+            "Builder",
+            image=image_for("Builder"),
+            essential=True,
+            environment={
+                "MAX_SPECS_PER_CALL": ctx("max_specs_per_call"),
+                "TRACE_SAMPLE_RATE": ctx("trace_sample_rate"),
+            },
+            logging=ecs.LogDriver.aws_logs(
+                stream_prefix="builder", log_group=log_group("Builder")
+            ),
+            port_mappings=[ecs.PortMapping(container_port=8000)],
+        )
+        builder_service = ecs.FargateService(
+            self,
+            "BuilderService",
+            cluster=cluster,
+            task_definition=builder_task,
+            desired_count=ctx_int("builder_count"),
+            security_groups=[builder_sg],
+            enable_execute_command=True,
+            # Same posture as the gateway: a bad image stops at one task.
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
+            # At builder_count=1 a rolling deploy HAS to drop below 100%, so
+            # unlike the gateway this cannot hold a floor. That is tolerable
+            # here and nowhere else in this stack: the gateway fails closed on
+            # a builder outage, so the deploy window costs files, not chat.
+            min_healthy_percent=0,
+            max_healthy_percent=200,
+        )
+
+        # A second listener on the ALB the gateway already talks to, rather
+        # than a second load balancer. Port 8090 because 8080 is the engine.
+        builder_listener = internal_alb.add_listener(
+            "BuilderListener",
+            port=8090,
+            protocol=elbv2.ApplicationProtocol.HTTP,  # explicit: non-standard port
+            open=False,
+        )
+        builder_listener.add_targets(
+            "BuilderTargets",
+            port=8000,
+            protocol=elbv2.ApplicationProtocol.HTTP,
+            targets=[builder_service],
+            health_check=elbv2.HealthCheck(
+                path="/health",
+                interval=Duration.seconds(15),
+                timeout=Duration.seconds(5),
+                healthy_threshold_count=2,
+                unhealthy_threshold_count=3,
+            ),
+            deregistration_delay=Duration.seconds(ctx_int("dereg_delay_s")),
+        )
+        builder_url = "http://{}:8090".format(internal_alb.load_balancer_dns_name)
+
+        # ------------------------------------------------------------------
         # Gateway tier
         # ------------------------------------------------------------------
         gw_task = ecs.FargateTaskDefinition(
@@ -1009,6 +1154,11 @@ class LlmServingStack(Stack):
             essential=True,
             environment={
                 "INFERENCE_URL": "http://{}:8080".format(internal_alb.load_balancer_dns_name),
+                # Set, so remote_builder.py's RemoteBuilder is selected over
+                # the in-process path. Unset, this same image is the monolith
+                # -- one variable, so the two shapes stay comparable in AWS
+                # exactly as they are in docker-compose.
+                "BUILDER_URL": builder_url,
                 "INFERENCE_READ_TIMEOUT_S": ctx("inference_read_timeout_s"),
                 # The same two numbers the assertion at the top of this stack
                 # checked, and the same MAX_NUM_SEQS the engine was given.
@@ -1121,6 +1271,9 @@ class LlmServingStack(Stack):
         internal_alb.connections.allow_from(
             gw_sg, ec2.Port.tcp(8080), "Gateway to internal ALB"
         )
+        internal_alb.connections.allow_from(
+            gw_sg, ec2.Port.tcp(8090), "Gateway to builder, same ALB"
+        )
         cache_sg.add_ingress_rule(
             gw_sg, ec2.Port.tcp(6379), "Gateway to ElastiCache"
         )
@@ -1154,6 +1307,181 @@ class LlmServingStack(Stack):
                 healthy_threshold_count=2,
             ),
             deregistration_delay=Duration.seconds(ctx_int("dereg_delay_s")),
+        )
+
+        # ------------------------------------------------------------------
+        # Edge: CloudFront, and the SPA moved out of the gateway image
+        # ------------------------------------------------------------------
+        # THREE things this buys, only one of which is "a CDN".
+        #
+        # 1. HTTPS. The ALB is plain HTTP on an amazonaws.com name, so there
+        #    is nowhere to put a certificate without owning a domain.
+        #    CloudFront supplies both: a *.cloudfront.net name and a managed
+        #    cert, free. Until now every token of every conversation, and
+        #    every Authorization header, crossed the public internet in
+        #    cleartext.
+        #
+        # 2. RESPONSIBILITY SEPARATION, in the sense the course means it.
+        #    Serving static assets has nothing to do with admitting requests
+        #    to a GPU, and the two had been fused because the SPA was COPYed
+        #    into the gateway image (design/13 section 9, Option D). That
+        #    coupling cost a full backend image build and an ECS rollout for
+        #    a CSS change, and it meant a gateway outage took the UI with it.
+        #    Now the SPA survives the backend being down -- the user gets an
+        #    interface that says the service is unreachable, rather than a
+        #    connection error from the browser.
+        #
+        # 3. It is genuinely serverless. S3 plus CloudFront has no instance,
+        #    no scaling policy and no idle cost, which is the right shape for
+        #    content that is identical for every viewer.
+        #
+        # WHAT IS DELIBERATELY NOT DONE: the SPA is still baked into the
+        # gateway image as well. It costs nothing, and it means the ALB URL
+        # continues to serve the whole application if anything about the
+        # distribution misbehaves during the presentation. Two ways in, one
+        # of which is known-good.
+        spa_bucket = s3.Bucket(
+            self,
+            "SpaBucket",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+        )
+
+        # CachingDisabled + AllViewerExceptHost on the API behaviours is the
+        # pair that makes this work at all, and getting either wrong is the
+        # usual way this setup fails:
+        #   * caching a POST /v1/chat response, or a per-user GET /v1/quota,
+        #     would serve one user another user's data.
+        #   * the default origin request policy STRIPS Authorization, so
+        #     every signed-in request would arrive anonymous. ExceptHost is
+        #     required rather than AllViewer because the ALB must see its own
+        #     Host header to route.
+        api_behavior = cloudfront.BehaviorOptions(
+            origin=origins.LoadBalancerV2Origin(
+                public_alb,
+                protocol_policy=cloudfront.OriginProtocolPolicy.HTTP_ONLY,
+                # The ALB has no certificate, so this hop is HTTP. Viewer to
+                # CloudFront is HTTPS; CloudFront to the origin crosses the
+                # AWS backbone in cleartext. Honest limitation: closing it
+                # needs a domain and an ACM cert on the ALB.
+                #
+                # 60s is the MAXIMUM without a service quota increase, and it
+                # is needed: a stream:false request under load measured 56.3s
+                # (evidence/week-final-deploy/09). At the 30s default those
+                # requests would 504 at the edge while succeeding at the ALB.
+                read_timeout=Duration.seconds(60),
+                keepalive_timeout=Duration.seconds(60),
+            ),
+            viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+            allowed_methods=cloudfront.AllowedMethods.ALLOW_ALL,
+            cache_policy=cloudfront.CachePolicy.CACHING_DISABLED,
+            origin_request_policy=cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+            # OFF, deliberately. CloudFront buffers a response it is
+            # compressing, and buffering an SSE stream converts token-by-token
+            # delivery into one block at the end -- which would destroy the
+            # 57ms TTFT that is the product's whole feel, while every
+            # aggregate number stayed green.
+            compress=False,
+        )
+
+        distribution = cloudfront.Distribution(
+            self,
+            "Edge",
+            comment="INFO7375 LLM serving -- SPA from S3, API to the ALB",
+            default_behavior=cloudfront.BehaviorOptions(
+                origin=origins.S3BucketOrigin.with_origin_access_control(spa_bucket),
+                viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+                cache_policy=cloudfront.CachePolicy.CACHING_OPTIMIZED,
+                compress=True,
+            ),
+            additional_behaviors={
+                "/v1/*": api_behavior,
+                # The ops console reads these. They are behind require_ops,
+                # which 404s rather than 403s for anyone else, so exposing the
+                # path at the edge reveals nothing -- but caching it would be
+                # a disaster, hence the shared no-cache behaviour.
+                "/debug/*": api_behavior,
+                "/health": api_behavior,
+            },
+            default_root_object="index.html",
+            # A client-side router owns the URL space. S3 answers 403 for a
+            # key that does not exist (403 not 404, because the bucket is
+            # private), so without this a refresh on /chat/abc returns an
+            # S3 error page instead of the app.
+            error_responses=[
+                cloudfront.ErrorResponse(
+                    http_status=403,
+                    response_http_status=200,
+                    response_page_path="/index.html",
+                    ttl=Duration.minutes(5),
+                ),
+                cloudfront.ErrorResponse(
+                    http_status=404,
+                    response_http_status=200,
+                    response_page_path="/index.html",
+                    ttl=Duration.minutes(5),
+                ),
+            ],
+            # NORTH AMERICA AND EUROPE. The default (ALL) adds edges whose
+            # per-request price is several times higher, for an audience that
+            # is one classroom in Boston.
+            price_class=cloudfront.PriceClass.PRICE_CLASS_100,
+        )
+
+        # The SPA is built the same way the gateway image builds it -- node 22
+        # alpine, npm ci, npm run build -- rather than from whatever happens
+        # to be sitting in ui/dist on the machine running cdk. A deployment
+        # that silently ships a stale local build is the exact failure this
+        # avoids.
+        s3_deploy.BucketDeployment(
+            self,
+            "SpaDeployment",
+            sources=[
+                s3_deploy.Source.asset(
+                    os.path.join(APP_ROOT, "ui"),
+                    # node_modules and dist are excluded for two reasons. The
+                    # asset hash is taken over this content, so a local `npm
+                    # install` would otherwise change the hash and trigger a
+                    # deploy that ships nothing new. And they are large.
+                    exclude=["node_modules", "dist", ".vite"],
+                    bundling=BundlingOptions(
+                        image=DockerImage.from_registry("node:22-alpine"),
+                        # CDK runs the container as the HOST uid so that files
+                        # written to /asset-output are owned by the developer.
+                        # That uid has no passwd entry inside the image, so
+                        # HOME is unset and npm falls back to /.npm, which it
+                        # cannot create. Both must point somewhere writable or
+                        # `npm ci` fails before it fetches anything.
+                        environment={
+                            "HOME": "/tmp",
+                            "npm_config_cache": "/tmp/.npm",
+                        },
+                        # COPY OUT OF THE MOUNT BEFORE BUILDING. /asset-input
+                        # is a read-write bind mount of app/ui, so running
+                        # `npm ci` with it as the working directory has the
+                        # container rewrite the developer's own node_modules
+                        # -- which it does badly, from a different platform,
+                        # leaving a half-deleted tree behind. Build on a copy
+                        # inside the container and the source directory is
+                        # never touched.
+                        command=[
+                            "sh", "-c",
+                            "cp -r /asset-input /tmp/build && cd /tmp/build && "
+                            "npm ci && npm run build && cp -r dist/. /asset-output/",
+                        ],
+                    ),
+                )
+            ],
+            destination_bucket=spa_bucket,
+            distribution=distribution,
+            # Without this the edge keeps serving the previous index.html for
+            # up to the cache TTL after a deploy -- the classic "I deployed
+            # and nothing changed".
+            distribution_paths=["/*"],
+            prune=True,
         )
 
         # ------------------------------------------------------------------
@@ -1258,6 +1586,8 @@ class LlmServingStack(Stack):
         # ------------------------------------------------------------------
         # Outputs
         # ------------------------------------------------------------------
+        CfnOutput(self, "EdgeUrl", value="https://" + distribution.distribution_domain_name)
+        CfnOutput(self, "SpaBucketName", value=spa_bucket.bucket_name)
         CfnOutput(self, "PublicAlbDns", value=public_alb.load_balancer_dns_name)
         CfnOutput(self, "PublicAlbUrl", value="http://" + public_alb.load_balancer_dns_name)
         CfnOutput(self, "CacheEndpoint", value=redis_url)
