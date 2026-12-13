@@ -44,6 +44,8 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+import names
+
 # Explicit mapping: CDK construct name -> services/ directory.
 # Do not derive directory names with string manipulation (see Week 4 notes).
 SERVICE_DIRS = {
@@ -389,7 +391,33 @@ class LlmServingStack(Stack):
         def ctx_int(name: str) -> int:
             return int(ctx(name))
 
-        model_bucket_name = self.node.try_get_context("model_bucket")
+        # DERIVED, not demanded. All three store names come from the account
+        # and region, computed by the same names.py the storage stack uses,
+        # so `cdk deploy --all` needs no arguments and no copied outputs.
+        # Context still wins, for a bucket that already exists elsewhere.
+        def store_name(key: str, derive) -> str:
+            given = self.node.try_get_context(key)
+            # ABSENT FIRST. str(None) is "None", which lowercases to the very
+            # sentinel below -- so testing the sentinel first turned "no
+            # context set" into "deliberately disabled" and silently sent
+            # every store back to Valkey. Caught by the account-durability
+            # check refusing to synth, which is what it is for.
+            if given is None:
+                return derive(self.account, self.region)
+            # "none" is the explicit opt-out, and it has to be a word rather
+            # than "" -- an empty context value is indistinguishable from an
+            # absent one, so "" could never have meant "deliberately off".
+            if str(given).strip().lower() == "none":
+                return ""
+            if str(given) and not str(given).startswith("REPLACE"):
+                return str(given)
+            return derive(self.account, self.region)
+
+        model_bucket_name = store_name("model_bucket", names.model_bucket)
+        artifact_bucket_name = store_name("artifact_bucket", names.artifact_bucket)
+        artifact_table_name = store_name("artifact_table", names.artifact_table)
+        user_table_name = (self.node.try_get_context("user_table")
+                           or artifact_table_name)
         # CORRECTED: this was model_key, a single-object name left over from
         # the llama.cpp stack, where the model WAS one GGUF file. vLLM loads a
         # HuggingFace model DIRECTORY, so fetch.py syncs a prefix and reads
@@ -399,11 +427,6 @@ class LlmServingStack(Stack):
         # SUCCESS, never ran at all. The service would have sat at 0 healthy
         # tasks with the real reason three log streams away.
         model_prefix = self.node.try_get_context("model_prefix")
-        if not model_bucket_name or model_bucket_name.startswith("REPLACE"):
-            raise ValueError(
-                "Set model_bucket in cdk.json or pass -c model_bucket=NAME. "
-                "See RUNBOOK.md step 2."
-            )
         # Checked here rather than discovered in CloudWatch 8 minutes into a
         # deploy. An empty prefix would also "work" as a sync of the whole
         # bucket, which is worse than failing.
@@ -530,16 +553,17 @@ class LlmServingStack(Stack):
         # at synth rather than discovered when ElastiCache is replaced during
         # maintenance and every account in the demo is gone -- a failure with
         # no error, no log line and no way to tell it from "nobody signed up".
-        if ctx("auth_mode") == "dev" and not (ctx("user_table")
-                                              or ctx("artifact_table")):
+        if ctx("auth_mode") == "dev" and not (user_table_name
+                                              or artifact_table_name):
             raise ValueError(
-                "auth_mode=dev creates real accounts, but neither user_table "
-                "nor artifact_table is set, so they would be written to the "
-                "ElastiCache node -- one cache.t4g.micro, no replica, no "
-                "snapshots. Losing it would take every account with it.\n"
-                "  Fix: deploy LlmServingStorageStack and pass "
-                "-c artifact_table=$ARTIFACT_TABLE (RUNBOOK.md step 4), or "
-                "-c user_table=NAME for a table of their own.\n"
+                "auth_mode=dev creates real accounts, but no table is "
+                "configured, so they would be written to the ElastiCache "
+                "node -- one cache.t4g.micro, no replica, no snapshots. "
+                "Losing it would take every account with it.\n"
+                "  You have to have asked for this: the table name is "
+                "DERIVED from the account and region unless something turns "
+                "it off, so reaching here means -c artifact_table=none (or "
+                "the same for user_table). Drop that flag.\n"
                 "  Or, for a load-test-only deploy that needs no accounts at "
                 "all: -c auth_mode=off.")
 
@@ -974,9 +998,9 @@ class LlmServingStack(Stack):
                 "ENABLE_THINKING": ctx("enable_thinking"),
                 "METRIC_NAMESPACE": METRIC_NAMESPACE,
                 "EXPOSE_DEBUG": "true",
-                "ARTIFACT_BUCKET": ctx("artifact_bucket"),
-                "ARTIFACT_TABLE": ctx("artifact_table"),
-                "USER_TABLE": ctx("user_table"),
+                "ARTIFACT_BUCKET": artifact_bucket_name,
+                "ARTIFACT_TABLE": artifact_table_name,
+                "USER_TABLE": self.node.try_get_context("user_table") or "",
                 "ARTIFACT_RETENTION_DAYS": ctx("artifact_retention_days"),
                 # SPEC: boto3 resolves no region on its own and raises
                 # NoRegionError at client construction. Lambda injects
@@ -1000,15 +1024,15 @@ class LlmServingStack(Stack):
         #
         # SPEC: both blocks are conditional. An unconfigured deploy keeps the
         # Valkey path and should carry no S3 or DynamoDB rights at all.
-        if ctx("artifact_bucket"):
-            bucket_arn = "arn:aws:s3:::{}".format(ctx("artifact_bucket"))
+        if artifact_bucket_name:
+            bucket_arn = "arn:aws:s3:::{}".format(artifact_bucket_name)
             gw_task.task_role.add_to_policy(iam.PolicyStatement(
                 actions=["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
                 # Object actions take the object ARN; the bucket ARN alone
                 # silently matches nothing and every call 403s.
                 resources=[bucket_arn + "/*"],
             ))
-        if ctx("artifact_table"):
+        if artifact_table_name:
             gw_task.task_role.add_to_policy(iam.PolicyStatement(
                 actions=["dynamodb:PutItem", "dynamodb:GetItem",
                          "dynamodb:DeleteItem", "dynamodb:Query"],
@@ -1016,18 +1040,18 @@ class LlmServingStack(Stack):
                 # means a bug cannot turn into a full-table read of everyone
                 # else's metadata.
                 resources=["arn:aws:dynamodb:{}:{}:table/{}".format(
-                    self.region, self.account, ctx("artifact_table"))],
+                    self.region, self.account, artifact_table_name)],
             ))
         # Accounts, when they are NOT in the artifact table. Two actions, no
         # more: sign-up puts, sign-in gets. No DeleteItem, because nothing in
         # the service deletes an account -- granting it would widen what a bug
         # can do for a feature that does not exist. No Query either: every
         # account read is a GetItem on a key the caller already supplied.
-        if ctx("user_table") and ctx("user_table") != ctx("artifact_table"):
+        if user_table_name and user_table_name != artifact_table_name:
             gw_task.task_role.add_to_policy(iam.PolicyStatement(
                 actions=["dynamodb:PutItem", "dynamodb:GetItem"],
                 resources=["arn:aws:dynamodb:{}:{}:table/{}".format(
-                    self.region, self.account, ctx("user_table"))],
+                    self.region, self.account, user_table_name)],
             ))
 
         gw_sg = ec2.SecurityGroup(

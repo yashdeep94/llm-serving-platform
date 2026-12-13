@@ -82,120 +82,101 @@ different failure — the region is full — which is why the ASG spans two AZs.
 
 ---
 
-## 2. The model — do this first, it is the long pole
+## 2. The model — nothing to do
 
-vLLM loads a HuggingFace **directory**, not a single file. The bucket is not
-managed by either stack, so it survives teardown and you upload once.
+vLLM loads a HuggingFace **directory**, not a single file, and the bucket for
+it is created by `LlmServingStorageStack` (`names.py` derives the name from
+the account and region). If the prefix is empty, the `ModelFetcher` init
+container pulls the weights from HuggingFace — `model_repo` in `cdk.json`,
+default `Qwen/Qwen3-14B-AWQ` — and uploads them to S3, so every cold start
+after the first is the ordinary fast path.
 
-> **This step is now optional.** If the S3 prefix is empty, the `ModelFetcher`
-> init container seeds it from HuggingFace itself — `model_repo` in
-> `cdk.json`, default `Qwen/Qwen3-14B-AWQ` — and uploads what it pulled, so
-> every cold start after the first is the ordinary S3 path again.
->
-> **Do it by hand anyway the first time.** The seed pulls ~10 GB over the NAT
-> instead of the free S3 gateway endpoint (~45¢, once) and adds that download
-> to the first task start, inside the window ECS is already waiting on. On a
-> deploy you have not done before, that is a slow path you do not want to be
-> debugging. Set `-c model_repo=""` to turn the fallback off entirely.
+So step 2 is now step 0: there isn't one. The costs of letting it seed:
+
+- the one pull crosses the **NAT**, not the free S3 gateway endpoint —
+  roughly **45¢, once per bucket**
+- it adds a ~10 GB download *and* a ~10 GB upload to the first task start.
+  `health_grace_s` defaults to **900 s**, which was sized for the S3 path
+  alone (`design/13` §13, measured at 5–8 min). **Pass
+  `-c health_grace_s=1800` on the first deploy**, or ECS may start honouring
+  health checks mid-download, kill the task, and start another that takes
+  just as long.
+
+To seed it by hand instead — faster, and it keeps the slow path out of your
+first deploy:
 
 ```bash
-export MODEL_BUCKET=info7375-models-<yourname>
-aws s3 mb s3://$MODEL_BUCKET
-```
-
-Download and upload (~10 GB, needs `huggingface_hub`):
-
-```bash
+export MODEL_BUCKET=$(aws cloudformation describe-stacks --stack-name LlmServingStorageStack \
+  --query "Stacks[0].Outputs[?OutputKey=='ModelBucketName'].OutputValue" --output text)
 pip install -U "huggingface_hub[cli]"
 hf download Qwen/Qwen3-14B-AWQ --local-dir /tmp/qwen3-14b-awq
 aws s3 sync /tmp/qwen3-14b-awq s3://$MODEL_BUCKET/models/Qwen3-14B-AWQ
 ```
 
-Verify the three kinds of file the engine needs are all there:
-
-```bash
-aws s3 ls s3://$MODEL_BUCKET/models/Qwen3-14B-AWQ/ --human-readable
-```
-
-Expect `config.json`, tokenizer files, and the `*.safetensors` shards. A
-missing shard is not caught until vLLM is loading, eight minutes in.
+`-c model_repo=none` turns the fallback off entirely, restoring the old
+behaviour where an empty prefix is a hard error.
 
 ---
 
-## 3. Point the stack at it
+## 3. Deploy
 
-Edit `app/cdk/cdk.json`:
-
-```json
-"model_bucket": "info7375-models-<yourname>",
-"model_prefix": "models/Qwen3-14B-AWQ"
-```
-
-Both are checked at synth time, so a typo fails in a second rather than in
-CloudWatch. Do **not** remove the
-`@aws-cdk/aws-autoscaling:generateLaunchTemplateInsteadOfLaunchConfig` line —
-without it CDK emits a launch configuration, which AWS closed to new use in
-October 2024.
-
----
-
-## 4. Deploy
+One command. Both stacks, no arguments, nothing to copy between them:
 
 ```bash
 cd "app/cdk"
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r ../requirements-dev.txt
-cdk synth > /dev/null && echo "synth OK"
+source "../../../.design/bin/activate"
+cdk deploy --all --require-approval never -c health_grace_s=1800
 ```
 
-Storage first:
+Drop the `health_grace_s` override once the model is in S3.
+
+**Why there is nothing to paste.** The two stacks derive all three store
+names from the account and region (`names.py`), so the serving stack is never
+told what the storage stack made. That keeps the decoupling that matters —
+there is **no `Fn::ImportValue` between them**, so `cdk destroy
+LlmServingStack` still cannot reach the bucket or the table — while removing
+the four-command handoff that used to pay for it.
+
+Overrides, when a store already exists under another name:
 
 ```bash
-cdk deploy LlmServingStorageStack --require-approval never
+cdk deploy --all -c artifact_bucket=NAME -c artifact_table=NAME -c model_bucket=NAME
 ```
 
-Keeping the artifacts across a teardown instead:
+`-c artifact_bucket=none` opts out and falls back to Valkey, which is a
+laptop answer — see §6 on `artifacts_durable`.
+
+Tearing down:
 
 ```bash
-cdk deploy LlmServingStorageStack --require-approval never -c artifact_removal_policy=retain
+cdk destroy LlmServingStack              # the GPU, the bill stops
+cdk destroy --all                        # everything, weights included
 ```
 
-Take its two outputs and pass them to the serving stack:
+The first is what you run between demos. `artifact_removal_policy=retain`
+makes the storage stack survive even `--all`.
 
-```bash
-export ARTIFACT_BUCKET=$(aws cloudformation describe-stacks --stack-name LlmServingStorageStack \
-  --query "Stacks[0].Outputs[?OutputKey=='ArtifactBucketName'].OutputValue" --output text)
-export ARTIFACT_TABLE=$(aws cloudformation describe-stacks --stack-name LlmServingStorageStack \
-  --query "Stacks[0].Outputs[?OutputKey=='ArtifactTableName'].OutputValue" --output text)
-echo "$ARTIFACT_BUCKET / $ARTIFACT_TABLE"
+---
 
-cdk deploy LlmServingStack --require-approval never \
-  -c artifact_bucket=$ARTIFACT_BUCKET \
-  -c artifact_table=$ARTIFACT_TABLE
-```
+**What the store holds.** `artifact_table` carries the artifact index *and*
+**user accounts**, at `pk = USER#<email>`. One table, two item collections;
+the gateway is the only service that owns data, so there is nothing for
+database-per-service to separate. `-c user_table=NAME` splits them —
+`user_store.py` reads `USER_TABLE` first and falls back to `ARTIFACT_TABLE`.
 
-**Leave both out and the gateway still starts** — and writes uploaded file
-bytes into ElastiCache, where evicting a key refills the token bucket it
-shares space with. Pass them.
-
-`artifact_table` also carries **user accounts**, at `pk = USER#<email>`. One
-table, two item collections; the gateway is the only service that owns data,
-so there is nothing for database-per-service to separate. If you want them
-apart anyway, add `-c user_table=NAME` — `user_store.py` reads `USER_TABLE`
-first and falls back to `ARTIFACT_TABLE`, so the split costs an env var and
-no code.
-
-Synth now **refuses** `auth_mode=dev` with neither table set, because accounts
-would land in ElastiCache: one `cache.t4g.micro`, no replica, no snapshots.
-For a load-test-only deploy that needs no accounts, `-c auth_mode=off`.
+Opt out with `-c artifact_bucket=none` and the gateway still starts, writing
+uploaded bytes into ElastiCache, where evicting a key refills the token
+bucket it shares space with. That is the laptop answer. Synth **refuses**
+`auth_mode=dev` with no table at all, because accounts would land on one
+`cache.t4g.micro` with no replica and no snapshots. For a load-test-only
+deploy that needs no accounts, `-c auth_mode=off`.
 
 **Expect 20–30 minutes.** ElastiCache alone is ~10, and the GPU instance then
 pulls a ~15 GB CUDA image before the model sync begins.
 
 ---
 
-## 5. Collect the outputs
+## 4. Collect the outputs
 
 ```bash
 get() { aws cloudformation describe-stacks --stack-name LlmServingStack \
@@ -215,7 +196,7 @@ echo $BASE_URL
 
 ---
 
-## 6. Wait for the engine, correctly
+## 5. Wait for the engine, correctly
 
 The gateway is healthy in about a minute. **The engine is not**, and the
 difference is the whole cold-start story: instance boot, CUDA image pull,
@@ -240,7 +221,7 @@ aws logs tail "$INF_LOG_GROUP" --follow --since 15m
 
 ---
 
-## 7. Smoke test
+## 6. Smoke test
 
 `/health` needs no credentials:
 
@@ -307,7 +288,7 @@ Open the UI at `$BASE_URL`.
 
 ---
 
-## 8. Teardown
+## 7. Teardown
 
 Between sessions — the serving stack only. This is the one that costs money:
 the GPU instance, the NAT gateway and the two ALBs.
@@ -345,7 +326,7 @@ transient — re-run it. `DELETE_FAILED` is a resumable state.
 
 ---
 
-## 9. If something goes wrong
+## 8. If something goes wrong
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -361,7 +342,7 @@ transient — re-run it. `DELETE_FAILED` is a resumable state.
 
 ---
 
-## 10. The timing, for the 17th
+## 9. The timing, for the 17th
 
 | Phase | Minutes |
 |---|---|

@@ -36,11 +36,23 @@ TTL, exactly as dev/provision.py does for LocalStack. They drifted once
 already: metadata expired at 24 h while the bytes lived 30 days, leaving 29
 days of objects nobody could reach and everybody paid for.
 
+THE MODEL BUCKET LIVES HERE TOO, for the same reason and a sharper one. Its
+lifetime is emphatically not the GPU's: it holds ~10 GB of weights that take
+an hour to replace, and `cdk destroy LlmServingStack` must not be able to
+reach them. It is governed by the same knob as the artifact store, so there
+is one answer to "what does destroy take with it" rather than two.
+
+It has NO expiration lifecycle rule, deliberately. The artifact bucket
+expires objects after artifact_retention_days; the same rule here would
+silently delete the model thirty days after upload, and the failure would
+appear as a cold start that downloads 10 GB again for no visible reason.
+
 Deploy:
-    cdk deploy LlmServingStorageStack  [-c artifact_removal_policy=retain]
-    cdk deploy LlmServingStack \
-      -c artifact_bucket=<BucketName output> \
-      -c artifact_table=<TableName output>
+    cdk deploy --all
+
+That is the whole thing. Both stacks name their resources from the account
+and region (names.py), so the serving stack no longer has to be told what
+the storage stack created.
 """
 import os
 
@@ -53,6 +65,8 @@ from aws_cdk import (
     aws_s3 as s3,
 )
 from constructs import Construct
+
+import names
 
 # SPEC: the single retention number. Overridable, and read by the serving
 # stack from the same default so the two cannot disagree. This is the
@@ -97,6 +111,9 @@ class ArtifactStorageStack(Stack):
         bucket = s3.Bucket(
             self,
             "ArtifactBucket",
+            # Named rather than left to CDK, so the serving stack can derive
+            # it instead of being handed it. See names.py.
+            bucket_name=names.artifact_bucket(self.account, self.region),
             removal_policy=removal_policy,
             # NOT independent of the line above, which is the trap here.
             #
@@ -143,9 +160,36 @@ class ArtifactStorageStack(Stack):
             ],
         )
 
+        model_bucket = s3.Bucket(
+            self,
+            "ModelBucket",
+            bucket_name=names.model_bucket(self.account, self.region),
+            removal_policy=removal_policy,
+            auto_delete_objects=destroying,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            enforce_ssl=True,
+            versioned=False,
+            # NO expiration rule. See the module docstring: an expiry here
+            # deletes the model, and the symptom is a cold start that pulls
+            # 10 GB from HuggingFace again with nothing to explain why.
+            lifecycle_rules=[
+                # A failed 10 GB multipart upload is invisible in the console
+                # and billed forever. This bucket is the one most likely to
+                # produce one, because the fetcher seeds it with parallel
+                # multipart uploads over a NAT.
+                s3.LifecycleRule(
+                    id="abort-incomplete",
+                    enabled=True,
+                    abort_incomplete_multipart_upload_after=Duration.days(1),
+                ),
+            ],
+        )
+
         table = dynamodb.Table(
             self,
             "ArtifactTable",
+            table_name=names.artifact_table(self.account, self.region),
             # pk = OWNER#<owner>, sk = ART#<artifact_id> -- meta_store.py
             # lines 129-134. Every access pattern this service has is "for
             # this one owner", so the partition key IS the owner and listing
@@ -179,9 +223,12 @@ class ArtifactStorageStack(Stack):
 
         CfnOutput(self, "ArtifactBucketName", value=bucket.bucket_name)
         CfnOutput(self, "ArtifactTableName", value=table.table_name)
+        CfnOutput(self, "ModelBucketName", value=model_bucket.bucket_name)
         CfnOutput(
             self,
             "DeployHint",
-            value="cdk deploy LlmServingStack -c artifact_bucket={} -c artifact_table={}".format(
-                bucket.bucket_name, table.table_name),
+            # These names are DERIVED, not discovered, so there is nothing to
+            # copy any more. The output stays because it is the fastest way to
+            # confirm the two stacks agree.
+            value="cdk deploy --all  (serving stack derives all three names)",
         )

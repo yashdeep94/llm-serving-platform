@@ -1,7 +1,6 @@
 {
   "app": "python3 app.py",
   "context": {
-    "model_bucket": "REPLACE_WITH_YOUR_MODEL_BUCKET",
     "model_prefix": "models/Qwen3-14B-AWQ",
 
     "_comment_launch_template": "REQUIRED, not cosmetic. Without this flag CDK emits an AWS::AutoScaling::LaunchConfiguration for the GPU ASG. AWS closed launch configurations to new use on 2024-10-01: an account that has never created one cannot create one, and the stack fails at that resource with an error that names a thing nobody asked for. The flag makes CDK emit AWS::EC2::LaunchTemplate instead, which is the supported path and also the only one that can carry IMDSv2 settings.",
