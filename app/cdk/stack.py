@@ -441,6 +441,12 @@ DEFAULTS = {
     # Shared state. The single largest correctness gap in the deployed stack:
     # every limiter, the admission counter and the dev user store are written
     # as if this exists, and it did not.
+    "cache_replicas": "1",            # read replicas behind the primary
+                                      # endpoint. 0 reproduces the original
+                                      # single node; 1 enables automatic
+                                      # failover and Multi-AZ. See the long
+                                      # note at the Cache resource for why
+                                      # this stopped being optional.
     "cache_node_type": "cache.t4g.micro",  # SPEC: smallest Graviton node.
                                       # The workload is counters and short
                                       # TTL keys, not a dataset -- 0.5 GiB is
@@ -1009,12 +1015,25 @@ class LlmServingStack(Stack):
             subnet_ids=vpc.select_subnets(
                 subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS).subnet_ids,
         )
-        cache = elasticache.CfnCacheCluster(
+        # REPLICATION GROUP, not CfnCacheCluster, even at zero replicas.
+        #
+        # One resource type for both shapes, so cache_replicas is a number
+        # rather than a branch, and the replicated and unreplicated stacks are
+        # the SAME code path. A knob that selects between two constructs is
+        # two things to keep correct and makes the comparison worthless.
+        cache_replicas = ctx_int("cache_replicas")
+        cache_ha = cache_replicas > 0
+        cache = elasticache.CfnReplicationGroup(
             self,
             "Cache",
+            replication_group_description="Gateway shared state: limits, leases, sessions",
             engine=ctx("cache_engine"),
             cache_node_type=ctx("cache_node_type"),
-            # SPEC: one node, no replica, no automatic failover. Everything
+            num_cache_clusters=1 + cache_replicas,
+            # Both of these REQUIRE a replica, so they track the knob.
+            automatic_failover_enabled=cache_ha,
+            multi_az_enabled=cache_ha,
+            # SPEC, AMENDED BELOW: one node, no replica, no automatic failover. Everything
             # kept here is derivable or short lived -- rate-limit windows,
             # in-flight counts, a dev signing secret. A replication group
             # would roughly double the bill to protect state whose whole
@@ -1039,8 +1058,40 @@ class LlmServingStack(Stack):
             # puts the artifact BYTES here too -- called out in the
             # artifact_bucket SPEC note above. And anything that had to keep
             # state until tomorrow, which nothing in this stack now does.
-            num_cache_nodes=1,
-            vpc_security_group_ids=[cache_sg.security_group_id],
+            #
+            # AMENDMENT -- and it is the same change that caused it.
+            #
+            # The argument above is about DURABILITY, and it is still right:
+            # nothing here needs to survive to tomorrow. But f082b0e changed
+            # what a cache outage COSTS, and that is a different axis:
+            #
+            #   before: Valkey dies -> every task fails open, limits silently
+            #           off, system keeps serving. Wrong, but serving.
+            #   after:  Valkey dies -> running tasks still fail open
+            #           mid-flight (deliberate), but any task that RESTARTS
+            #           refuses to start. The circuit breaker rolls the
+            #           deployment back, and the service drifts toward zero
+            #           healthy tasks.
+            #
+            # So the single node stopped being "a cache we can lose" and
+            # became a hard startup dependency for the whole gateway tier.
+            # That was not traded for deliberately; it arrived as a
+            # consequence of fixing something else, which is the usual way
+            # availability is lost.
+            #
+            # A replica is cache.t4g.micro at $0.0128/hr -- about 25 cents
+            # across a full demo day -- to remove a single point of failure
+            # from the tier that admits every request. Compare the GPU at
+            # $0.8048/hr, which is 63x more and buys no redundancy at all.
+            #
+            # It is a KNOB rather than a constant because the claim "this
+            # survives losing the primary" is testable: `aws elasticache
+            # test-failover` promotes the replica while load is running, and
+            # the gateway should keep answering. An untested HA claim is
+            # worth less than an honest single node.
+            # security_group_ids, not vpc_security_group_ids: the replication
+            # group spells this differently from CfnCacheCluster.
+            security_group_ids=[cache_sg.security_group_id],
             cache_subnet_group_name=cache_subnets.ref,
         )
         # No explicit dependency needed: cache_subnet_group_name above is a
@@ -1057,8 +1108,20 @@ class LlmServingStack(Stack):
         # host-less URL is the braces, and the braces are what actually
         # protects you, because this is an AWS-side ordering behaviour rather
         # than something the template can promise.
+        # NOTE THE ATTRIBUTE NAMES. CfnCacheCluster exposes
+        # RedisEndpoint.Address; a replication group exposes
+        # PrimaryEndPoint.Address instead -- and it is the primary endpoint
+        # that matters, because that is the name ElastiCache repoints at the
+        # replica during a failover. Using a node address here would survive
+        # synth, deploy, and every test except the one failover this exists
+        # for.
+        #
+        # This is also the exact Fn::GetAtt path that produced "redis://:".
+        # The difference now is that limits.py refuses to start on a
+        # host-less URL, so getting this wrong fails the deploy loudly
+        # instead of serving for 45 minutes with every limit off.
         redis_url = "redis://{}:{}".format(
-            cache.attr_redis_endpoint_address, cache.attr_redis_endpoint_port)
+            cache.attr_primary_end_point_address, cache.attr_primary_end_point_port)
 
         # ------------------------------------------------------------------
         # Builder tier: document assembly, off the gateway's process
