@@ -1,0 +1,59 @@
+lifecycle hook: LlmServingStack-InferenceAsgLifecycleHookDrainHook911A6B13-qB4yuMBqpmsP
+[1] i-040667f74d6d57bfa state=Terminating:Wait
+    -> stuck on the draining hook; completing the lifecycle action
+[2] i-040667f74d6d57bfa state=Terminating:Wait
+    -> stuck on the draining hook; completing the lifecycle action
+[3] i-040667f74d6d57bfa state=Terminating:Wait
+    -> stuck on the draining hook; completing the lifecycle action
+[4] i-040667f74d6d57bfa state=Terminating:Wait
+    -> stuck on the draining hook; completing the lifecycle action
+[5] i-040667f74d6d57bfa state=Terminating:Wait
+    -> stuck on the draining hook; completing the lifecycle action
+[6] i-040667f74d6d57bfa state=Terminating:Wait
+    -> stuck on the draining hook; completing the lifecycle action
+[7] i-040667f74d6d57bfa state=Terminating:Proceed
+[8] i-040667f74d6d57bfa state=Terminating:Proceed
+[9] i-040667f74d6d57bfa state=Terminating:Proceed
+[10] i-040667f74d6d57bfa state=Terminating:Proceed
+[11] i-040667f74d6d57bfa state=Terminating:Proceed
+[12] i-040667f74d6d57bfa state=Terminating:Proceed
+[13] i-040667f74d6d57bfa state=Terminating:Proceed
+[14] i-040667f74d6d57bfa state=Terminating:Proceed
+[15] i-040667f74d6d57bfa state=Terminating:Proceed
+[16] i-040667f74d6d57bfa state=Terminating:Proceed
+[17] i-040667f74d6d57bfa state=Terminating:Proceed
+[18] i-040667f74d6d57bfa state=Terminating:Proceed
+[19] i-040667f74d6d57bfa state=Terminating:Proceed
+[20] i-040667f74d6d57bfa state=Terminating:Proceed
+[21] i-040667f74d6d57bfa state=Terminating:Proceed
+[22] i-040667f74d6d57bfa state=Terminating:Proceed
+[23] i-040667f74d6d57bfa state=Terminating:Proceed
+[24] i-040667f74d6d57bfa state=Terminating:Proceed
+[25] i-040667f74d6d57bfa state=Terminating:Proceed
+[26] no instances left in the ASG
+
+=== cdk destroy LlmServingStack ===
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+[WARNING] aws-cdk-lib.aws_lambda.FunctionOptions#logRetention is deprecated, and will be removed in the next major release.
+  use `logGroup` instead
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+LlmServingStack: destroying... [1/1]
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStack | DELETE_FAILED | AWS::ECS::ClusterCapacityProviderAssociations | Cluster/Cluster (Cluster3DA9CCBA) Resource handler returned message: "The specified capacity provider is in use and cannot be removed. (Service: AmazonECS; Status Code: 400; Error Code: ResourceInUseException; Request ID: 5ba56ec0-ed3c-4397-84fa-644d170079d9; Proxy: null)" (RequestToken: 3e6084eb-ab33-1e54-2d23-9faa4abff0c4, HandlerErrorCode: null)
+❌  LlmServingStack: destroy failed DeploymentError: The stack named LlmServingStack is in a failed state. You may need to delete it from the AWS console : DELETE_FAILED (The following resource(s) failed to delete: [Cluster3DA9CCBA]. ): Resource handler returned message: "The specified capacity provider is in use and cannot be removed. (Service: AmazonECS; Status Code: 400; Error Code: ResourceInUseException; Request ID: 5ba56ec0-ed3c-4397-84fa-644d170079d9; Proxy: null)" (RequestToken: 3e6084eb-ab33-1e54-2d23-9faa4abff0c4, HandlerErrorCode: null)
+The stack named LlmServingStack is in a failed state. You may need to delete it from the AWS console : DELETE_FAILED (The following resource(s) failed to delete: [Cluster3DA9CCBA]. ): Resource handler returned message: "The specified capacity provider is in use and cannot be removed. (Service: AmazonECS; Status Code: 400; Error Code: ResourceInUseException; Request ID: 5ba56ec0-ed3c-4397-84fa-644d170079d9; Proxy: null)" (RequestToken: 3e6084eb-ab33-1e54-2d23-9faa4abff0c4, HandlerErrorCode: null)
+DESTROY_EXIT=1
