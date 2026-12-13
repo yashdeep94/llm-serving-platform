@@ -532,3 +532,24 @@ LlmServingStack: success: Published BuilderTask/Builder/AssetImage (558378327459
 LlmServingStack
 LlmServingStack: creating CloudFormation changeset...
 LlmServingStack: deploying... [2/2]
+
+✅  LlmServingStack
+
+✨  Deployment time: 2560.93s
+
+Outputs:
+LlmServingStack.CacheEndpoint = redis://llc1g75f2ix5kp3u.g2rrfd.ng.0001.use1.cache.amazonaws.com:6379
+LlmServingStack.ClusterName = LlmServingStack-ClusterEB0386A7-w6rluVgg5DW8
+LlmServingStack.DashboardUrl = https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards:name=info7375-llm-serving
+LlmServingStack.EdgeUrl = https://d11ixc27gyv0mz.cloudfront.net
+LlmServingStack.GatewayServiceName = LlmServingStack-GatewayService20F4B805-60qmZwSUu3gx
+LlmServingStack.InferenceServiceName = LlmServingStack-InferenceService1C7A7625-ScoC65rkL9f3
+LlmServingStack.PublicAlbDns = LlmSer-Publi-TY006FGWN8zO-470201111.us-east-1.elb.amazonaws.com
+LlmServingStack.PublicAlbUrl = http://LlmSer-Publi-TY006FGWN8zO-470201111.us-east-1.elb.amazonaws.com
+LlmServingStack.SpaBucketName = llmservingstack-spabucket48e1059f-odxzbtrkfb1e
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStack/608fdf60-f6ae-11f1-bb3f-0affca6c2909
+
+✨  Total time: 2816.41s
+
+DEPLOY_EXIT=0 finished: 2026-12-13T05:16:39Z
