@@ -42,7 +42,9 @@ from aws_cdk import (
     aws_ecs as ecs,
     aws_elasticache as elasticache,
     aws_elasticloadbalancingv2 as elbv2,
+    aws_elasticloadbalancingv2_targets as elbv2_targets,
     aws_iam as iam,
+    aws_lambda as lambda_,
     aws_logs as logs,
     aws_s3 as s3,
     aws_s3_deployment as s3_deploy,
@@ -234,6 +236,33 @@ DEFAULTS = {
     "trace_sample_rate": "1.0",       # one trace id spans the hop, which is
                                       # the only way a two-service request is
                                       # debuggable at all. Cheap at mu = 1.09.
+    "builder_runtime": "fargate",     # "fargate" or "lambda".
+                                      #
+                                      # The builder does 22.2 ms of work on a
+                                      # minority of turns. On Fargate it is
+                                      # billed for all 720 hours of the month
+                                      # regardless:
+                                      #
+                                      #   Fargate 0.5 vCPU + 1 GB  $18.02/mo
+                                      #   1,000 builds on Lambda   $0.005
+                                      #   10,000 builds on Lambda  $0.052
+                                      #
+                                      # Break-even is ~3.5 MILLION builds a
+                                      # month, so there is no volume where
+                                      # always-on wins on cost.
+                                      #
+                                      # It stays a knob, and fargate stays
+                                      # the default, for ONE unmeasured
+                                      # number: cold start. The image carries
+                                      # python-docx, pypdf, python-pptx and a
+                                      # PDF engine, and a cold start lands on
+                                      # a user who already waited ~7 s for the
+                                      # model. Flip the default when that is
+                                      # measured on AWS, not before.
+    "builder_lambda_memory": "1024",  # same as the Fargate task, so the two
+                                      # are comparable. Lambda CPU scales with
+                                      # memory, so this also buys roughly the
+                                      # same core share.
     "builder_cpu": "512",
     "builder_memory": "1024",         # the OOM headroom this split buys the
                                       # gateway only exists if the builder
@@ -1149,53 +1178,66 @@ class LlmServingStack(Stack):
         # See the builder_* entries in DEFAULTS for why this is extracted at
         # all -- the short version is blast radius and credentials, not
         # throughput.
-        builder_sg = ec2.SecurityGroup(
-            self, "BuilderSg", vpc=vpc, description="Builder tasks", allow_all_outbound=True
-        )
-        builder_task = ecs.FargateTaskDefinition(
-            self,
-            "BuilderTask",
-            cpu=ctx_int("builder_cpu"),
-            memory_limit_mib=ctx_int("builder_memory"),
-            runtime_platform=x86,
-        )
-        # NOTE what is absent from this environment, because it is the point:
-        # no REDIS_URL, no ARTIFACT_BUCKET, no ARTIFACT_TABLE, no USER_TABLE,
-        # no AUTH_MODE. The builder takes specs and returns bytes. It cannot
-        # read a user's artifacts because it does not know they exist, and the
-        # task role below is left at its CDK default -- ECS needs it to pull
-        # the image and write logs, and it grants nothing else. A compromised
-        # document parser gets a container and no credentials.
-        builder_task.add_container(
-            "Builder",
-            image=image_for("Builder"),
-            essential=True,
-            environment={
-                "MAX_SPECS_PER_CALL": ctx("max_specs_per_call"),
-                "TRACE_SAMPLE_RATE": ctx("trace_sample_rate"),
-            },
-            logging=ecs.LogDriver.aws_logs(
-                stream_prefix="builder", log_group=log_group("Builder")
-            ),
-            port_mappings=[ecs.PortMapping(container_port=8000)],
-        )
-        builder_service = ecs.FargateService(
-            self,
-            "BuilderService",
-            cluster=cluster,
-            task_definition=builder_task,
-            desired_count=ctx_int("builder_count"),
-            security_groups=[builder_sg],
-            enable_execute_command=True,
-            # Same posture as the gateway: a bad image stops at one task.
-            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
-            # At builder_count=1 a rolling deploy HAS to drop below 100%, so
-            # unlike the gateway this cannot hold a floor. That is tolerable
-            # here and nowhere else in this stack: the gateway fails closed on
-            # a builder outage, so the deploy window costs files, not chat.
-            min_healthy_percent=0,
-            max_healthy_percent=200,
-        )
+        builder_runtime = ctx("builder_runtime").strip().lower()
+        if builder_runtime not in ("fargate", "lambda"):
+            raise ValueError(
+                "builder_runtime must be 'fargate' or 'lambda', got %r. A typo "
+                "here would otherwise fall through to whichever branch is "
+                "written second." % builder_runtime)
+
+        # ONLY on the Fargate path. Creating these under builder_runtime=
+        # lambda would pay $18.02/month for an idle task sitting beside the
+        # function that replaced it, which is the exact cost this knob
+        # exists to remove.
+        builder_service = None
+        if builder_runtime == "fargate":
+            builder_sg = ec2.SecurityGroup(
+                self, "BuilderSg", vpc=vpc, description="Builder tasks", allow_all_outbound=True
+            )
+            builder_task = ecs.FargateTaskDefinition(
+                self,
+                "BuilderTask",
+                cpu=ctx_int("builder_cpu"),
+                memory_limit_mib=ctx_int("builder_memory"),
+                runtime_platform=x86,
+            )
+            # NOTE what is absent from this environment, because it is the point:
+            # no REDIS_URL, no ARTIFACT_BUCKET, no ARTIFACT_TABLE, no USER_TABLE,
+            # no AUTH_MODE. The builder takes specs and returns bytes. It cannot
+            # read a user's artifacts because it does not know they exist, and the
+            # task role below is left at its CDK default -- ECS needs it to pull
+            # the image and write logs, and it grants nothing else. A compromised
+            # document parser gets a container and no credentials.
+            builder_task.add_container(
+                "Builder",
+                image=image_for("Builder"),
+                essential=True,
+                environment={
+                    "MAX_SPECS_PER_CALL": ctx("max_specs_per_call"),
+                    "TRACE_SAMPLE_RATE": ctx("trace_sample_rate"),
+                },
+                logging=ecs.LogDriver.aws_logs(
+                    stream_prefix="builder", log_group=log_group("Builder")
+                ),
+                port_mappings=[ecs.PortMapping(container_port=8000)],
+            )
+            builder_service = ecs.FargateService(
+                self,
+                "BuilderService",
+                cluster=cluster,
+                task_definition=builder_task,
+                desired_count=ctx_int("builder_count"),
+                security_groups=[builder_sg],
+                enable_execute_command=True,
+                # Same posture as the gateway: a bad image stops at one task.
+                circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
+                # At builder_count=1 a rolling deploy HAS to drop below 100%, so
+                # unlike the gateway this cannot hold a floor. That is tolerable
+                # here and nowhere else in this stack: the gateway fails closed on
+                # a builder outage, so the deploy window costs files, not chat.
+                min_healthy_percent=0,
+                max_healthy_percent=200,
+            )
 
         # A second listener on the ALB the gateway already talks to, rather
         # than a second load balancer. Port 8090 because 8080 is the engine.
@@ -1205,20 +1247,62 @@ class LlmServingStack(Stack):
             protocol=elbv2.ApplicationProtocol.HTTP,  # explicit: non-standard port
             open=False,
         )
-        builder_listener.add_targets(
-            "BuilderTargets",
-            port=8000,
-            protocol=elbv2.ApplicationProtocol.HTTP,
-            targets=[builder_service],
-            health_check=elbv2.HealthCheck(
-                path="/health",
-                interval=Duration.seconds(15),
-                timeout=Duration.seconds(5),
-                healthy_threshold_count=2,
-                unhealthy_threshold_count=3,
-            ),
-            deregistration_delay=Duration.seconds(ctx_int("dereg_delay_s")),
-        )
+        if builder_runtime == "lambda":
+            # NOT IN THE VPC, deliberately. An ALB reaches a Lambda target
+            # through the Lambda service API rather than through the VPC, so
+            # there is no ENI to attach -- which also means none of the
+            # cold-start cost that VPC attachment used to carry. The function
+            # needs no VPC access of its own: it takes specs and returns
+            # bytes.
+            builder_fn = lambda_.DockerImageFunction(
+                self,
+                "BuilderFunction",
+                code=lambda_.DockerImageCode.from_image_asset(
+                    APP_ROOT,
+                    file=os.path.join("services", "builder", "Dockerfile.lambda"),
+                    platform=ecr_assets.Platform.LINUX_AMD64,
+                ),
+                memory_size=ctx_int("builder_lambda_memory"),
+                # Generous against a build measured at 22-73 ms, because the
+                # number that matters here is COLD START, not steady state,
+                # and a timeout that fires during init would be diagnosed as
+                # a build failure.
+                timeout=Duration.seconds(30),
+                environment={
+                    "MAX_SPECS_PER_CALL": ctx("max_specs_per_call"),
+                    "TRACE_SAMPLE_RATE": ctx("trace_sample_rate"),
+                },
+                log_retention=logs.RetentionDays.ONE_WEEK,
+                # Same emptiness as the Fargate task role: no bucket, no
+                # table, no identity. The default execution role grants
+                # CloudWatch Logs and nothing else.
+            )
+            builder_listener.add_targets(
+                "BuilderTargets",
+                targets=[elbv2_targets.LambdaTarget(builder_fn)],
+                # ALB health checks against a Lambda target are OFF by
+                # default and left off. A health check would invoke the
+                # function every 15 s forever, which is a paid keep-warm
+                # dressed as monitoring -- and it would destroy the very
+                # measurement this knob exists to take, since the function
+                # would never be cold.
+                health_check=elbv2.HealthCheck(enabled=False),
+            )
+        else:
+            builder_listener.add_targets(
+                "BuilderTargets",
+                port=8000,
+                protocol=elbv2.ApplicationProtocol.HTTP,
+                targets=[builder_service],
+                health_check=elbv2.HealthCheck(
+                    path="/health",
+                    interval=Duration.seconds(15),
+                    timeout=Duration.seconds(5),
+                    healthy_threshold_count=2,
+                    unhealthy_threshold_count=3,
+                ),
+                deregistration_delay=Duration.seconds(ctx_int("dereg_delay_s")),
+            )
         builder_url = "http://{}:8090".format(internal_alb.load_balancer_dns_name)
 
         # ------------------------------------------------------------------
