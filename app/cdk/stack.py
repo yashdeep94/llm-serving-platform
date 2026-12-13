@@ -76,6 +76,9 @@ DEFAULTS = {
     # group of GPU instances, joined to the same cluster through a capacity
     # provider. Everything else about the tier is unchanged: same container
     # pair, same awsvpc networking, same security group, same internal ALB.
+    # Tried IN ORDER until one has capacity. See the ASG for why this is a
+    # list rather than a string.
+    "inference_instance_fallbacks": "g5.xlarge,g6e.xlarge",
     "inference_instance_type": "g6.xlarge",  # SPEC: 1x NVIDIA L4 (24 GB), 4
                                       # vCPU, 16 GiB. The card design/13
                                       # measured ~166 tok/s at 8-way on.
@@ -792,6 +795,80 @@ class LlmServingStack(Stack):
             # token is the cheap half of that argument, so it is on.
             require_imdsv2=True,
         )
+
+        # CAPACITY IS NOT GUARANTEED, and this stack found that out the hard
+        # way. A deploy on 2026-12-13 sat unable to place the inference task
+        # because EC2 had no g6.xlarge in EITHER of this VPC's zones:
+        #
+        #   "We currently do not have sufficient g6.xlarge capacity in the
+        #    Availability Zone you requested (us-east-1a) ... you can
+        #    currently get g6.xlarge capacity by ... choosing us-east-1b,
+        #    us-east-1c, us-east-1d, us-east-1f"
+        #
+        # max_azs=2 means there was nowhere else to go. Widening the VPC is
+        # not the cheap fix it sounds like: CDK slices the VPC CIDR across
+        # max_azs, so 2 -> 3 re-slices every subnet and cascades into
+        # replacing the NAT, both load balancers, the cache and everything
+        # attached.
+        #
+        # A mixed instances policy is the cheap fix: the ASG tries these in
+        # order and takes the first with capacity, so a shortage in one
+        # instance family stops being an outage.
+        #
+        #   g6.xlarge   L4    24 GB  $0.8048/hr   <- first, because cheapest
+        #   g5.xlarge   A10G  24 GB  $1.0060/hr   +25%
+        #   g6e.xlarge  L40S  48 GB  more again
+        #
+        # This buys AVAILABILITY, not a cheaper bill. All three carry at
+        # least 24 GB, which is what a 14B AWQ model (~10 GB of weights plus
+        # a KV cache) needs, so the fallback changes the bill and not the
+        # behaviour. All are 4 vCPU, so any fits the 8 vCPU G-family quota
+        # with room for a replacement.
+        #
+        # WHY AN ESCAPE HATCH AND NOT autoscaling.MixedInstancesPolicy:
+        # the L2 requires its own ec2.LaunchTemplate, which would mean
+        # rebuilding the instance role, the ECS user data and the capacity
+        # provider wiring by hand -- replacing working, security-reviewed
+        # configuration (IMDSv2 below among it) to add three strings. The
+        # escape hatch moves the launch template CDK already built into the
+        # mixed policy and leaves everything else alone.
+        #
+        # No spot, deliberately: prioritized with OnDemandBaseCapacity 1. A
+        # spot interruption mid-generation drops every in-flight stream, and
+        # this system is one GPU with nothing to fail over to.
+        _cfn_asg = gpu_asg.node.default_child
+        _lt = gpu_asg.node.find_child("LaunchTemplate").node.default_child
+        _instance_types = [ctx("inference_instance_type")] + [
+            x.strip() for x in ctx("inference_instance_fallbacks").split(",")
+            if x.strip()
+        ]
+        _cfn_asg.add_property_override(
+            "MixedInstancesPolicy",
+            {
+                "LaunchTemplate": {
+                    # The SAME launch template, moved rather than rebuilt --
+                    # but spelled out by hand, because a property override
+                    # bypasses CDK's key mapper. Passing _cfn_asg.launch_template
+                    # straight through rendered {"version":..., "launchTemplateId":...}
+                    # in CDK's internal camelCase, which CloudFormation does
+                    # not accept. Caught by reading the synthesised template;
+                    # synth itself was perfectly happy.
+                    "LaunchTemplateSpecification": {
+                        "LaunchTemplateId": _lt.ref,
+                        "Version": _lt.attr_latest_version_number,
+                    },
+                    "Overrides": [{"InstanceType": t} for t in _instance_types],
+                },
+                "InstancesDistribution": {
+                    "OnDemandAllocationStrategy": "prioritized",
+                    "OnDemandBaseCapacity": 1,
+                    "OnDemandPercentageAboveBaseCapacity": 100,
+                },
+            },
+        )
+        # CloudFormation rejects an ASG carrying BOTH, so the one CDK set at
+        # the top level has to go now that it lives inside the policy.
+        _cfn_asg.add_property_deletion_override("LaunchTemplate")
 
         capacity_provider = ecs.AsgCapacityProvider(
             self,
