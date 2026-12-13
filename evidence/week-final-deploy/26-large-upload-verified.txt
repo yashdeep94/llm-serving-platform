@@ -1,0 +1,56 @@
+LARGE UPLOADS AFTER THE PRESIGNED HANDOFF -- verified on AWS 2026-12-13
+
+THE REPORT THAT STARTED IT
+  An 812,319-byte PDF uploaded through the deployed UI answered:
+    "File reading is temporarily unavailable. The answer still works --
+     try the upload again in a moment."
+  It was not temporary, retrying could not work, and the service was
+  healthy. The lambda was never invoked.
+
+THE CAUSE, confirmed from inside a gateway task against the internal ALB
+  json body   800,037 -> reached the function (400, bad fake PDF)
+  json body 1,053,373 -> 413 Request Entity Too Large   <- the ALB
+  json body 1,083,129 -> 413     (the size of the reported file)
+  json body 1,333,373 -> 413
+
+  An ALB caps the REQUEST body to a lambda target at 1 MB, the same
+  documented limit as the response. base64 costs 4/3, so the real ceiling
+  was ~786 KB against a documented 8 MB upload.
+
+AFTER: 813,596-byte PDF (within 1,277 bytes of the reported file)
+  attempt 1  http=200  3.150 s
+  attempt 2  http=200  0.880 s
+  attempt 3  http=200  0.921 s
+  all three: chars 29601 -- identical to a local parse of the same file
+
+  builder side:
+    cold  via=url  bytes=813596  fetch_ms=492.5  total ms=803.3
+    warm  via=url  bytes=813596  fetch_ms= 64.0  total ms=357.3
+    warm  via=url  bytes=813596  fetch_ms=117.5  total ms=353.6
+
+AT THE DOCUMENTED CEILING: 7,627,214 bytes (7.27 MB of an 8 MB limit)
+  attempt 1  http=200  4.448 s
+  attempt 2  http=200  4.720 s
+  chars 29822
+
+  builder side:
+    via=url  bytes=7627214  fetch_ms=153.3  parse ms=3142.4
+    via=url  bytes=7627214  fetch_ms=136.6  parse ms=3304.2
+    Duration 3298-3443 ms   Max Memory Used 142-159 MB of 1024 MB
+
+  Headroom on both limits that could have bitten: the 30 s lambda timeout
+  is 9x the observed worst case, and memory peaks at 16% of what is
+  allocated. Note what dominates now -- PARSING, at 3.1 s, against 150 ms
+  to fetch. The transport stopped being the constraint.
+
+CLEANUP
+  objects remaining under artifacts/uploads/ : 0
+  The gateway deletes each staged object in a finally block; the
+  one-day lifecycle rule is only the backstop for a gateway that dies
+  between the PUT and the DELETE.
+
+WHAT THIS MEANS FOR THE REPORT
+  The 8 MB upload limit is, for the first time, a limit the system
+  actually honours rather than one it advertises. Before this change the
+  true ceiling was ~786 KB -- roughly 10% of the documented range -- and
+  everything above it failed in a way that blamed the service.
