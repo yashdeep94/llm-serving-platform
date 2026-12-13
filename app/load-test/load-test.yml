@@ -8,18 +8,38 @@
 # 30/30 HTTP 200s. It demonstrated nothing. These numbers come from
 # design/13_final-design.md section 8, so the YAML and the design agree.
 #
-# Capacity, from cdk/stack.py DEFAULTS:
+# Capacity, PREDICTED from cdk/stack.py DEFAULTS:
 #   max_num_seqs 8, generation_time_s 9.6  -> mu = 8 / 9.6 = 0.83 req/s
 #   queue_depth_max 30                     -> max_inflight = 8 + 30 = 38
 #
-# 150 arrivals over 60 s = 2.5 req/s, about 3x capacity.
+# 150 arrivals over 60 s = 2.5 req/s, about 3x that.
 #   backlog growth   2.5 - 0.83       = 1.67 req/s
 #   admission fills  38 / 1.67        = 23 s   -> first 429 at about 23 s
 #   served in 60 s   0.83 x 60        = 50
-#   still in flight at cutoff          = 38
 #   shed             150 - 50 - 38    = 62, about 41% of arrivals
 #   drain after stop 38 / 0.83        = 46 s
-# Wait out that 46 s (poll /debug/slots) before the next run.
+#
+# MEASURED on AWS, 2026-12-13. mu is 1.09 req/s, not 0.83. Re-deriving:
+#   backlog growth   2.5 - 1.09       = 1.41 req/s
+#   served in 60 s   1.09 x 60        = 65
+#   shed             150 - 65 - 38    = 47
+#   drain after stop 38 / 1.09        = 35 s
+#
+# WHAT ACTUALLY HAPPENED:
+#   200s 113   429s 37 (24.7% of arrivals)   p99 30,040 ms   vusers.failed 0
+#
+# Both predictions over-shoot the shedding, and the reason is worth knowing:
+# the arithmetic treats the 60 s window as if nothing finishes inside it
+# except mu x 60, but requests drain continuously, so slots keep reopening
+# and admission only refuses once 38 are genuinely in flight. Read these
+# numbers as an UPPER BOUND on shedding, not a forecast of it.
+#
+# The counters landed exactly on their ceilings, which is the real result:
+#   InFlight max 38.0   SlotsBusy max 8.0   RequestsQueued max 30.0
+# and the 37 is corroborated three ways -- Artillery's http.codes.429, the
+# gateway's admission_rejected log lines, and the CloudWatch Shed metric.
+#
+# Wait out the ~35 s drain (poll /debug/slots) before the next run.
 #
 # EVERY 429 HERE SHOULD BE "at_capacity", NOT "rate_limited". The token
 # bucket cannot fire in this scenario, and not because the rate is too low:

@@ -423,6 +423,22 @@ Nine of the eleven are fixed and `cdk synth` is clean with no warnings.
 | 10 | Gateway build context vs `COPY ui/package.json` | **Fixed.** Builds from `app/` with `file=services/gateway/Dockerfile`. |
 | 11 | `MODEL_KEY` vs `MODEL_PREFIX` | **Fixed**, plus a synth-time guard. |
 
+### ⚠️ Three of those rows moved again, 2026-12-13
+
+The table above is the audit as it stood that day and is left as written. Three rows no longer
+describe the deployed stack:
+
+| row | said then | true now |
+|---|---|---|
+| 2 — ElastiCache | single-node `cache.t4g.micro` | **`CfnReplicationGroup`, primary + 1 replica, Multi-AZ with automatic failover.** The single node became a SPOF the moment the gateway was made to refuse to start without Redis — the fix that made the limiter reliable is what made its absence fatal. *Failover itself is still unexercised; `test-failover` has not been run, so the Multi-AZ claim is configuration, not evidence.* |
+| 7 — no HTTPS | open, a decision not an omission | **Closed, from an unexpected direction.** CloudFront fronts the SPA and proxies `/v1/*`, `/debug/*` and `/health`, so the browser reaches the system over `https://` on a CloudFront certificate — no domain, no ACM request, no Route 53. The ALB is still plain HTTP and is still what Artillery hits, which is deliberate: §11.1 explains why the load test stays off the CDN. |
+| 9 — builder absent from CDK | not a blocker; an optional demo | **It is in CDK, it is on Lambda, and it is no longer optional for uploads.** `/v1/files` fails CLOSED when the service is unreachable — it returns 503 rather than parsing in-process, because the whole point of moving the parsers was to stop running untrusted documents next to the credentials. Document *generation* still fails open: the answer is delivered without files. |
+
+The direction of row 9 is worth noting. It was dismissed as a demo, and it became the piece of the
+system with the clearest security argument: a compromised document parser now gets a Lambda sandbox
+with no bucket, no table, no identity, and an execution role that grants CloudWatch Logs and nothing
+else.
+
 ### Three things found while fixing the others
 
 **A launch configuration, not a launch template.** CDK emits

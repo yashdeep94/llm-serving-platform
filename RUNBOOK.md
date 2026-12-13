@@ -125,10 +125,19 @@ One command. Both stacks, no arguments, nothing to copy between them:
 ```bash
 cd "app/cdk"
 source "../../../.design/bin/activate"
-cdk deploy --all --require-approval never -c health_grace_s=1800
+cdk deploy --all --require-approval never -c health_grace_s=1800 \
+  -c ops_admins=you@example.com
 ```
 
 Drop the `health_grace_s` override once the model is in S3.
+
+**Do not drop `ops_admins`.** It defaults to empty, which means *nobody*, and
+the operations console then answers 404 to everyone including you. That is the
+Protection Proxy behaving correctly — it returns 404 rather than 403 so a
+prober cannot confirm the console exists — but it also means a forgotten flag
+and a disabled console are indistinguishable from the outside. Set it to the
+address you will sign in with at §7; the comparison is lowercased, and several
+addresses are comma-separated.
 
 **Why there is nothing to paste.** The two stacks derive all three store
 names from the account and region (`names.py`), so the serving stack is never
@@ -185,6 +194,8 @@ get() { aws cloudformation describe-stacks --stack-name LlmServingStack \
 cat > ../../info7375.env <<EOF
 export ALB_DNS=$(get PublicAlbDns)
 export BASE_URL=$(get PublicAlbUrl)
+export EDGE_URL=$(get EdgeUrl)
+export SPA_BUCKET=$(get SpaBucketName)
 export CLUSTER=$(get ClusterName)
 export GATEWAY_SERVICE=$(get GatewayServiceName)
 export INFERENCE_SERVICE=$(get InferenceServiceName)
@@ -192,6 +203,7 @@ export DASHBOARD_URL="$(get DashboardUrl)"
 EOF
 source ../../info7375.env
 echo $BASE_URL
+echo $EDGE_URL
 ```
 
 ---
@@ -280,11 +292,20 @@ curl -s $BASE_URL/v1/chat -H 'content-type: application/json' \
   | python3 -m json.tool
 ```
 
-Open the UI at `$BASE_URL`.
+Open the UI at **`$EDGE_URL`** — the CloudFront distribution, over `https://`.
 
-> **It is `http://`, not `https://`.** That is a decision, not an oversight —
-> `design/15_backlog.md` section 5 has the reasoning and the arithmetic
-> behind it, which is worth reading before the Q&A.
+> **CHANGED 2026-12-13. The old note here said "it is `http://`, not
+> `https://`, and that is a decision, not an oversight."** That was true until
+> the SPA moved to S3 behind CloudFront, which supplies a certificate on its
+> own domain — so the browser now reaches the whole system over HTTPS with no
+> domain purchase, no ACM request and no Route 53 entry. `design/15` §5 has
+> the original arithmetic, and it is still worth reading for *why* buying a
+> domain was refused; the conclusion it reaches is just no longer current.
+>
+> **`$BASE_URL` is still plain HTTP, and the load tests still use it.**
+> That is deliberate, not a leftover: §11.1 of `design/13` explains why
+> Artillery stays off the CDN — the numbers would measure CloudFront's
+> connection reuse rather than the system's admission control.
 
 ---
 

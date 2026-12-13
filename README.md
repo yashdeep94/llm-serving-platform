@@ -92,9 +92,9 @@ docker compose up --build
 <http://localhost:8000> for the chat, <http://localhost:8000/ops> for the
 operator console.
 
-The shipped production shape — document building in its own service — is one
-profile away, and runs beside the default stack on port 8020 so the two can be
-compared directly:
+The shipped production shape — document building **and upload parsing** in
+their own service — is one profile away, and runs beside the default stack on
+port 8020 so the two can be compared directly:
 
 ```bash
 docker compose --profile hybrid up -d --build
@@ -114,7 +114,10 @@ decisions, all with diagrams.
 
 ```
 app/services/gateway/   the gateway: pipeline, limiter, artifacts, tools
-app/services/builder/   document building, extracted because it is heavy
+app/services/builder/   documents OUT (docx/xlsx/pptx/pdf) and uploads IN,
+                        extracted because it is heavy and because parsing a
+                        stranger's file next to the credentials was the worst
+                        thing the gateway did. On AWS it is a Lambda
 app/services/worker/    analytics consumer: Redis Streams -> partitioned lake
 app/services/limiter/   the extracted limiter the measurements REJECTED,
                         kept so the claim can be re-run rather than believed

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { GatewayConfig } from "../lib/types";
+import { authHeader } from "../lib/auth";
 
 /**
  * The operator surface.
@@ -167,7 +168,18 @@ export function Ops() {
   const [available, setAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {
-    fetch("/debug/config")
+    // WITH the Authorization header, for the same reason download.ts spells
+    // out at length. ops_allowed() resolves the caller's identity from the
+    // token and checks it against OPS_ADMINS; a bare fetch sends no token, so
+    // the identity is empty, the membership check fails, and require_ops
+    // answers 404 -- which this page reports as "this deployment does not
+    // publish its capacity metrics".
+    //
+    // That message was a guess, and it was wrong. The console WAS enabled.
+    // It is also why this went unnoticed: a Protection Proxy returns 404
+    // rather than 403 precisely so a caller cannot tell "forbidden" from
+    // "does not exist", and here the page believed the cover story.
+    fetch("/debug/config", { headers: authHeader() })
       .then(async (r) => {
         setAvailable(r.ok);
         return r.ok ? r.json() : null;
@@ -183,7 +195,7 @@ export function Ops() {
     let alive = true;
     const tick = async () => {
       try {
-        const res = await fetch("/debug/slots");
+        const res = await fetch("/debug/slots", { headers: authHeader() });
         if (!res.ok) throw new Error(String(res.status));
         const data: Snapshot = await res.json();
         if (!alive) return;

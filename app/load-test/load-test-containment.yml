@@ -11,12 +11,22 @@
 # config below specified 12 over 240. These numbers come from
 # design/13_final-design.md section 8, so the YAML and the design agree.
 #
-# Capacity, from cdk/stack.py DEFAULTS:
+# Capacity, PREDICTED from cdk/stack.py DEFAULTS:
 #   max_num_seqs 8, generation_time_s 9.6  -> mu = 8 / 9.6 = 0.83 req/s
 #   queue_depth_max 30                     -> max_inflight = 8 + 30 = 38
 #
-# 96 arrivals over 240 s = 0.4 req/s, about half of capacity.
-#   utilisation      0.4 / 0.83        = 48%
+# MEASURED on AWS, 2026-12-13: mu is 1.09 req/s, so this test runs at 37% of
+# capacity rather than 48%. It is further inside the containment regime than
+# it was designed to be, which is the safe direction to be wrong in.
+#
+# WHAT ACTUALLY HAPPENED:
+#   200s 96   429s NONE   p99 7,117 ms   vusers.failed 0
+# Zero shedding, confirmed by timestamp rather than by absence: every one of
+# the 37 admission_rejected lines in the gateway log falls between 05:18:27
+# and 05:18:58, and this run started at 05:20:29.
+#
+# 96 arrivals over 240 s = 0.4 req/s, about half of predicted capacity.
+#   utilisation      0.4 / 0.83        = 48%  (measured: 0.4 / 1.09 = 37%)
 #   Little's Law     0.4 x 9.6         = 3.84 of 8 slots busy
 #   gateway inflight                   ~ 4 of 38, about 10%
 #

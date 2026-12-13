@@ -129,6 +129,16 @@ them, not by arguing. They are all still here, so any claim in
 | `durable` | + `localstack` + `provision` + `gateway-durable` | 8030 | artifacts in S3 and DynamoDB instead of Valkey |
 | `bench` | the load generator | — | runs *inside* the Docker network |
 
+> **`hybrid` is the shipped shape, but not the shipped *hosting*.** On AWS the
+> document service is an **AWS Lambda** behind the internal ALB, not a
+> container — decided by measurement on 2026-12-13 and written up in
+> `ARCHITECTURE.md`. Compose keeps running `services/builder/main.py`, the
+> HTTP server, because the gateway talks plain HTTP to `BUILDER_URL`; pointing
+> it at a Lambda image locally would make the gateway speak an invoke envelope
+> on a laptop and not in production, which is backwards for a thing whose
+> purpose is reproducing production. Both front doors import `core.py`, so
+> they return identical bytes.
+
 Each gateway variant is the **same image**, differing only by
 `BUILDER_URL` / `LIMITER_URL` / `ARTIFACT_BUCKET` / `ARTIFACT_TABLE`. That is
 what makes the numbers comparable: nothing differs except the thing under

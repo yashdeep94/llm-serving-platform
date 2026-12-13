@@ -1,0 +1,494 @@
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+[WARNING] aws-cdk-lib.aws_lambda.FunctionOptions#logRetention is deprecated, and will be removed in the next major release.
+  use `logGroup` instead
+Bundling asset LlmServingStack/SpaDeployment/Asset1/Stage...
+
+added 269 packages, and audited 276 packages in 9s
+
+105 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+npm notice
+npm notice New major version of npm available! 10.9.9 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+
+> ui@0.0.0 build
+> tsc -b && vite build
+
+vite v8.4.2 building client environment for production...
+transforming...
+✓ 4234 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                                   0.65 kB │ gzip:   0.38 kB
+dist/assets/newsreader-vietnamese-wght-normal-Czsa-EzN.woff2     11.93 kB
+dist/assets/ibm-plex-mono-latin-400-normal-VQZwGNOI.woff         13.11 kB
+dist/assets/ibm-plex-mono-latin-500-normal-DRBRHyJt.woff         13.12 kB
+dist/assets/ibm-plex-mono-latin-400-normal-B6RhGwqP.woff2        14.64 kB
+dist/assets/ibm-plex-mono-latin-500-normal-DCk7SIos.woff2        14.90 kB
+dist/assets/ibm-plex-sans-latin-400-normal-CYLoc0-x.woff         22.10 kB
+dist/assets/ibm-plex-sans-latin-400-normal-CDDApCn2.woff2        22.58 kB
+dist/assets/ibm-plex-sans-latin-600-normal-Cu4Hd6ag.woff         23.87 kB
+dist/assets/ibm-plex-sans-latin-500-normal-BgVn5rGT.woff         23.91 kB
+dist/assets/ibm-plex-sans-latin-500-normal-6ng42L7E.woff2        24.18 kB
+dist/assets/ibm-plex-sans-latin-600-normal-CuJfVYMP.woff2        24.25 kB
+dist/assets/newsreader-latin-ext-wght-normal-C-3rgBeH.woff2      36.24 kB
+dist/assets/newsreader-latin-wght-normal-CCVVNp6i.woff2          58.08 kB
+dist/assets/index-jMfGZnLF.css                                   40.90 kB │ gzip:   9.03 kB
+dist/assets/pie-XZMESJXO-Clrhnh0z.js                              0.07 kB │ gzip:   0.09 kB
+dist/assets/info-OHQRW6UA-sWMmsn1A.js                             0.07 kB │ gzip:   0.09 kB
+dist/assets/radar-ABXABTNO-PWH1Zvk1.js                            0.07 kB │ gzip:   0.09 kB
+dist/assets/packet-JDAUHWVQ-D5w8iKp8.js                           0.07 kB │ gzip:   0.09 kB
+dist/assets/cynefin-EF2NZ3EQ-CP8m6VZb.js                          0.07 kB │ gzip:   0.09 kB
+dist/assets/treemap-SAJKECNS-De9-okGJ.js                          0.07 kB │ gzip:   0.09 kB
+dist/assets/wardley-7MLQ67FV-BZ3D-nsP.js                          0.07 kB │ gzip:   0.09 kB
+dist/assets/gitGraph-VSP46ZUC-5vPb5gjh.js                         0.07 kB │ gzip:   0.09 kB
+dist/assets/railroad-I3PHUGI6-CAXpuo5G.js                         0.07 kB │ gzip:   0.09 kB
+dist/assets/treeView-D4JQ5SDB-Dk9YsA0n.js                         0.07 kB │ gzip:   0.09 kB
+dist/assets/railroad-peg-JR7BVNR7-zMD1golU.js                     0.07 kB │ gzip:   0.09 kB
+dist/assets/architecture-WOLXFQ4H-DCsMDq3i.js                     0.07 kB │ gzip:   0.09 kB
+dist/assets/railroad-abnf-LNEFI6M7-CMxI-6cR.js                    0.07 kB │ gzip:   0.09 kB
+dist/assets/railroad-ebnf-DWYD2UWJ-BdKeR8y3.js                    0.07 kB │ gzip:   0.09 kB
+dist/assets/eventmodeling-K75KTNOO-BzXYmJol.js                    0.08 kB │ gzip:   0.09 kB
+dist/assets/chunk-2Q5K7J3B-BSi6xYiv.js                            0.19 kB │ gzip:   0.15 kB
+dist/assets/chunk-3BJB4PZV-lpl6BnUa.js                            0.19 kB │ gzip:   0.18 kB
+dist/assets/flowDiagram-JAYNFW54-CzLCIj0c.js                      0.20 kB │ gzip:   0.16 kB
+dist/assets/chunk-JWPE2WC7-D4Ha0iGm.js                            0.22 kB │ gzip:   0.16 kB
+dist/assets/chunk-XXDRQBXY-B6OrU5lP.js                            0.23 kB │ gzip:   0.20 kB
+dist/assets/chunk-5VM5RSS4-D-qkE_eq.js                            0.36 kB │ gzip:   0.26 kB
+dist/assets/swimlanesDiagram-BA3ZWDFA-AzlruHOC.js                 0.43 kB │ gzip:   0.30 kB
+dist/assets/chunk-KTR4FSNJ-teX3fZ1s.js                            0.44 kB │ gzip:   0.31 kB
+dist/assets/chunk-CNRTWJTD-C8Bdz-Z4.js                            0.50 kB │ gzip:   0.35 kB
+dist/assets/infoDiagram-ATMJ4U3S-trkm-6Bt.js                      0.54 kB │ gzip:   0.36 kB
+dist/assets/sizeCapture-2Q2CQKSF-EryLo47E.js                      1.35 kB │ gzip:   0.68 kB
+dist/assets/railroadDiagram-JIZHGYPL-Cz-1NrDM.js                  1.56 kB │ gzip:   0.71 kB
+dist/assets/abnfDiagram-XWFEHMT6-Dg09qj5X.js                      1.71 kB │ gzip:   0.84 kB
+dist/assets/chunk-D5HYT7QG-BwzLmcIF.js                            1.86 kB │ gzip:   0.82 kB
+dist/assets/pegDiagram-D4NLKWP3-DzywGq5p.js                       1.91 kB │ gzip:   0.88 kB
+dist/assets/ebnfDiagram-N527522P-2QZpaoJw.js                      1.96 kB │ gzip:   0.83 kB
+dist/assets/diagram-WERXNKYE-D91LdBpT.js                          4.20 kB │ gzip:   1.82 kB
+dist/assets/pieDiagram-36ENHN4W-YVYLyDgn.js                       4.82 kB │ gzip:   2.04 kB
+dist/assets/bpmnIcons-APHXDYXF-C0jbCElo.js                        5.21 kB │ gzip:   1.15 kB
+dist/assets/chunk-3GCGMST5-B_B6Cxj6.js                            5.52 kB │ gzip:   2.53 kB
+dist/assets/diagram-7YQZDPLS-Bh2fVkSj.js                          5.93 kB │ gzip:   2.49 kB
+dist/assets/diagram-RJJCUUZO-DLFKsx_k.js                          7.94 kB │ gzip:   3.55 kB
+dist/assets/cynefinDiagram-NJNITYFG-vfAOqjJu.js                   9.80 kB │ gzip:   3.44 kB
+dist/assets/chunk-EBZ3SEQC-DZyp5cbJ.js                           10.17 kB │ gzip:   4.19 kB
+dist/assets/diagram-YHHI257C-BXDQNgU5.js                         10.78 kB │ gzip:   4.16 kB
+dist/assets/chunk-7U7NFRK5-CX0GV0gk.js                           15.53 kB │ gzip:   4.28 kB
+dist/assets/diagram-YR4HJLHV-O9L5qK6b.js                         15.94 kB │ gzip:   5.56 kB
+dist/assets/ishikawaDiagram-S3EKX5GW-DPojuCR1.js                 17.12 kB │ gzip:   6.43 kB
+dist/assets/kanban-definition-BH5XI6FM-DkfWcsk2.js               19.59 kB │ gzip:   6.94 kB
+dist/assets/mindmap-definition-WVAN44T4-BFbn8H7N.js              22.21 kB │ gzip:   7.46 kB
+dist/assets/journeyDiagram-POQNLL5X-Djo1JFNx.js                  23.05 kB │ gzip:   8.10 kB
+dist/assets/graphlib-7nQ5Ng6P.js                                 23.77 kB │ gzip:   8.19 kB
+dist/assets/wardleyDiagram-F3OXNVQS-C3WRvtR4.js                  25.06 kB │ gzip:   6.47 kB
+dist/assets/gitGraphDiagram-VXDFKS5L-eJYYHvzG.js                 28.89 kB │ gzip:   8.46 kB
+dist/assets/erDiagram-GT5GOJPG-D0MyGBJI.js                       30.11 kB │ gzip:  10.37 kB
+dist/assets/timeline-definition-7Z437IG3-MBVAcofu.js             30.23 kB │ gzip:   9.92 kB
+dist/assets/requirementDiagram-AXW2TVFA-Dv-Mm1xZ.js              30.61 kB │ gzip:   9.60 kB
+dist/assets/quadrantDiagram-ZQUDMS73-De0GrVvu.js                 33.44 kB │ gzip:   9.70 kB
+dist/assets/sankeyDiagram-FBCJTAIF-DaxwQtpV.js                   38.73 kB │ gzip:  14.62 kB
+dist/assets/d3-scale-okpWUcMn.js                                 40.66 kB │ gzip:  14.71 kB
+dist/assets/vennDiagram-SHRQU5PJ-D0Kvsz2h.js                     40.98 kB │ gzip:  15.01 kB
+dist/assets/blockDiagram-BEDRHYPZ-CTinMVzZ.js                    41.06 kB │ gzip:  13.62 kB
+dist/assets/stateDiagram-v2-XZFR63ZJ-If382M1u.js                 41.10 kB │ gzip:  13.72 kB
+dist/assets/xychartDiagram-GDYJKCDI-Bi5smmAb.js                  42.88 kB │ gzip:  11.74 kB
+dist/assets/dagre-KIHZ2IZ3-CqBk6GO6.js                           47.48 kB │ gzip:  16.90 kB
+dist/assets/classDiagram-v2-IZLYA2OM-DR6nqdRR.js                 49.63 kB │ gzip:  16.10 kB
+dist/assets/ganttDiagram-3PRQTZWP-DGhUqbpA.js                    52.79 kB │ gzip:  17.50 kB
+dist/assets/render-VIF2ZAQL-1V74thCw.js                          60.28 kB │ gzip:  24.38 kB
+dist/assets/c4Diagram-M2UUVUY5-D23hfLCH.js                       64.67 kB │ gzip:  18.48 kB
+dist/assets/chunk-VN5WK6U6-BiWEpm6A.js                           65.19 kB │ gzip:  21.28 kB
+dist/assets/diagram-QBROCOUO-DEHvl37w.js                         79.71 kB │ gzip:  24.97 kB
+dist/assets/cose-bilkent-JH36ORCC-ClVfK5qg.js                    81.16 kB │ gzip:  21.50 kB
+dist/assets/sequenceDiagram-3LA2ROMG-BEAqI6ti.js                117.13 kB │ gzip:  31.27 kB
+dist/assets/swimlanes-YQL5WMAO-BXIsZ7i1.js                      122.89 kB │ gzip:  42.23 kB
+dist/assets/grid-E2QIVN74-CmuqC04q.js                           129.92 kB │ gzip:  40.82 kB
+dist/assets/architectureDiagram-CSQXQB3N-Cl4lOccw.js            148.60 kB │ gzip:  40.96 kB
+dist/assets/usecaseDiagram-RDK6N6HP-BUMt5UzT.js                 187.32 kB │ gzip:  49.00 kB
+dist/assets/katex-BPBIahaX.js                                   258.69 kB │ gzip:  77.62 kB
+dist/assets/cytoscape.esm-nGYc383L.js                           441.62 kB │ gzip: 139.60 kB
+dist/assets/index-CAjPH4Iq.js                                   633.49 kB │ gzip: 195.46 kB
+dist/assets/mermaid-parser.core-v_sEw9AU.js                     644.06 kB │ gzip: 130.56 kB
+dist/assets/mermaid.core-BUhl7Dp4.js                            669.86 kB │ gzip: 165.77 kB
+dist/assets/elk-O5DQBFGD-DqP0IqW-.js                          1,502.01 kB │ gzip: 467.20 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 386ms
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+Including dependency stacks: LlmServingStorageStack
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmp7fsofnvo/lib/program.js:1:63996
+WARNING desiredCapacity has been configured. Be aware this will reset the size of your AutoScalingGroup on every deployment. See https://github.com/aws/aws-cdk/issues/5215 (Construct Annotations)
+   LlmServingStack/InferenceAsg
+   Acknowledge with 'Annotation::@aws-cdk/aws-autoscaling:desiredCapacitySet'
+
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmp7fsofnvo/lib/program.js:1:63996
+WARNING Enable the 'circuitBreaker' property to trigger a quicker deployment failure if tasks are failing to start up (without this setting deployments may take up to 3 hours to fail). (Construct Annotations)
+   LlmServingStack/InferenceService
+   Acknowledge with 'Annotation::@aws-cdk/aws-ecs:shouldUseCircuitBreaker'
+
+✨  Synthesis time: 15.87s
+
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-image-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStorageStack
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStack: start: Building SpaDeployment/Asset1
+LlmServingStack: success: Built SpaDeployment/Asset1
+LlmServingStack: start: Building LlmServingStack Template
+LlmServingStack: success: Built LlmServingStack Template
+LlmServingStack: start: Building BuilderFunction/AssetImage
+LlmServingStorageStack: deploying... [1/2]
+
+✅  LlmServingStorageStack (no changes)
+
+✨  Deployment time: 0s
+
+Outputs:
+LlmServingStorageStack.ArtifactBucketName = info7375-artifacts-558378327459-us-east-1
+LlmServingStorageStack.ArtifactTableName = info7375-state-558378327459-us-east-1
+LlmServingStorageStack.DeployHint = cdk deploy --all  (serving stack derives all three names)
+LlmServingStorageStack.ModelBucketName = info7375-models-558378327459-us-east-1
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStorageStack/a66441d0-f69e-11f1-b596-12ffd3ee69df
+LlmServingStack: start: Publishing LlmServingStack Template (558378327459-us-east-1-c48342fe)
+LlmServingStack: start: Publishing SpaDeployment/Asset1 (558378327459-us-east-1-22e11a70)
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.lambda
+#1 transferring dockerfile: 1.99kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for public.ecr.aws/lambda/python:3.12
+#2 DONE 0.4s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 806B done
+#3 DONE 0.0s
+
+#4 [1/8] FROM public.ecr.aws/lambda/python:3.12@sha256:2b94013d5fd6b422dbf33863f5ffe54ce6319fa309d80e47762ec555eb517365
+#4 resolve public.ecr.aws/lambda/python:3.12@sha256:2b94013d5fd6b422dbf33863f5ffe54ce6319fa309d80e47762ec555eb517365 done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 82.77kB done
+#5 DONE 0.0s
+
+#6 [3/8] RUN pip install --no-cache-dir -r /tmp/requirements.txt
+#6 CACHED
+
+#7 [6/8] COPY services/gateway/readers.py /var/task/readers.py
+#7 CACHED
+
+#8 [2/8] COPY services/gateway/requirements.txt /tmp/requirements.txt
+#8 CACHED
+
+#9 [7/8] COPY services/builder/core.py      /var/task/core.py
+#9 CACHED
+
+#10 [4/8] COPY services/gateway/artifacts.py /var/task/artifacts.py
+#10 CACHED
+
+#11 [5/8] COPY services/gateway/tracing.py   /var/task/tracing.py
+#11 CACHED
+
+#12 [8/8] COPY services/builder/lambda_handler.py /var/task/lambda_handler.py
+#12 CACHED
+
+#13 exporting to image
+#13 exporting layers done
+#13 exporting manifest sha256:9633a5e775c8f14e30592c4b0100ca0ea43a88cf4cbc5aefcc03fce6b4ff98d7 done
+#13 exporting config sha256:bcda4d39978cb894da54f8f25e524fb1d07a496ed1d560ae6052076ada5d77f1 done
+#13 naming to docker.io/library/cdkasset-9574c08e3ab638cf4b4c4421607983dba16e2c80790cca5780628734f34b9d17:latest done
+#13 DONE 0.0s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/ll1rmwwrbmflv0uu49ynueeum
+LlmServingStack: success: Built BuilderFunction/AssetImage
+LlmServingStack: start: Publishing BuilderFunction/AssetImage (558378327459-us-east-1-322ea11e)
+LlmServingStack: start: Building GatewayTask/Gateway/AssetImage
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+729e65b123b2: Waiting
+5812d068116d: Waiting
+b98a46e469c2: Waiting
+275900752625: Waiting
+LlmServingStack: success: Published LlmServingStack Template (558378327459-us-east-1-c48342fe)
+275900752625: Waiting
+729e65b123b2: Waiting
+5812d068116d: Waiting
+b98a46e469c2: Waiting
+590286d1caf4: Waiting
+49ec9792d69e: Layer already exists
+f2828562a6f8: Layer already exists
+b54caf2f83dc: Waiting
+6fda6e3d3e53: Waiting
+729e65b123b2: Layer already exists
+dd6e03a1a1f8: Layer already exists
+75ecdb5512f8: Layer already exists
+ae9e7c707c0b: Waiting
+bfe15e1cde6d: Waiting
+5812d068116d: Layer already exists
+b98a46e469c2: Layer already exists
+275900752625: Layer already exists
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 2.38kB done
+#1 WARN: FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 26)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/node:22-alpine
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 806B done
+#4 DONE 0.0s
+
+#5 [stage-1 1/6] FROM docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+#5 resolve docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30 done
+#5 DONE 0.0s
+
+#6 [ui 1/6] FROM docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+#6 resolve docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 837.22kB 0.0s done
+#7 DONE 0.0s
+
+#8 [ui 3/6] COPY ui/package.json ui/package-lock.json ./
+#8 CACHED
+
+#9 [ui 2/6] WORKDIR /ui
+#9 CACHED
+
+#10 [ui 4/6] RUN npm ci
+#10 CACHED
+
+#11 [ui 5/6] COPY ui/ ./
+#11 DONE 0.0s
+
+#12 [ui 6/6] RUN npm run build
+#12 0.130 
+#12 0.130 > ui@0.0.0 build
+#12 0.130 > tsc -b && vite build
+#12 0.130 
+590286d1caf4: Layer already exists
+b54caf2f83dc: Layer already exists
+6fda6e3d3e53: Layer already exists
+ae9e7c707c0b: Layer already exists
+bfe15e1cde6d: Layer already exists
+LlmServingStack: success: Published SpaDeployment/Asset1 (558378327459-us-east-1-22e11a70)
+9574c08e3ab638cf4b4c4421607983dba16e2c80790cca5780628734f34b9d17: digest: sha256:9633a5e775c8f14e30592c4b0100ca0ea43a88cf4cbc5aefcc03fce6b4ff98d7 size: 2763
+LlmServingStack: success: Published BuilderFunction/AssetImage (558378327459-us-east-1-322ea11e)
+#12 0.527 vite v8.4.2 building client environment for production...
+#12 0.533 transforming...
+#12 0.737 ✓ 4234 modules transformed.
+#12 0.796 rendering chunks...
+#12 0.939 computing gzip size...
+#12 0.955 dist/index.html                                                   0.65 kB │ gzip:   0.38 kB
+#12 0.955 dist/assets/newsreader-vietnamese-wght-normal-Czsa-EzN.woff2     11.93 kB
+#12 0.955 dist/assets/ibm-plex-mono-latin-400-normal-VQZwGNOI.woff         13.11 kB
+#12 0.955 dist/assets/ibm-plex-mono-latin-500-normal-DRBRHyJt.woff         13.12 kB
+#12 0.955 dist/assets/ibm-plex-mono-latin-400-normal-B6RhGwqP.woff2        14.64 kB
+#12 0.955 dist/assets/ibm-plex-mono-latin-500-normal-DCk7SIos.woff2        14.90 kB
+#12 0.955 dist/assets/ibm-plex-sans-latin-400-normal-CYLoc0-x.woff         22.10 kB
+#12 0.955 dist/assets/ibm-plex-sans-latin-400-normal-CDDApCn2.woff2        22.58 kB
+#12 0.955 dist/assets/ibm-plex-sans-latin-600-normal-Cu4Hd6ag.woff         23.87 kB
+#12 0.955 dist/assets/ibm-plex-sans-latin-500-normal-BgVn5rGT.woff         23.91 kB
+#12 0.955 dist/assets/ibm-plex-sans-latin-500-normal-6ng42L7E.woff2        24.18 kB
+#12 0.955 dist/assets/ibm-plex-sans-latin-600-normal-CuJfVYMP.woff2        24.25 kB
+#12 0.955 dist/assets/newsreader-latin-ext-wght-normal-C-3rgBeH.woff2      36.24 kB
+#12 0.955 dist/assets/newsreader-latin-wght-normal-CCVVNp6i.woff2          58.08 kB
+#12 0.955 dist/assets/index-jMfGZnLF.css                                   40.90 kB │ gzip:   9.03 kB
+#12 0.955 dist/assets/pie-XZMESJXO-Clrhnh0z.js                              0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/info-OHQRW6UA-sWMmsn1A.js                             0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/radar-ABXABTNO-PWH1Zvk1.js                            0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/packet-JDAUHWVQ-D5w8iKp8.js                           0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/cynefin-EF2NZ3EQ-CP8m6VZb.js                          0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/treemap-SAJKECNS-De9-okGJ.js                          0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/wardley-7MLQ67FV-BZ3D-nsP.js                          0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/gitGraph-VSP46ZUC-5vPb5gjh.js                         0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/railroad-I3PHUGI6-CAXpuo5G.js                         0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/treeView-D4JQ5SDB-Dk9YsA0n.js                         0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/railroad-peg-JR7BVNR7-zMD1golU.js                     0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/architecture-WOLXFQ4H-DCsMDq3i.js                     0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/railroad-abnf-LNEFI6M7-CMxI-6cR.js                    0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/railroad-ebnf-DWYD2UWJ-BdKeR8y3.js                    0.07 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/eventmodeling-K75KTNOO-BzXYmJol.js                    0.08 kB │ gzip:   0.09 kB
+#12 0.955 dist/assets/chunk-2Q5K7J3B-BSi6xYiv.js                            0.19 kB │ gzip:   0.15 kB
+#12 0.955 dist/assets/chunk-3BJB4PZV-lpl6BnUa.js                            0.19 kB │ gzip:   0.18 kB
+#12 0.955 dist/assets/flowDiagram-JAYNFW54-CzLCIj0c.js                      0.20 kB │ gzip:   0.16 kB
+#12 0.955 dist/assets/chunk-JWPE2WC7-D4Ha0iGm.js                            0.22 kB │ gzip:   0.16 kB
+#12 0.955 dist/assets/chunk-XXDRQBXY-B6OrU5lP.js                            0.23 kB │ gzip:   0.20 kB
+#12 0.955 dist/assets/chunk-5VM5RSS4-D-qkE_eq.js                            0.36 kB │ gzip:   0.26 kB
+#12 0.955 dist/assets/swimlanesDiagram-BA3ZWDFA-AzlruHOC.js                 0.43 kB │ gzip:   0.30 kB
+#12 0.955 dist/assets/chunk-KTR4FSNJ-teX3fZ1s.js                            0.44 kB │ gzip:   0.31 kB
+#12 0.955 dist/assets/chunk-CNRTWJTD-C8Bdz-Z4.js                            0.50 kB │ gzip:   0.35 kB
+#12 0.955 dist/assets/infoDiagram-ATMJ4U3S-trkm-6Bt.js                      0.54 kB │ gzip:   0.36 kB
+#12 0.955 dist/assets/sizeCapture-2Q2CQKSF-EryLo47E.js                      1.35 kB │ gzip:   0.68 kB
+#12 0.955 dist/assets/railroadDiagram-JIZHGYPL-Cz-1NrDM.js                  1.56 kB │ gzip:   0.71 kB
+#12 0.955 dist/assets/abnfDiagram-XWFEHMT6-Dg09qj5X.js                      1.71 kB │ gzip:   0.84 kB
+#12 0.955 dist/assets/chunk-D5HYT7QG-BwzLmcIF.js                            1.86 kB │ gzip:   0.82 kB
+#12 0.955 dist/assets/pegDiagram-D4NLKWP3-DzywGq5p.js                       1.91 kB │ gzip:   0.88 kB
+#12 0.955 dist/assets/ebnfDiagram-N527522P-2QZpaoJw.js                      1.96 kB │ gzip:   0.83 kB
+#12 0.955 dist/assets/diagram-WERXNKYE-D91LdBpT.js                          4.20 kB │ gzip:   1.82 kB
+#12 0.955 dist/assets/pieDiagram-36ENHN4W-YVYLyDgn.js                       4.82 kB │ gzip:   2.04 kB
+#12 0.955 dist/assets/bpmnIcons-APHXDYXF-C0jbCElo.js                        5.21 kB │ gzip:   1.15 kB
+#12 0.955 dist/assets/chunk-3GCGMST5-B_B6Cxj6.js                            5.52 kB │ gzip:   2.53 kB
+#12 0.955 dist/assets/diagram-7YQZDPLS-Bh2fVkSj.js                          5.93 kB │ gzip:   2.49 kB
+#12 0.955 dist/assets/diagram-RJJCUUZO-DLFKsx_k.js                          7.94 kB │ gzip:   3.55 kB
+#12 0.955 dist/assets/cynefinDiagram-NJNITYFG-vfAOqjJu.js                   9.80 kB │ gzip:   3.44 kB
+#12 0.955 dist/assets/chunk-EBZ3SEQC-DZyp5cbJ.js                           10.17 kB │ gzip:   4.19 kB
+#12 0.955 dist/assets/diagram-YHHI257C-BXDQNgU5.js                         10.78 kB │ gzip:   4.16 kB
+#12 0.955 dist/assets/chunk-7U7NFRK5-CX0GV0gk.js                           15.53 kB │ gzip:   4.28 kB
+#12 0.955 dist/assets/diagram-YR4HJLHV-O9L5qK6b.js                         15.94 kB │ gzip:   5.56 kB
+#12 0.955 dist/assets/ishikawaDiagram-S3EKX5GW-DPojuCR1.js                 17.12 kB │ gzip:   6.43 kB
+#12 0.955 dist/assets/kanban-definition-BH5XI6FM-DkfWcsk2.js               19.59 kB │ gzip:   6.94 kB
+#12 0.955 dist/assets/mindmap-definition-WVAN44T4-BFbn8H7N.js              22.21 kB │ gzip:   7.46 kB
+#12 0.955 dist/assets/journeyDiagram-POQNLL5X-Djo1JFNx.js                  23.05 kB │ gzip:   8.10 kB
+#12 0.955 dist/assets/graphlib-7nQ5Ng6P.js                                 23.77 kB │ gzip:   8.19 kB
+#12 0.955 dist/assets/wardleyDiagram-F3OXNVQS-C3WRvtR4.js                  25.06 kB │ gzip:   6.47 kB
+#12 0.955 dist/assets/gitGraphDiagram-VXDFKS5L-eJYYHvzG.js                 28.89 kB │ gzip:   8.46 kB
+#12 0.955 dist/assets/erDiagram-GT5GOJPG-D0MyGBJI.js                       30.11 kB │ gzip:  10.37 kB
+#12 0.955 dist/assets/timeline-definition-7Z437IG3-MBVAcofu.js             30.23 kB │ gzip:   9.92 kB
+#12 0.955 dist/assets/requirementDiagram-AXW2TVFA-Dv-Mm1xZ.js              30.61 kB │ gzip:   9.60 kB
+#12 0.955 dist/assets/quadrantDiagram-ZQUDMS73-De0GrVvu.js                 33.44 kB │ gzip:   9.70 kB
+#12 0.955 dist/assets/sankeyDiagram-FBCJTAIF-DaxwQtpV.js                   38.73 kB │ gzip:  14.62 kB
+#12 0.955 dist/assets/d3-scale-okpWUcMn.js                                 40.66 kB │ gzip:  14.71 kB
+#12 0.955 dist/assets/vennDiagram-SHRQU5PJ-D0Kvsz2h.js                     40.98 kB │ gzip:  15.01 kB
+#12 0.955 dist/assets/blockDiagram-BEDRHYPZ-CTinMVzZ.js                    41.06 kB │ gzip:  13.62 kB
+#12 0.955 dist/assets/stateDiagram-v2-XZFR63ZJ-If382M1u.js                 41.10 kB │ gzip:  13.72 kB
+#12 0.955 dist/assets/xychartDiagram-GDYJKCDI-Bi5smmAb.js                  42.88 kB │ gzip:  11.74 kB
+#12 0.955 dist/assets/dagre-KIHZ2IZ3-CqBk6GO6.js                           47.48 kB │ gzip:  16.90 kB
+#12 0.955 dist/assets/classDiagram-v2-IZLYA2OM-DR6nqdRR.js                 49.63 kB │ gzip:  16.10 kB
+#12 0.955 dist/assets/ganttDiagram-3PRQTZWP-DGhUqbpA.js                    52.79 kB │ gzip:  17.50 kB
+#12 0.955 dist/assets/render-VIF2ZAQL-1V74thCw.js                          60.28 kB │ gzip:  24.38 kB
+#12 0.955 dist/assets/c4Diagram-M2UUVUY5-D23hfLCH.js                       64.67 kB │ gzip:  18.48 kB
+#12 0.955 dist/assets/chunk-VN5WK6U6-BiWEpm6A.js                           65.19 kB │ gzip:  21.28 kB
+#12 0.955 dist/assets/diagram-QBROCOUO-DEHvl37w.js                         79.71 kB │ gzip:  24.97 kB
+#12 0.955 dist/assets/cose-bilkent-JH36ORCC-ClVfK5qg.js                    81.16 kB │ gzip:  21.50 kB
+#12 0.955 dist/assets/sequenceDiagram-3LA2ROMG-BEAqI6ti.js                117.13 kB │ gzip:  31.27 kB
+#12 0.955 dist/assets/swimlanes-YQL5WMAO-BXIsZ7i1.js                      122.89 kB │ gzip:  42.23 kB
+#12 0.955 dist/assets/grid-E2QIVN74-CmuqC04q.js                           129.92 kB │ gzip:  40.82 kB
+#12 0.955 dist/assets/architectureDiagram-CSQXQB3N-Cl4lOccw.js            148.60 kB │ gzip:  40.96 kB
+#12 0.955 dist/assets/usecaseDiagram-RDK6N6HP-BUMt5UzT.js                 187.32 kB │ gzip:  49.00 kB
+#12 0.955 dist/assets/katex-BPBIahaX.js                                   258.69 kB │ gzip:  77.62 kB
+#12 0.955 dist/assets/cytoscape.esm-nGYc383L.js                           441.62 kB │ gzip: 139.60 kB
+#12 0.955 dist/assets/index-CAjPH4Iq.js                                   633.49 kB │ gzip: 195.46 kB
+#12 0.955 dist/assets/mermaid-parser.core-v_sEw9AU.js                     644.06 kB │ gzip: 130.56 kB
+#12 0.955 dist/assets/mermaid.core-BUhl7Dp4.js                            669.86 kB │ gzip: 165.77 kB
+#12 0.955 dist/assets/elk-O5DQBFGD-DqP0IqW-.js                          1,502.01 kB │ gzip: 467.20 kB
+#12 0.955 
+#12 0.955 [plugin builtin:vite-reporter] 
+#12 0.955 (!) Some chunks are larger than 500 kB after minification. Consider:
+#12 0.955 - Using dynamic import() to code-split the application
+#12 0.955 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+#12 0.955 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+#12 0.956 ✓ built in 428ms
+#12 DONE 1.0s
+
+#13 [stage-1 2/6] WORKDIR /app
+#13 CACHED
+
+#14 [stage-1 3/6] COPY services/gateway/requirements.txt .
+#14 CACHED
+
+#15 [stage-1 4/6] RUN pip install --no-cache-dir -r requirements.txt
+#15 CACHED
+
+#16 [stage-1 5/6] COPY services/gateway/ ./
+#16 CACHED
+
+#17 [stage-1 6/6] COPY --from=ui /ui/dist /app/ui
+#17 DONE 0.0s
+
+#18 exporting to image
+#18 exporting layers 0.1s done
+#18 exporting manifest sha256:05b4357393fbfc5c41d07a4b29aa46c51f4c7ae69dd1f8e05d3210491bd1c184 done
+#18 exporting config sha256:afa0c2abaee4fff70c6a9431910b5e233821665623b740e10802b75eff5c93bc done
+#18 naming to docker.io/library/cdkasset-6ce426eaad41fa95e6cffaa50c0bab017ab3b800706b14918c35eba1c034f8f3:latest done
+#18 DONE 0.1s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 26)
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/hmszg28a78qwqbdqdou93fwhl
+LlmServingStack: success: Built GatewayTask/Gateway/AssetImage
+LlmServingStack: start: Publishing GatewayTask/Gateway/AssetImage (558378327459-us-east-1-a48e152a)
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+6fc242d221a6: Waiting
+3eb771151506: Waiting
+f574edac59d9: Waiting
+acca7542dfc7: Waiting
+785a63ab56f3: Waiting
+a9dac3596d65: Waiting
+acca7542dfc7: Layer already exists
+6fc242d221a6: Layer already exists
+3eb771151506: Layer already exists
+f574edac59d9: Layer already exists
+5197badb058f: Waiting
+07a4154286b7: Waiting
+785a63ab56f3: Layer already exists
+a9dac3596d65: Layer already exists
+edbd78f5e294: Waiting
+5197badb058f: Layer already exists
+07a4154286b7: Layer already exists
+edbd78f5e294: Pushed
+6ce426eaad41fa95e6cffaa50c0bab017ab3b800706b14918c35eba1c034f8f3: digest: sha256:05b4357393fbfc5c41d07a4b29aa46c51f4c7ae69dd1f8e05d3210491bd1c184 size: 2006
+LlmServingStack: success: Published GatewayTask/Gateway/AssetImage (558378327459-us-east-1-a48e152a)
+LlmServingStack
+LlmServingStack: creating CloudFormation changeset...
+LlmServingStack: deploying... [2/2]
+
+✅  LlmServingStack
+
+✨  Deployment time: 186.87s
+
+Outputs:
+LlmServingStack.CacheEndpoint = redis://llc1g75f2ix5kp3u.g2rrfd.ng.0001.use1.cache.amazonaws.com:6379
+LlmServingStack.ClusterName = LlmServingStack-ClusterEB0386A7-w6rluVgg5DW8
+LlmServingStack.DashboardUrl = https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards:name=info7375-llm-serving
+LlmServingStack.EdgeUrl = https://d11ixc27gyv0mz.cloudfront.net
+LlmServingStack.GatewayServiceName = LlmServingStack-GatewayService20F4B805-60qmZwSUu3gx
+LlmServingStack.InferenceServiceName = LlmServingStack-InferenceService1C7A7625-ScoC65rkL9f3
+LlmServingStack.PublicAlbDns = LlmSer-Publi-TY006FGWN8zO-470201111.us-east-1.elb.amazonaws.com
+LlmServingStack.PublicAlbUrl = http://LlmSer-Publi-TY006FGWN8zO-470201111.us-east-1.elb.amazonaws.com
+LlmServingStack.SpaBucketName = llmservingstack-spabucket48e1059f-odxzbtrkfb1e
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStack/608fdf60-f6ae-11f1-bb3f-0affca6c2909
+
+✨  Total time: 225.69s
+
+EXIT=0

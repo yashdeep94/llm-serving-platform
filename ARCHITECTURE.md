@@ -131,23 +131,26 @@ different questions, and the second one is the security question.
 
 ```mermaid
 flowchart TB
-    USER["Browser · Artillery"]
+    USER["Browser"]
+    ART["Artillery<br/><i>hits the ALB directly</i>"]
+    CF["<b>CloudFront</b><br/>SPA from S3 · API to the ALB<br/>the only HTTPS in the system"]
+    BLD["<b>Builder · Lambda</b><br/><b>OUTSIDE the VPC, deliberately</b><br/>an ALB reaches a Lambda target through<br/>the Lambda service API, not through the VPC —<br/>so there is no ENI, and none of the<br/>cold-start cost attaching one used to carry"]
 
     subgraph vpc["VPC · 10.0.0.0/16 · 2 availability zones"]
         direction TB
 
         subgraph pub["PUBLIC subnets ×2 — routed to the internet gateway"]
             direction TB
-            ALB["<b>Public ALB</b><br/>:80 HTTP only ⚠️<br/>the only thing with<br/>an inbound route"]
+            ALB["<b>Public ALB</b><br/>:80 HTTP only ⚠️<br/>the only thing in the VPC<br/>with an inbound route"]
             NAT["NAT gateway ×1<br/>outbound only"]
         end
 
         subgraph priv["PRIVATE subnets ×2 — egress via NAT, no inbound route"]
             direction TB
             GW["<b>Gateway tasks</b> ×2<br/>ECS <b>Fargate</b> · no public IP<br/>autoscales 2–4 on CPU"]
-            IALB["Internal ALB<br/>scheme: internal"]
-            INF["<b>Inference task</b> ×1<br/>ECS on <b>EC2</b> · vLLM<br/>ASG ×1 g6.xlarge · one L4<br/>pinned: min 0 / max 1 / desired 1<br/>no public IP"]
-            CACHE[("<b>ElastiCache Valkey</b><br/>cache.t4g.micro ×1<br/>buckets + admission leases")]
+            IALB["Internal ALB · scheme: internal<br/>:8080 → inference<br/>:8090 → builder (lambda target)"]
+            INF["<b>Inference task</b> ×1<br/>ECS on <b>EC2</b> · vLLM · one L4<br/>ASG ×1, mixed instances:<br/>g6.xlarge → g5.xlarge → g6e.xlarge<br/>pinned: min 0 / max 1 / desired 1<br/>no public IP"]
+            CACHE[("<b>ElastiCache Valkey</b><br/>replication group: primary + 1 replica<br/>Multi-AZ, automatic failover<br/>buckets + admission leases")]
         end
 
         S3EP(["S3 gateway endpoint<br/>a route, not an ENI"])
@@ -156,8 +159,12 @@ flowchart TB
     AWS["S3 · DynamoDB<br/>CloudWatch"]
     NET["The open internet<br/>web search"]
 
-    USER -->|":80"| ALB
+    USER -->|"HTTPS"| CF
+    CF -->|"/v1/* · /debug/* · /health"| ALB
+    ART -->|":80"| ALB
     ALB -->|":8000"| GW
+    GW -->|":8090"| IALB
+    IALB -.->|"invoke"| BLD
     GW -->|":6379"| CACHE
     GW -->|":8080"| IALB
     IALB --> INF
@@ -168,6 +175,8 @@ flowchart TB
     NAT -.-> NET
 
     style ALB fill:#7a2d2d,color:#fff
+    style CF fill:#1e3a5f,color:#fff
+    style BLD fill:#1e3a5f,color:#fff
     style INF fill:#2d4a22,color:#fff
     style pub fill:#fbeeee,color:#1f2328
     style priv fill:#eef2fb,color:#1f2328

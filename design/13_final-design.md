@@ -45,7 +45,9 @@ flowchart TB
         LS[("<b>localStorage</b><br/>multiple chat sessions<br/><i>free — the API is stateless</i>")]
         SPA <--> LS
     end
-    AR["<b>Artillery</b> / curl<br/>stream:false"]
+    AR["<b>Artillery</b> / curl<br/>stream:false<br/><i>hits the ALB directly — see §11.1</i>"]
+    CF["<b>CloudFront</b> d11ixc…cloudfront.net<br/>default → S3 SPA (OAC, cached)<br/>/v1/* · /debug/* · /health → ALB<br/><i>CachingDisabled · AllViewerExceptHost</i><br/><i>origin read timeout 120 s · compression off for SSE</i>"]
+    SB[("<b>S3</b> · SPA bundle<br/>origin access control")]
 
     subgraph VPC["VPC — 2 AZs (forced: ALB needs 2), 1 NAT"]
         direction TB
@@ -55,11 +57,11 @@ flowchart TB
             GW["FastAPI :8000<br/>① token bucket, per user<br/>② admission control, bounded<br/>③ output budget — max_tokens cap<br/>④ safety filter<br/>⑤ EMF metrics<br/>───────────────<br/><b>+ serves the SPA as static files</b><br/><i>fallback path — the SPA now ships via CloudFront (§11.1)</i>"]
         end
 
-        RD[("<b>Redis / Valkey</b><br/>limiter + admission state<br/><i>mandatory once gateway > 1</i>")]
+        RD[("<b>ElastiCache replication group</b><br/>primary + 1 replica · Multi-AZ · auto-failover<br/>limiter + admission state<br/><i>mandatory once gateway > 1</i>")]
         DDB[("<b>DynamoDB</b><br/>accounts · conversations · artifact index<br/>USER# / CHAT# / OWNER# in one table<br/><i>dev verifier deployed; Cognito not provisioned</i>")]
-        IALB["<b>Internal ALB</b> :8080<br/>health-gates traffic until<br/>the model has loaded"]
+        IALB["<b>Internal ALB</b><br/>:8080 → inference, health-gated<br/>until the model has loaded<br/>:8090 → builder (Lambda target)"]
 
-        subgraph INF["<b>Inference tier</b> · ECS on EC2 · g6.xlarge · <b>pinned at 1</b> — no autoscaling, quota-bound"]
+        subgraph INF["<b>Inference tier</b> · ECS on EC2 · g6.xlarge → g5.xlarge → g6e.xlarge · <b>pinned at 1</b> — no autoscaling, quota-bound"]
             direction TB
             MF["<b>ModelFetcher</b> init container<br/>ContainerDependency: SUCCESS"]
             VOL[("task volume /models")]
@@ -68,8 +70,8 @@ flowchart TB
             VOL -->|reads| VL
         end
 
-        subgraph BLD["<b>Builder tier</b> · Fargate · min 1, max 4"]
-            BD["<b>Builder</b> :8000<br/>docx · xlsx · pptx · pdf · csv · svg<br/><i>stateless · CPU-heavy · no Redis</i><br/><b>fails CLOSED and logs it</b>"]
+        subgraph BLD["<b>Document service</b> · <b>AWS Lambda</b> · one invocation per request"]
+            BD["<b>Builder function</b><br/>OUT: docx · xlsx · pptx · pdf · csv · svg<br/>IN: parses uploads — docx · xlsx · pptx · pdf<br/><i>stateless · CPU-heavy · no Redis · no credentials</i><br/>cold 657 ms · warm 11–30 ms<br/><b>build fails OPEN · parse fails CLOSED</b>"]
         end
 
         WK["<b>Analytics worker</b><br/>XREADGROUP consumer group<br/><i>at-least-once · XACK after flush</i>"]
@@ -81,18 +83,22 @@ flowchart TB
     EB["<b>EventBridge / SQS</b><br/>metering · audit · analytics<br/><i>fire and forget</i><br/><b>DESIGNED, NOT BUILT</b><br/>the Valkey stream above is<br/>what actually runs"]
     CW["CloudWatch<br/>EMF · dashboard · alarms<br/>ns INFO7375/LLM"]
 
-    SPA -->|"SSE · abort on Stop"| ALB
+    SPA -->|"SSE · abort on Stop"| CF
+    OPS -->|"/debug/* with Authorization"| CF
+    CF -->|"cache miss"| SB
+    CF -->|"/v1/* · /debug/* · /health"| ALB
     AR --> ALB
     ALB --> GW --> IALB --> VL
-    GW -.->|"static files"| SPA
+    GW -.->|"static files — FALLBACK only,<br/>the image still carries the SPA"| SPA
     GW -.->|"/debug/metrics"| OPS
     GW <--> RD
     GW <--> DDB
     COG["<b>Identity</b> · verify JWT<br/><i>anonymous → IP bucket</i><br/><i>authed → user bucket</i><br/><b>dev verifier deployed</b><br/>CognitoVerifier written, no pool"] -.->|verify JWT| GW
     R53["Route 53<br/>+ <b>ACM</b>"] -.-> ALB
     S3 -.-> VPE -.-> MF
-    GW -->|"POST /build · X-Amzn-Trace-Id forwarded"| BD
-    BD -->|"built bytes"| GW
+    GW -->|"POST /build · /extract<br/>via internal ALB :8090<br/>X-Amzn-Trace-Id forwarded"| IALB
+    IALB --> BD
+    BD -->|"built bytes · extracted text"| GW
     GW -.->|"XADD events:usage"| RD
     RD -.->|"XREADGROUP"| WK
     WK -.->|"hour-partitioned JSONL"| S3
@@ -108,6 +114,8 @@ flowchart TB
     style VPE fill:#1e3a2a,color:#fff
     style SPA fill:#4a2d5f,color:#fff
     style LS fill:#3a2a4a,color:#fff
+    style CF fill:#1e3a5f,color:#fff
+    style SB fill:#1e3a2a,color:#fff
     style OPS fill:#4a3728,color:#fff
     style DDB fill:#4a3728,color:#fff
     style COG fill:#1e3a5f,color:#fff
@@ -304,6 +312,28 @@ killed by the ALB as a **504** — in the **baseline** config, not just Scenario
 
 **Beyond 38 in flight → 429 + `Retry-After`.**
 
+> ### ✅ MEASURED 2026-12-13 — μ is **1.09 req/s**, not the 0.83 this section predicts
+>
+> The table above says *"re-derive after measuring — these are placeholders"*, and that has now
+> happened. **Every `0.83` in sections 5 through 9 is a prediction and is left standing as one**, so
+> the design reasoning stays readable; this box is the correction they should be read against.
+>
+> | | predicted | measured on AWS | effect |
+> |---|---|---|---|
+> | max sustainable rate μ | 0.83 req/s | **1.09 req/s** | 31% more capacity than designed for |
+> | worst queued wait, 38 ÷ μ | 45.8 s | **34.9 s** | 11 s of headroom that was not counted on |
+> | worst total, + 9.6 s generation | 55.4 s | **44.5 s** | still well inside the 120 s timeout |
+>
+> **The conclusions do not move, and that is the point of having predicted first.** The collapse
+> test offers 2.5 req/s, which overruns 1.09 by 2.3× just as it overran 0.83 by 3.0× — λ > μ either
+> way, so the test still collapses and admission control still has to catch it. Containment runs
+> below μ on both numbers. **A prediction that was 24% low and changed no decision is a prediction
+> that was good enough**, and saying so is more honest than quietly rewriting it to match.
+>
+> What the run actually produced is in §11.1: 113 × 200 and 37 × 429 against a theoretical 84 s
+> worst case, with observed p99 of **30,040 ms** — because shedding 37 requests is precisely what
+> stops the queue from reaching the depth the arithmetic feared.
+
 > ### ⚠️ The version of this table that shipped did not hold, and the load test showed it
 >
 > Two mistakes, and they compounded.
@@ -430,6 +460,24 @@ flowchart TD
 
 **Moving to GPU is an argument for *fewer* hops, not more.** On CPU a 25.8 s generation made a 5 ms
 hop invisible; on an L4 it is a measurable share of the number users judge.
+
+### ⚠️ Read the two red boxes narrowly, 2026-12-13 — both were later done anyway
+
+The diagram rejects *"full microservices"* and *"all-serverless"*, and by the end of the project the
+document service was **extracted into its own service** and **put on Lambda**. The rejections above
+were not reversed; they were about something else, and the distinction is the whole argument.
+
+| the box rejects | what was actually built | why both are true |
+|---|---|---|
+| a hop on **every** request | a hop on the **minority** of turns that ask for a file | measured: extracting the builder cost idle chat **0.4 ms**. Extracting the limiter, which runs 5× on *every* request, cost **+131% p50** and was kept in-process |
+| the **request path** on Lambda | the **document service** on Lambda | the gateway is busy continuously and is under 1% of a core — scale-to-zero has nothing to give it. The builder does ~22 ms of work on a minority of turns, so always-on billing was paying 720 hours a month for about 20 seconds of work |
+
+So the rule the project actually followed is not *"microservices good"* or *"serverless good"*:
+
+> **Extract what is heavy and whose failure is loud; keep what is hot and whose failure is silent.
+> Then bill what is idle by the request, and what is busy by the hour.**
+
+Both halves were decided by measurement rather than by taste, and §11.1 has the numbers.
 
 ### ⚠️ Correction, 2026-12-11 — the Lambda rejection was argued wrongly
 
@@ -630,7 +678,8 @@ architecture that made Qwen3.5 brilliant on CPU is what breaks it here.
 ### 🔴 The shipped `load-test.yml` will NOT stress this design
 
 `load-test.yml` ships at **30 arrivals / 60 s = 0.5 req/s**, sized to be ~3× the **CPU** stack's
-0.155 req/s. **Our capacity is ~0.83 req/s** — so the shipped collapse test runs *below* our
+0.155 req/s. **Our capacity is ~0.83 req/s** *(predicted; measured at 1.09 — the gap only widens
+the point)* — so the shipped collapse test runs *below* our
 capacity and **collapses nothing.** The TA would watch a system that never degrades and learn
 nothing about our admission control.
 
@@ -642,8 +691,22 @@ nothing about our admission control.
 | **Containment** (≈50% capacity) | `duration 240`, `arrivalCount 12` → 0.05/s | **`duration 240`, `arrivalCount 96`** | **0.4 req/s** |
 | **Anonymous rate limit** | — | **300 tok/s refill, **10,000** burst** | §11.2a |
 
-⚠️ **Derived from the unmeasured 0.83 req/s.** Re-derive from `measure_throughput.py` on the
-deployment actually presented — the method survives, the numbers will not.
+> ✅ **RESOLVED 2026-12-13.** This used to read *"derived from the unmeasured 0.83 req/s — the
+> method survives, the numbers will not."* μ has since been measured at **1.09 req/s**, and the
+> numbers survived too:
+>
+> | | rate | against measured μ = 1.09 | ran as |
+> |---|---|---|---|
+> | Collapse, `duration 60` / `arrivalCount 150` | 2.5 req/s | **2.3× capacity** — still λ > μ | 113 × 200, **37 × 429**, p99 30,040 ms |
+> | Containment, `duration 240` / `arrivalCount 96` | 0.4 req/s | **37% of capacity** — still λ < μ | 96 × 200, **zero 429**, p99 7,117 ms |
+>
+> Both tests were sized for a μ that was 24% low and both still land where they were meant to,
+> because 3× and 50% are coarse targets by design. The collapse run was verified three ways that
+> agree on the same 37: Artillery's `http.codes.429`, the gateway's `admission_rejected` log lines,
+> and the CloudWatch `Shed` metric. §11.1 has the full output.
+>
+> ⚠️ **The two YAML headers still quote the old 0.83 in their comments.** The rates they set are
+> correct; the arithmetic written above them is not.
 
 ---
 
