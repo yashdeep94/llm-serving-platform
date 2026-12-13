@@ -24,7 +24,7 @@ Supersedes the open questions in `04_decisions.md` §3 and the CPU framing in `r
 | **Inference HA** | ⛔ **single instance by decision** — ASG spans 2 AZs *(free)*, `desired = 1` | 2× g6.xlarge doubles the largest line item to protect a 30-min demo (§11.4) |
 | **Purchase** | **On-Demand, not Spot** | g6e Spot carries a **>20% interruption rate**. |
 | **TLS** | **Route 53 domain + ACM cert.** `:443` all traffic; **`:80` forwards `/v1/*` and redirects only the SPA** | Without it `navigator.clipboard` is **undefined** and peers see **"Not Secure"** during the vote. **A blanket 301 would turn Artillery's POST into a GET → 405** (§11.1, §17) |
-| **Identity** | **Cognito** — *anonymous gets an IP bucket, authenticated gets a user bucket* | 🔴 **Auth on `/v1/chat` would break the TA's Artillery run.** The two-tier bucket is both production-correct and gradeable (§11) |
+| **Identity** | **A verified `sub`** — *anonymous gets an IP bucket, authenticated gets a user bucket*. Cognito was the assumed implementation; **what deployed is the dev verifier** (HS256, accounts in DynamoDB) behind the same `TokenVerifier` interface | 🔴 **Auth on `/v1/chat` would break the TA's Artillery run.** The two-tier bucket is both production-correct and gradeable (§11). The bucketing argument is unchanged by which verifier runs — see the note under §11.5 |
 | **Conversations** | **`localStorage` anonymous · DynamoDB when signed in** | the real product behaviour, and it keeps the anonymous path working (§11) |
 | **Accounts** | **DynamoDB**, `pk = USER#<email>` — *not the cache* | The cache is one node with no replica and no snapshots. An account is the one thing a user expects to outlive the demo (§11) |
 | **UI** | **Vite + React + shadcn/ui**, served by the gateway. **No chat framework** | The SSE contract is **fixed by the professor**; every chat SDK expects its own protocol (§9) |
@@ -88,7 +88,7 @@ flowchart TB
     GW -.->|"/debug/metrics"| OPS
     GW <--> RD
     GW <--> DDB
-    COG["<b>Cognito</b><br/>user pool · JWT<br/><i>anonymous → IP bucket</i><br/><i>authed → user bucket</i>"] -.->|verify JWT| GW
+    COG["<b>Identity</b> · verify JWT<br/><i>anonymous → IP bucket</i><br/><i>authed → user bucket</i><br/><b>dev verifier deployed</b><br/>CognitoVerifier written, no pool"] -.->|verify JWT| GW
     R53["Route 53<br/>+ <b>ACM</b>"] -.-> ALB
     S3 -.-> VPE -.-> MF
     GW -->|"POST /build · X-Amzn-Trace-Id forwarded"| BD
@@ -1001,7 +1001,7 @@ the stream path.**
 | Caller | Identity | Bucket |
 |---|---|---|
 | **Artillery / anonymous** | none | **per-IP** token bucket, lower limit |
-| **Signed-in user** | **Cognito JWT**, verified `sub` claim | **per-user** token bucket, higher limit |
+| **Signed-in user** | **a verified JWT**, verified `sub` claim — Cognito's RS256 or the dev verifier's HS256, same claim either way | **per-user** token bucket, higher limit |
 
 This also makes the professor's **"Spoofable User IDs"** problem real instead of theoretical: the
 class stack's `user_id` is unauthenticated free text, so **anonymous callers are bucketed by IP**
@@ -1083,8 +1083,8 @@ when one client floods you?"* — with a measurement instead of an answer.
 
 ### 11.3 Conversation persistence
 
-`localStorage` (§9) is a demo answer. Production is **DynamoDB**, partition key = Cognito `sub`,
-sort key = conversation id. This is **Week 6's repository pattern**, with the **protection proxy at
+`localStorage` (§9) is a demo answer. Production is **DynamoDB**, partition key = the **verified
+`sub`**, sort key = conversation id. This is **Week 6's repository pattern**, with the **protection proxy at
 the repository boundary** — *it must be impossible to construct an unscoped query.*
 
 **Keep `localStorage` as the offline/anonymous path.** Signed-in users sync; anonymous users still
@@ -1118,14 +1118,44 @@ real users the answer flips — and the autoscaling policy in §4 is already the
 |---|---|---|---|
 | **11.1** | **TLS** — domain, ACM, HTTPS listener | ~1 h | ✅ **yes — do it first, it is cheap and it bites the peer vote** |
 | **11.2** | **Two-tier rate limiting** — per-IP anonymous bucket | ~2 h | ✅ **yes** — this is the production shape and needs no Cognito |
-| 11.2 | Cognito sign-in + JWT verification | ~5 h | ⚠️ only if Tuesday is clear |
-| 11.3 | DynamoDB conversation sync | ~4 h | ⚠️ only with Cognito |
+| 11.2 | ~~Cognito~~ sign-in + JWT verification | ~5 h | ✅ **shipped, without Cognito** — see the resolution below |
+| 11.3 | DynamoDB conversation sync | ~4 h | ✅ **shipped** — it never needed Cognito, only a verified `sub` |
 | 11.4 | Multi-instance HA | — | ❌ **roadmap, by decision** |
 | — | WAF | — | ❌ counts *requests*; our cost is *slot-seconds* |
 
 > **The honest framing:** TLS and IP-bucketing are **production correctness** and ship. Cognito and
 > DynamoDB are **production completeness** and are phased. Naming which is which is itself the
 > production mindset — and it is a better slide than pretending the demo build is the product.
+
+#### ✅ How this actually resolved
+
+The two ⚠️ rows above were written assuming sign-in *meant* Cognito. It does not, and separating
+the two is what let both ship.
+
+What the design actually needs is a **verified `sub`** — an identity the caller cannot forge, as
+opposed to the class stack's unauthenticated free-text `user_id`. Cognito is one way to produce
+one. So `TokenVerifier` is a **Strategy** with two implementations, and `main.py` never learns
+which is in play:
+
+| | `CognitoVerifier` | `DevVerifier` ← **deployed** |
+|---|---|---|
+| algorithm | RS256, keys from the pool's JWKS | HS256, cluster-wide secret claimed with `SETNX` |
+| accounts | the user pool | DynamoDB, `pk = USER#<email>`, PBKDF2-SHA256, per-user salt |
+| gateway can | **verify only** | verify *and mint* |
+| email verification, reset, lockout | ✅ | ❌ |
+| provisioned | ❌ no pool exists | ✅ `AUTH_MODE=dev` |
+
+**What this does not weaken:** every claim in §11.2 survives intact. An anonymous caller is still
+bucketed by IP, a signed-in one still by a `sub` verified from a signature, and the contrast with
+spoofable free text is still the slide. Conversation sync (§11.3) likewise needed a stable verified
+key, never Cognito specifically.
+
+**What it does weaken, stated plainly:** the token is symmetric, so a compromised gateway can mint
+any identity rather than only verify one; there is no email verification, no password reset and no
+lockout; and `CognitoVerifier` is written but has **no test coverage**, because nothing exercises it.
+That is the honest cost of the trade, and it is the right one for a graded demo — a user pool buys
+account-recovery features that a 15-minute demo never uses, while adding a provisioning step that
+can fail on the day.
 
 ---
 
