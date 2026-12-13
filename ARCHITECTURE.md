@@ -25,10 +25,45 @@ request is admitted, not after.
 
 ## Deployment topology
 
-Two pictures rather than one, because the single most useful question about
-this system is **"does a user wait for this?"** — and drawn together, the
-things that answer yes and the things that answer no produced seventeen edges
-across fourteen boxes and were unreadable.
+### The whole system in one frame
+
+```mermaid
+flowchart LR
+    USER["<b>Browser</b><br/>chat UI · ops console"]
+    EDGE["<b>Public load balancer</b>"]
+    GW["<b>Gateway tier</b><br/>admission · limits · safety<br/>also serves the SPA"]
+    STATE[("<b>Valkey</b><br/>limiter and<br/>admission state")]
+    STORE[("<b>Object + table storage</b><br/>artifacts · conversations")]
+    IEDGE["<b>Internal load balancer</b>"]
+    ENGINE["<b>Inference tier</b><br/>vLLM · one GPU"]
+    WEB(["<b>Web search</b><br/>outside the VPC"])
+
+    USER --> EDGE --> GW
+    GW <--> STATE
+    GW <--> STORE
+    GW --> IEDGE --> ENGINE
+    GW -.->|"only when the model asks"| WEB
+
+    style USER fill:#2a2a35,color:#fff
+    style EDGE fill:#7a2d2d,color:#fff
+    style IEDGE fill:#7a2d2d,color:#fff
+    style GW fill:#1e3a4a,color:#fff
+    style ENGINE fill:#2d4a22,color:#fff
+    style STATE fill:#4a3728,color:#fff
+    style STORE fill:#4a3728,color:#fff
+    style WEB fill:#3a3a3a,color:#fff
+```
+
+**Deliberately coarse: tiers and direction, nothing else.** No counts, no
+ports, no instance types — those live in the sections that own them, and a
+second copy of a number is a second place for it to go stale. The detailed
+version, with every component and its configuration, is §2 of
+[design/13_final-design.md](design/13_final-design.md).
+
+Everything below refines this picture. The two that follow split it by the
+single most useful question about the system — **"does a user wait for this?"**
+Drawn together, the things that answer yes and the things that answer no
+produced seventeen edges across fourteen boxes and were unreadable.
 
 ### 1. The request path — everything a user waits for
 
