@@ -1,0 +1,8 @@
+# A real generation through the public ALB with no credentials, the path Artillery uses
+# 2026-12-13T03:34:08Z
+
+$ BASE=http://LlmSer-Publi-BQTAUDyuzGqS-632901223.us-east-1.elb.amazonaws.com; echo "health: $(curl -s -o /dev/null -w %{http_code} $BASE/health)"; echo; curl -s $BASE/v1/chat -H "content-type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"In one sentence, what is Little s Law?\"}],\"stream\":false,\"max_tokens\":80}"
+
+health: 200
+
+{"text":"Little's Law states that the long-term average number of customers in a system is equal to the long-term average arrival rate multiplied by the average time a customer spends in the system.","blocked":false,"output_tokens":37,"thinking_tokens":0,"ttft_ms":53.4,"total_ms":1297.4,"tokens_per_second":29.74}

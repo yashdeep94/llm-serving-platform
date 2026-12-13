@@ -1463,6 +1463,34 @@ async def run():
     finally:
         US.USER_TABLE = US_saved
 
+    # ------------------------------------------------------------------
+    print("\n=== 34. a REDIS_URL that names no host is a broken deploy ===")
+    # This exact string reached production: CloudFormation wrote the gateway
+    # task definition before the ElastiCache endpoint resolved, so REDIS_URL
+    # was "redis://:". aioredis.from_url() opens no socket, so it accepted it,
+    # `backed` reported true, and the stack served for 45 minutes with the
+    # token bucket and admission control failing open on every request. The
+    # collapse test came back 150/150 HTTP 200.
+    for url in ("redis://:", "redis://"):
+        try:
+            limits.Limiter(url, 38, 90.0)
+            check("%r is refused at construction" % url, False)
+        except ValueError:
+            check("%r is refused at construction" % url, True)
+    # Empty still means "no Redis configured", which is a supported local
+    # mode and must not start raising.
+    check("an empty REDIS_URL is still the no-limiter path",
+          limits.Limiter("", 38, 90.0).backed is False)
+    check("a real URL still constructs",
+          limits.Limiter("redis://valkey:6379", 38, 90.0).backed is True)
+    # backed means CONFIGURED; verified means a PING was answered. The two
+    # differing is the signature of an endpoint that never resolved.
+    unreachable = limits.Limiter("redis://127.0.0.1:1", 38, 90.0)
+    check("backed is true before anything is proved", unreachable.backed)
+    check("verify() says otherwise", await unreachable.verify() is False)
+    check("and records why", bool(unreachable.verify_error),
+          unreachable.verify_error)
+
     await gw.aclose()
     await main.client.aclose()
 

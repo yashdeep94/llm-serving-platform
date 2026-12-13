@@ -1,0 +1,7 @@
+# Both ECS services at desired count after the deploy
+# 2026-12-13T03:34:07Z
+
+$ aws ecs describe-services --cluster LlmServingStack-ClusterEB0386A7-ZZEG7T7uC61I --services LlmServingStack-InferenceService1C7A7625-oxHPqrgKHIjI LlmServingStack-GatewayService20F4B805-NMxMg1Sm47Px --query "services[].[serviceName,status,desiredCount,runningCount,pendingCount]" --output text
+
+LlmServingStack-InferenceService1C7A7625-oxHPqrgKHIjI	ACTIVE	1	1	0
+LlmServingStack-GatewayService20F4B805-NMxMg1Sm47Px	ACTIVE	2	2	0

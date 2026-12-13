@@ -1,0 +1,8 @@
+# Account, region and GPU quota before deploying
+# 2026-12-13T03:33:45Z
+
+$ aws sts get-caller-identity --query "[Account,Arn]" --output text; cdk --version; aws service-quotas get-service-quota --service-code ec2 --quota-code L-DB2E81BA --query "Quota.Value" --output text
+
+558378327459	arn:aws:iam::558378327459:root
+2.1148.0 (build 611e948)
+8.0

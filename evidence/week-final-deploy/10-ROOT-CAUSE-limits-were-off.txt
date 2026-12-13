@@ -1,0 +1,38 @@
+# ROOT CAUSE: admission control and rate limiting were OFF on the deployed stack
+# 2026-12-13T03:40Z
+
+The collapse test returned 150/150 HTTP 200 and zero 429s. Why:
+
+$ aws ecs describe-task-definition ... --query "...environment[?name==`REDIS_URL`]"
+  [{"name": "REDIS_URL", "value": "redis://:"}]
+
+$ aws cloudformation describe-stacks --stack-name LlmServingStack  (CacheEndpoint output)
+  redis://llm-ca-knaw274abrib.g2rrfd.0001.use1.cache.amazonaws.com:6379
+
+Both come from the SAME expression in stack.py:981. The synthesised template
+is byte-identical for the two:
+  {"Fn::Join": ["", ["redis://", {"Fn::GetAtt": ["Cache","RedisEndpoint.Address"]},
+                     ":",        {"Fn::GetAtt": ["Cache","RedisEndpoint.Port"]}]]}
+
+CloudFormation resolved the Output (evaluated at the end of the deploy) and left
+the task definition environment EMPTY (evaluated when the task def was created).
+
+$ aws ecs execute-command ... --container Gateway   (inside the running task)
+  REDIS_URL = redis://:
+  timeout 0.25s -> FAILED after 7 ms: network:ConnectionError
+  timeout 2.00s -> FAILED after 1 ms: network:ConnectionError
+
+Consequence, from the gateway log group:
+  {"event":"limiter_degraded","op":"charge","note":"failing open; limits are OFF"}
+  highest degraded_ops: charge 246, redis 384   -- every operation, not a sample
+  admission_rejected events: 0
+  InFlight metric: -1.0 constantly (the sentinel acquire() returns when it fails open)
+
+The security group was NOT the problem:
+  CacheSg sg-0935e1dca5fae11fb  ingress 6379 <- sg-0aacc9ebe55d20fa7 (GatewaySg)
+
+SECOND DEFECT, independent of the first. The startup line said:
+  {"event":"startup", ..., "redis_backed": true, "admission": true, "max_inflight": 38}
+limits.py:343  backed = self.redis is not None
+aioredis.from_url() performs no I/O, so a malformed URL still yields an object.
+The gateway ran 45 minutes with every limit off and reported itself healthy.

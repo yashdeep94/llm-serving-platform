@@ -978,6 +978,18 @@ class LlmServingStack(Stack):
         )
         # No explicit dependency needed: cache_subnet_group_name above is a
         # Ref, and CloudFormation orders on references.
+        # Fn::GetAtt on the cache endpoint. This SHOULD imply a dependency,
+        # and for the CfnOutput below it behaved: that resolved to the real
+        # address. The gateway task definition, built from the very same
+        # string and emitting a byte-identical Fn::Join, got "redis://:".
+        #
+        # CloudFormation evaluates an Output at the end of the stack
+        # operation and a resource property when that resource is created, so
+        # the attribute was still empty at task-definition time. The explicit
+        # dependency below is the belt; limits.py refusing to start on a
+        # host-less URL is the braces, and the braces are what actually
+        # protects you, because this is an AWS-side ordering behaviour rather
+        # than something the template can promise.
         redis_url = "redis://{}:{}".format(
             cache.attr_redis_endpoint_address, cache.attr_redis_endpoint_port)
 
@@ -1070,6 +1082,11 @@ class LlmServingStack(Stack):
                 resources=["arn:aws:dynamodb:{}:{}:table/{}".format(
                     self.region, self.account, user_table_name)],
             ))
+
+        # See the redis_url note above: the implicit GetAtt dependency was not
+        # enough to stop the task definition being written before the cache
+        # had an endpoint.
+        gw_task.node.add_dependency(cache)
 
         gw_sg = ec2.SecurityGroup(
             self, "GatewaySg", vpc=vpc, description="Gateway tasks", allow_all_outbound=True

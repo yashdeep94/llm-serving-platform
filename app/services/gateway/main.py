@@ -804,8 +804,25 @@ async def lifespan(app: FastAPI):
         log(event="auth_init_failed", mode=AUTH_MODE, error=str(exc))
         raise
 
-    # Same posture as auth_init_failed above: refuse to start rather than
-    # serve a system that will refuse a class of legal requests forever.
+    # Same posture as auth_init_failed above, and for a failure that already
+    # happened: the deployed gateway ran for 45 minutes with REDIS_URL set to
+    # "redis://:" -- an endpoint CloudFormation had not resolved yet when it
+    # wrote the task definition. Every charge and every admission acquire
+    # threw, the limiter failed open on each one as designed, and the startup
+    # line still said redis_backed: true, because that only ever meant "a URL
+    # exists". The collapse test then returned 150/150 HTTP 200.
+    #
+    # Fail-open mid-flight is a deliberate availability trade. STARTING with
+    # a Redis that was never reachable is a broken deploy, so it is now one.
+    # ECS circuit_breaker rolls such a deploy back on its own.
+    if limiter.backed and not await limiter.verify():
+        log(event="limiter_unreachable", error=limiter.verify_error,
+            note="refusing to start; limits would be silently off")
+        raise RuntimeError(
+            "REDIS_URL is configured but the server did not answer PING: {}. "
+            "Refusing to start rather than serve with the token bucket and "
+            "admission control disabled.".format(limiter.verify_error))
+
     try:
         limits.check_burst_floor(MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS,
                                  tools.MAX_CONTEXT_TOKENS)
@@ -3032,6 +3049,11 @@ async def debug_config(request: Request):
         "agent_prompt_reserve_tokens": AGENT_PROMPT_RESERVE,
         "prompts_split": AGENT_PROMPT != CHAT_PROMPT,
         "redis_backed": limiter.backed,
+        # ADDED. redis_backed alone said true against "redis://:" and nothing
+        # contradicted it. backed means CONFIGURED; this means a PING was
+        # answered at startup. The two differing is the signature of an
+        # endpoint that did not resolve.
+        "redis_verified": limiter.verified,
         "redis_degraded": limiter.degraded,
         # ADDED. `redis_degraded` alone is a latch -- it says the limiter is
         # unhappy NOW but not for how long, how many requests went through

@@ -1,0 +1,39 @@
+# Little's Law on the real L4: the number both Artillery files are calibrated from
+# 2026-12-13T03:34:14Z
+
+$ .venv/bin/python scripts/measure_throughput.py --url http://LlmSer-Publi-BQTAUDyuzGqS-632901223.us-east-1.elb.amazonaws.com --slots 8
+
+Target: http://LlmSer-Publi-BQTAUDyuzGqS-632901223.us-east-1.elb.amazonaws.com  slots: 8  max_tokens: 200
+
+Warming up (first request may include model page-in)...
+Phase 1 - one request at a time:
+  requests ok / failed      : 3 / 0
+  output tokens (median)    : 200
+  TTFT ms (median)          : 46
+  tokens/s per request (med): 29.2
+  seconds per request (med) : 7.0
+
+Phase 2 - 8 requests at once (all slots busy):
+  requests ok / failed      : 8 / 0
+  output tokens (median)    : 200
+  TTFT ms (median)          : 138
+  tokens/s per request (med): 28.1
+  seconds per request (med) : 7.3
+
+Aggregate tokens/s at full load : 217.6
+Single-slot tokens/s            : 29.2
+Scaling efficiency              : 93% of perfect (8 slots x single)
+
+Little's Law with YOUR numbers (seconds per request at full load = 7.3s):
+  max sustainable arrival rate with 8 slots: 1.09 requests/s
+      arrivals/s    slots needed
+            0.10             0.7
+            0.25             1.8
+            0.50             3.7
+            1.00             7.3
+            2.00            14.7
+            5.00            36.7
+
+Caveat: 'slots needed' assumes each slot keeps the full-load speed.
+Adding slots on the same vCPUs makes every request slower, so the
+real number is higher. Re-run with a different inference_slots to see.

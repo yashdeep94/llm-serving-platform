@@ -1,0 +1,9 @@
+# The CDK bootstrap ECR repository was missing; CloudFormation reported it present
+# 2026-12-13T03:33:46Z
+
+$ aws cloudformation describe-stack-resources --stack-name CDKToolkit --query "StackResources[?LogicalResourceId==\`ContainerAssetsRepository\`].[LogicalResourceId,ResourceStatus,PhysicalResourceId]" --output text; echo; echo "ECR repositories actually in the account:"; aws ecr describe-repositories --query "repositories[].repositoryName" --output text
+
+ContainerAssetsRepository	UPDATE_COMPLETE	cdk-hnb659fds-container-assets-558378327459-us-east-1
+
+ECR repositories actually in the account:
+cdk-hnb659fds-container-assets-558378327459-us-east-1

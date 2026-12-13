@@ -1,0 +1,9 @@
+# The fetcher found an empty S3 prefix and seeded it from HuggingFace, then uploaded to S3
+# 2026-12-13T03:34:04Z
+
+$ aws logs filter-log-events --log-group-name LlmServingStack-InferenceLogs30FD86FE-GFZxIeO4Zcsq --log-stream-name-prefix fetcher --query "events[].message" --output text | tr "	" "
+" | grep -v "Fetching 12 files"
+
+{"event": "seed_start", "repo": "Qwen/Qwen3-14B-AWQ", "bucket": "info7375-models-558378327459-us-east-1", "prefix": "models/Qwen3-14B-AWQ/", "reason": "the S3 prefix is empty", "component": "model_fetcher"}
+{"event": "seed_downloaded", "repo": "Qwen/Qwen3-14B-AWQ", "files": 11, "shards": 2, "seconds": 59.6, "component": "model_fetcher"}
+{"event": "seed_complete", "bucket": "info7375-models-558378327459-us-east-1", "prefix": "models/Qwen3-14B-AWQ/", "files": 11, "bytes": 9992683140, "upload_seconds": 11.4, "note": "later cold starts read S3 over the gateway endpoint, not the NAT", "component": "model_fetcher"}

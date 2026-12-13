@@ -50,7 +50,9 @@ import json
 import os
 import secrets
 import time
+import asyncio
 import uuid
+from urllib.parse import urlparse
 from typing import Optional, Tuple
 
 try:
@@ -330,7 +332,27 @@ class Limiter:
         self.expired_leases = 0
         self.last_degraded_at = 0.0
         self._last_degrade_log = 0.0
+        self.verified = False
+        self.verify_error = ""
         if redis_url and aioredis is not None:
+            # SHAPE FIRST, before any I/O. A CloudFormation Fn::GetAtt that
+            # resolved to nothing produces "redis://:" -- a URL with no host
+            # that from_url() accepts without complaint, because it performs
+            # no I/O. That exact string reached production: every limit was
+            # off for 45 minutes while startup logged redis_backed: true.
+            #
+            # This cannot be caught by a connection test alone, because it is
+            # a CONFIGURATION fault, not a network one, and it deserves to be
+            # named as such rather than reported as "Redis is down".
+            host = urlparse(redis_url).hostname
+            if not host:
+                raise ValueError(
+                    "REDIS_URL is set but names no host: {!r}. On AWS this "
+                    "means the ElastiCache endpoint was not resolved when the "
+                    "task definition was written. Refusing to start, because "
+                    "the alternative is serving with the token bucket and "
+                    "admission control silently disabled."
+                    .format(redis_url))
             self.redis = aioredis.from_url(
                 redis_url, decode_responses=True,
                 socket_timeout=0.25, socket_connect_timeout=0.25,
@@ -341,7 +363,40 @@ class Limiter:
 
     @property
     def backed(self) -> bool:
+        """CONFIGURED, which is not the same as REACHABLE. See verify().
+
+        This used to be the only signal, and it is the weaker half: aioredis
+        .from_url() opens no socket, so this is true the instant a URL exists.
+        Startup reported redis_backed: true against an unreachable endpoint
+        and nothing contradicted it until the load test came back 150/150.
+        """
         return self.redis is not None
+
+    async def verify(self) -> bool:
+        """PING, once, at startup. The half that from_url cannot tell you.
+
+        Separate from the fail-open policy on purpose, and the distinction
+        is the point: failing open when Redis dies MID-FLIGHT is a deliberate
+        availability trade. STARTING UP against a Redis that was never
+        reachable is a broken deploy, and quietly serving without limits is
+        not a trade anyone chose.
+        """
+        if self.redis is None:
+            return False
+        try:
+            # Deliberately not the 0.25 s operating timeout. That number is
+            # tuned for a hot connection on the request path; a first connect
+            # has DNS and a TCP handshake in front of it, and failing this
+            # check for being 300 ms slow would be a false alarm that costs a
+            # deploy.
+            await asyncio.wait_for(self.redis.ping(), timeout=5.0)
+            self.verified = True
+            self.verify_error = ""
+            return True
+        except Exception as exc:
+            self.verified = False
+            self.verify_error = repr(exc)
+            return False
 
     # -- token bucket ------------------------------------------------------
     def _degrade(self, op: str) -> None:

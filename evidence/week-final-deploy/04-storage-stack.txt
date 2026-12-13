@@ -1,0 +1,13 @@
+# Storage stack outputs: all three names derived from account+region, nothing pasted
+# 2026-12-13T03:33:48Z
+
+$ aws cloudformation describe-stacks --stack-name LlmServingStorageStack --query "Stacks[0].[StackStatus]" --output text; aws cloudformation describe-stacks --stack-name LlmServingStorageStack --query "Stacks[0].Outputs[].[OutputKey,OutputValue]" --output text; echo; echo "Model bucket lifecycle (must have NO expiration, or the weights would be deleted):"; aws s3api get-bucket-lifecycle-configuration --bucket info7375-models-558378327459-us-east-1 --query "Rules[].[ID,Status,Expiration.Days]" --output text
+
+CREATE_COMPLETE
+ModelBucketName	info7375-models-558378327459-us-east-1
+ArtifactBucketName	info7375-artifacts-558378327459-us-east-1
+DeployHint	cdk deploy --all  (serving stack derives all three names)
+ArtifactTableName	info7375-state-558378327459-us-east-1
+
+Model bucket lifecycle (must have NO expiration, or the weights would be deleted):
+abort-incomplete	Enabled	None
