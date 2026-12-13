@@ -807,10 +807,23 @@ class LlmServingStack(Stack):
             "Cache",
             engine=ctx("cache_engine"),
             cache_node_type=ctx("cache_node_type"),
-            # SPEC: one node, no replica, no automatic failover. Everything
-            # kept here is derivable or short lived -- rate-limit windows,
-            # in-flight counts, a dev secret. Losing the node costs a reset,
-            # not data. A replication group would roughly double the bill to
+            # SPEC: one node, no replica, no automatic failover. Most of
+            # what is kept here is derivable or short lived -- rate-limit
+            # windows, in-flight counts, a dev secret.
+            #
+            # CORRECTED 2026-12-12, because auth_mode now defaults to "dev":
+            # this node ALSO holds the user accounts, at user:<email> --
+            # sub, email, display name, a PBKDF2-SHA256 hash with a per-user
+            # salt, and created_at. That is neither derivable nor transient,
+            # so "losing the node costs a reset, not data" is no longer true:
+            # it costs the accounts, and everyone signs up again.
+            #
+            # Deliberately left at one unencrypted node anyway. No snapshots,
+            # no at-rest or in-transit encryption, destroyed with the stack --
+            # which for a short-lived demo is the privacy-preserving choice,
+            # since nothing outlives `cdk destroy`. It would be the WRONG
+            # choice for anything that had to keep an account tomorrow. See
+            # auth_mode in DEFAULTS for the path that fixes this properly. A replication group would roughly double the bill to
             # protect state whose whole purpose is to be transient. The one
             # thing that would change this is artifact_bucket being left
             # empty, because then the artifact BYTES live here too; that is
