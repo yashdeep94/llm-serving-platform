@@ -252,10 +252,27 @@ DEFAULTS = {
                                       # had the ALB address. Occupancy and
                                       # shed counts are operator data.
                                       #
-                                      # "dev" is the Valkey-backed verifier:
+                                      # "dev" is the local-password verifier:
                                       # real sign-up, real tokens, real
-                                      # OPS_ADMINS gating. It needs REDIS_URL,
-                                      # which this stack sets.
+                                      # OPS_ADMINS gating.
+                                      #
+                                      # CORRECTED: this used to call it "the
+                                      # Valkey-backed verifier", which was
+                                      # true when it was written and is not
+                                      # now. ACCOUNTS LIVE IN DYNAMODB --
+                                      # user_store.py reads USER_TABLE and
+                                      # falls back to ARTIFACT_TABLE, both of
+                                      # which this stack sets. Valkey is not
+                                      # where accounts are kept.
+                                      #
+                                      # REDIS_URL is still required, for a
+                                      # different thing: auth:dev:secret, the
+                                      # HS256 signing key the gateway tasks
+                                      # claim with SETNX so a token minted by
+                                      # one verifies on the other. Losing it
+                                      # signs everyone out; it does not lose
+                                      # their account. That distinction is
+                                      # the entire point of the move.
                                       #
                                       # "cognito" works in the gateway
                                       # (auth.py CognitoVerifier is complete)
