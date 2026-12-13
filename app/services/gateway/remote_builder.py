@@ -150,6 +150,13 @@ class RemoteBuilder:
                       "data_b64": base64.b64encode(data).decode("ascii")},
                 headers=tracing.headers(),
             )
+            # Status BEFORE body. A load balancer that rejects its target's
+            # response answers in HTML, and parsing that first turns a 502
+            # into a JSON decode error -- which this method reports as "the
+            # service is unreachable". It was reachable. It answered.
+            if resp.status_code not in (200, 400):
+                self._failed()
+                return None
             payload = resp.json()
         except Exception:
             self._failed()

@@ -50,6 +50,7 @@ the model. The import cost is paid once per container, so it is hoisted to
 module scope below rather than hidden inside the handler, where it would be
 invisible to Lambda's own Init Duration metric.
 """
+import http
 import json
 import os
 import sys
@@ -86,14 +87,25 @@ def log(**fields):
     print(json.dumps(fields), flush=True)
 
 
+def _status_line(status: int) -> str:
+    """"200" -> "200 OK". Unknown codes still get a non-empty reason."""
+    try:
+        return "%d %s" % (status, http.HTTPStatus(status).phrase)
+    except ValueError:
+        return "%d Status" % status
+
+
 def _response(status, body, trace_value=None):
     headers = {"content-type": "application/json"}
     if trace_value:
         headers[tracing.TRACE_HEADER] = trace_value
     return {
         "statusCode": status,
-        # ALB wants this; omitting it yields a 502 with an unhelpful message.
-        "statusDescription": "%d" % status,
+        # A full status LINE, not the code. The ALB parses this to build the
+        # response it sends on, and "200" alone fails that parse -- it answers
+        # the caller with its own HTML 502 while the lambda logs a clean
+        # success, so the failure looks like a network problem and is not one.
+        "statusDescription": _status_line(status),
         "headers": headers,
         "body": json.dumps(body),
         "isBase64Encoded": False,
