@@ -132,6 +132,29 @@ DEFAULTS = {
     "served_model_name": "qwen3-14b-awq",  # SPEC: must match what the gateway
                                       # sends as "model", or vLLM 404s the
                                       # request.
+    "model_repo": "Qwen/Qwen3-14B-AWQ",  # SPEC: ADDED. The HuggingFace repo
+                                      # the fetcher seeds from when the S3
+                                      # prefix is EMPTY, so a fresh clone can
+                                      # `cdk deploy` with no manual upload
+                                      # step. Set to "" to disable and restore
+                                      # the old behaviour, where an empty
+                                      # prefix is a hard error.
+                                      #
+                                      # It changes NOTHING when the prefix has
+                                      # objects, which on any bucket that has
+                                      # been used once is always. The one pull
+                                      # it does crosses the NAT rather than the
+                                      # free S3 gateway endpoint -- ~45c, once
+                                      # per bucket -- and then uploads what it
+                                      # fetched, so every later start is back
+                                      # on the free path.
+                                      #
+                                      # MUST name the same model as
+                                      # model_prefix and served_model_name. A
+                                      # disagreement here seeds one model into
+                                      # a prefix named for another, and the
+                                      # mismatch is invisible until the engine
+                                      # answers in the wrong voice.
     "model_label": "Qwen3-14B",       # SPEC: what a PERSON is shown. Separate
                                       # from served_model_name because that one
                                       # is a routing identifier vLLM matches
@@ -704,6 +727,19 @@ class LlmServingStack(Stack):
         # task restarts on the same instance; under Fargate it never could.
         inf_task.add_volume(name="models")
         model_bucket.grant_read(inf_task.task_role)
+        # WRITE, only so the fetcher can seed an empty prefix from HuggingFace
+        # and leave S3 populated for every cold start after it. Without this
+        # the fallback downloads 10 GB over the NAT on EVERY start, because it
+        # could never record the result -- which is worse than not having it.
+        # PutObject ONLY, written out rather than using grant_write, which
+        # also hands over s3:DeleteObject*. Seeding adds objects; nothing in
+        # this container ever removes one, and the weights are the single
+        # artifact in this system that takes ~10 GB and an hour to replace.
+        if ctx("model_repo"):
+            inf_task.task_role.add_to_policy(iam.PolicyStatement(
+                actions=["s3:PutObject", "s3:AbortMultipartUpload"],
+                resources=[model_bucket.arn_for_objects(model_prefix + "/*")],
+            ))
 
         inf_logs = log_group("Inference")
 
@@ -722,6 +758,11 @@ class LlmServingStack(Stack):
                 "MODEL_BUCKET": model_bucket_name,
                 "MODEL_PREFIX": model_prefix,
                 "MODEL_DIR": "/models/model",
+                # Empty disables the fallback and restores the old behaviour:
+                # an empty prefix is an error. Set, it is the repo to seed
+                # from. Same model as model_prefix names, which is why both
+                # live in cdk.json rather than one being hardcoded.
+                "MODEL_REPO": ctx("model_repo"),
             },
             logging=ecs.LogDrivers.aws_logs(stream_prefix="fetcher", log_group=inf_logs),
         )

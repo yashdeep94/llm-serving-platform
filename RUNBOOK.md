@@ -87,6 +87,17 @@ different failure — the region is full — which is why the ASG spans two AZs.
 vLLM loads a HuggingFace **directory**, not a single file. The bucket is not
 managed by either stack, so it survives teardown and you upload once.
 
+> **This step is now optional.** If the S3 prefix is empty, the `ModelFetcher`
+> init container seeds it from HuggingFace itself — `model_repo` in
+> `cdk.json`, default `Qwen/Qwen3-14B-AWQ` — and uploads what it pulled, so
+> every cold start after the first is the ordinary S3 path again.
+>
+> **Do it by hand anyway the first time.** The seed pulls ~10 GB over the NAT
+> instead of the free S3 gateway endpoint (~45¢, once) and adds that download
+> to the first task start, inside the window ECS is already waiting on. On a
+> deploy you have not done before, that is a slow path you do not want to be
+> debugging. Set `-c model_repo=""` to turn the fallback off entirely.
+
 ```bash
 export MODEL_BUCKET=info7375-models-<yourname>
 aws s3 mb s3://$MODEL_BUCKET
