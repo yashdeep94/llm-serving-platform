@@ -93,6 +93,29 @@ class BlobStore:
     async def get(self, key: str) -> Optional[bytes]:
         raise NotImplementedError
 
+    def presign_get(self, key: str, expires_s: int = 60) -> Optional[str]:
+        """A time-limited URL another service may read this one object with.
+
+        None means "this store cannot hand out capabilities", which is the
+        honest answer for Valkey and for the null store, and the caller has
+        to have a plan for it rather than assume a URL.
+
+        WHY A URL AND NOT THE BYTES. The document service is a Lambda behind
+        an ALB, and an ALB caps the REQUEST body to a Lambda target at 1 MB.
+        Base64 in JSON inflates by 4/3, so handing over the bytes put the
+        real ceiling at ~786 KB against a documented 8 MB upload limit. A
+        presigned URL is a few hundred bytes whatever the file weighs.
+
+        AND IT IS NOT A CREDENTIAL. This is worth being precise about,
+        because remote_builder.py used to reject exactly this design on the
+        grounds that it "would give the parser an S3 credential, which is
+        precisely what was being taken away from it." That conflates two
+        different things. A credential is standing authority over the
+        bucket. This is a signed capability for ONE key, GET only, expiring
+        in a minute -- strictly less authority than the parser already has
+        when you hand it the bytes themselves."""
+        return None
+
     async def delete(self, key: str) -> None:
         raise NotImplementedError
 
@@ -186,6 +209,18 @@ class S3BlobStore(BlobStore):
                 # metadata to say which artifact it was.
                 return None
         return await asyncio.to_thread(_read)
+
+    def presign_get(self, key: str, expires_s: int = 60) -> Optional[str]:
+        # No network call: this is a local HMAC over the request, so it does
+        # NOT need to_thread the way put/get do.
+        try:
+            return self._client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket, "Key": self._key(key)},
+                ExpiresIn=expires_s,
+            )
+        except Exception:
+            return None
 
     async def delete(self, key: str) -> None:
         def _del():

@@ -160,6 +160,38 @@ def max_specs_from_env():
 MAX_EXTRACT_CHARS = int(os.environ.get("MAX_EXTRACT_CHARS", "14000"))
 
 
+#: Ceiling on a fetched upload, matching the gateway's own MAX_FILE_BYTES.
+#: The gateway already enforces this before presigning, so this is the
+#: service refusing to trust that it did -- the presigned URL names an object
+#: in a bucket the gateway writes, and "the caller already checked" is not a
+#: property this side can verify.
+MAX_FETCH_BYTES = 8 * 1024 * 1024
+
+
+def fetch_bytes(httpxmod, url, max_bytes=MAX_FETCH_BYTES, timeout_s=10.0):
+    """Pull an upload from a presigned URL. Returns (data, error_message).
+
+    STREAMED AND COUNTED, not `resp.content`. Content-Length is a claim made
+    by the server, and while S3 is not the threat here, the shape of the code
+    is: this function exists to read a URL handed to it, and one that reads
+    until the socket closes is a memory exhaustion bug waiting for someone to
+    point it at something else.
+    """
+    try:
+        with httpxmod.stream("GET", url, timeout=timeout_s) as resp:
+            if resp.status_code != 200:
+                return None, "Could not fetch the upload (HTTP %d)" % resp.status_code
+            chunks, total = [], 0
+            for chunk in resp.iter_bytes():
+                total += len(chunk)
+                if total > max_bytes:
+                    return None, "That file is larger than %d MB" % (max_bytes // (1024 * 1024))
+                chunks.append(chunk)
+        return b"".join(chunks), None
+    except Exception as exc:
+        return None, "Could not fetch the upload: {}".format(type(exc).__name__)
+
+
 def extract_payload(readersmod, filename, data, max_context_chars=0):
     """One upload in, its text out. Returns (payload_dict, ms).
 

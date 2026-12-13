@@ -117,7 +117,7 @@ class RemoteBuilder:
             records.append(record)
         return records
 
-    async def extract(self, filename: str, data: bytes):
+    async def extract(self, filename: str, data: bytes, url: str = ""):
         """Text out of an upload, parsed somewhere that holds no credentials.
 
         Returns one of three things, and the caller must tell them apart:
@@ -132,23 +132,38 @@ class RemoteBuilder:
         staring at a failed upload, and only one of them is worth paging
         anybody about.
 
-        WHY THE PAYLOAD IS base64 IN JSON, for an 8 MB upload.
+        HOW THE BYTES TRAVEL, AND WHY THAT CHANGED.
 
-        It is a 33% transfer overhead on a VPC-local hop, and it buys the
-        thing this split exists for: the gateway never has to hand the
-        document service a bucket to fetch from. A presigned-URL handoff
-        would be cheaper on bytes and would give the parser an S3 credential,
-        which is precisely what was being taken away from it.
+        `url` wins when it is given: a presigned GET the service fetches for
+        itself. Otherwise the bytes go inline as base64 in JSON.
+
+        This file used to argue the opposite, and the argument was wrong
+        twice. It said a presigned handoff "would give the parser an S3
+        credential, which is precisely what was being taken away from it."
+        A credential is standing authority over a bucket; a presigned GET is
+        a signed capability for ONE key, expiring in a minute. Handing over
+        the bytes grants the parser strictly MORE than handing over a URL to
+        the same bytes, so the security argument pointed the wrong way.
+
+        And the inline design had a ceiling nobody measured. An ALB caps the
+        request body to a Lambda target at 1 MB -- the same documented limit
+        as the response, which this code already budgets for. Base64 inflates
+        by 4/3, so uploads above ~786 KB were answered 413 by the ALB before
+        the function was ever invoked, against a documented 8 MB limit. The
+        gateway read that as "service unreachable" and failed closed, so a
+        file that was merely too big was reported as an outage.
         """
         if self._blocked():
             self.short_circuited += 1
             return None
         try:
+            payload_out = {"filename": filename}
+            if url:
+                payload_out["url"] = url
+            else:
+                payload_out["data_b64"] = base64.b64encode(data).decode("ascii")
             resp = await self._client.post(
-                "/extract",
-                json={"filename": filename,
-                      "data_b64": base64.b64encode(data).decode("ascii")},
-                headers=tracing.headers(),
+                "/extract", json=payload_out, headers=tracing.headers(),
             )
             # Status BEFORE body. A load balancer that rejects its target's
             # response answers in HTML, and parsing that first turns a 502

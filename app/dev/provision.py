@@ -34,6 +34,11 @@ try:
             {"ID": "expire-artifacts", "Status": "Enabled",
              "Filter": {"Prefix": "artifacts/"},
              "Expiration": {"Days": RETENTION_DAYS}},
+            # Mirrors the CDK rule: uploads staged for the document service
+            # to fetch, backstopping a gateway that died mid-parse.
+            {"ID": "expire-staged-uploads", "Status": "Enabled",
+             "Filter": {"Prefix": "artifacts/uploads/"},
+             "Expiration": {"Days": 1}},
             {"ID": "abort-incomplete", "Status": "Enabled",
              "Filter": {"Prefix": ""},
              "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}},

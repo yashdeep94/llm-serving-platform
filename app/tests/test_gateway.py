@@ -901,6 +901,7 @@ async def run():
     # measured at 6.97 s vs 6.89 s for a healthy request, which is free. A
     # HUNG one costs the full 20 s timeout on EVERY request. The breaker is
     # for the second case.
+    import json as _json
     import remote_builder as RB
     rb = RB.RemoteBuilder("http://nowhere.invalid:9")
     rb.FAILURE_THRESHOLD = 3
@@ -1490,6 +1491,92 @@ async def run():
     check("verify() says otherwise", await unreachable.verify() is False)
     check("and records why", bool(unreachable.verify_error),
           unreachable.verify_error)
+
+    # ------------------------------------------------------------------
+    print("\n=== 35. the upload handoff: bytes that do not fit in a request ===")
+    # An ALB caps the request body to a Lambda target at 1 MB and base64
+    # costs 4/3, so uploads above ~786 KB were answered 413 BY THE ALB and
+    # the gateway reported that as "the service is unreachable". A file that
+    # is merely large is not an outage.
+    import artifact_store as AS
+
+    check("a store that cannot mint capabilities says so, rather than guessing",
+          AS.BlobStore().presign_get("k", 60) is None)
+    check("the valkey store cannot either",
+          AS.ValkeyBlobStore(None, 60).presign_get("k", 60) is None)
+
+    # The client sends ONE of the two, never both: a URL makes the body a few
+    # hundred bytes whatever the file weighs.
+    sent = {}
+
+    class _Cap:
+        status_code = 200
+
+        def json(self):
+            return {"text": "hello", "chars": 5}
+
+    async def _capture(path, json=None, headers=None):
+        sent.clear()
+        sent.update(json or {})
+        return _Cap()
+
+    rb2 = RB.RemoteBuilder("http://nowhere.invalid:9")
+    rb2._client.post = _capture
+
+    await rb2.extract("big.pdf", b"x" * 900000, url="https://signed.example/o")
+    check("given a URL, the bytes do not travel in the request",
+          "data_b64" not in sent and sent.get("url") == "https://signed.example/o")
+    check("and the request body stays tiny regardless of the file",
+          len(_json.dumps(sent)) < 1024, "%d bytes" % len(_json.dumps(sent)))
+
+    await rb2.extract("small.docx", b"abc")
+    check("with no URL it falls back to inline bytes",
+          "url" not in sent and sent.get("data_b64") == "YWJj")
+
+    # The fetch side refuses to read forever, because "the caller already
+    # checked the size" is not something the fetching side can verify.
+    #
+    # Loaded BY PATH: the builder is a separate service and is deliberately
+    # not on the gateway's import path. Reaching for it here is the test
+    # suite crossing a boundary the code does not.
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location(
+        "builder_core",
+        os.path.join(os.path.dirname(__file__), "..", "services", "builder", "core.py"))
+    _bc = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_bc)
+
+    class _FakeStream:
+        def __init__(self, chunks, status=200):
+            self._chunks, self.status_code = chunks, status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def iter_bytes(self):
+            return iter(self._chunks)
+
+    class _FakeHttpx:
+        def __init__(self, chunks, status=200):
+            self._c, self._s = chunks, status
+
+        def stream(self, method, url, timeout=None):
+            return _FakeStream(self._c, self._s)
+
+    data, err = _bc.fetch_bytes(_FakeHttpx([b"ab", b"cd"]), "https://x", max_bytes=100)
+    check("a small object comes back whole", data == b"abcd" and err is None)
+
+    data, err = _bc.fetch_bytes(_FakeHttpx([b"x" * 60, b"x" * 60]), "https://x",
+                                max_bytes=100)
+    check("one that overruns the cap is refused mid-stream, not after",
+          data is None and "larger than" in (err or ""))
+
+    data, err = _bc.fetch_bytes(_FakeHttpx([], status=403), "https://x")
+    check("an expired capability is an error the user can be told about",
+          data is None and "403" in (err or ""))
 
     await gw.aclose()
     await main.client.aclose()

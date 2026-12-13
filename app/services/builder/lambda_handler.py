@@ -68,6 +68,7 @@ _IMPORT_STARTED = time.perf_counter()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import httpx  # noqa: E402
 import artifacts as artifactmod  # noqa: E402
 import core  # noqa: E402
 import readers as readersmod  # noqa: E402
@@ -152,14 +153,37 @@ def handler(event, context):
             body = json.loads(raw)
         except ValueError:
             return _response(400, {"error": "bad_json"}, trace_value)
+        # TWO WAYS IN, and the URL is the one production uses.
+        #
+        # An ALB caps the request body to a Lambda target at 1 MB, and
+        # base64-in-JSON inflates by 4/3 -- so inline bytes put the real
+        # ceiling at ~786 KB against a documented 8 MB upload. A presigned
+        # URL is a few hundred bytes whatever the file weighs.
+        #
+        # Inline is kept because the gateway cannot always presign: with no
+        # S3 blob store (local development, the monolith the experiments
+        # compare against) there is nothing to sign against, and a laptop
+        # should not need LocalStack to parse a .docx.
         import base64 as _b64
-        try:
-            data = _b64.b64decode(body.get("data_b64") or "")
-        except Exception:
-            return _response(400, {"error": "bad_base64"}, trace_value)
+        url = body.get("url")
+        fetch_ms = 0.0
+        if url:
+            t0 = time.perf_counter()
+            data, err = core.fetch_bytes(httpx, url)
+            fetch_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            if err:
+                log(event="extract_fetch_failed", filename=body.get("filename"),
+                    ms=fetch_ms, cold=cold, error=err)
+                return _response(400, {"error": err, "cold": cold}, trace_value)
+        else:
+            try:
+                data = _b64.b64decode(body.get("data_b64") or "")
+            except Exception:
+                return _response(400, {"error": "bad_base64"}, trace_value)
         payload, ms = core.extract_payload(
             readersmod, body.get("filename") or "upload", data)
         log(event="extracted", filename=body.get("filename"), ms=ms,
+            via="url" if url else "inline", fetch_ms=fetch_ms, bytes=len(data),
             cold=cold, chars=payload.get("chars"), error=payload.get("error"))
         payload["cold"] = cold
         # 400 for an unreadable file, so the gateway can pass the sentence

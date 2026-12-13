@@ -135,6 +135,9 @@ async def build(body: BuildRequest):
 class ExtractRequest(BaseModel):
     filename: str = "upload"
     data_b64: str = ""
+    # The production path. See lambda_handler.py for why the bytes stopped
+    # travelling inline; this door accepts both so the two stay identical.
+    url: str = ""
 
 
 @app.post("/extract")
@@ -148,13 +151,26 @@ async def extract(body: ExtractRequest):
     import asyncio
     from fastapi.responses import JSONResponse
 
-    try:
-        data = base64.b64decode(body.data_b64 or "")
-    except Exception:
-        return JSONResponse({"error": "bad_base64"}, status_code=400)
+    fetch_ms = 0.0
+    if body.url:
+        import time as _time
+        import httpx as _httpx
+        t0 = _time.perf_counter()
+        data, err = await asyncio.to_thread(core.fetch_bytes, _httpx, body.url)
+        fetch_ms = round((_time.perf_counter() - t0) * 1000.0, 1)
+        if err:
+            log(event="extract_fetch_failed", filename=body.filename,
+                ms=fetch_ms, error=err)
+            return JSONResponse({"error": err}, status_code=400)
+    else:
+        try:
+            data = base64.b64decode(body.data_b64 or "")
+        except Exception:
+            return JSONResponse({"error": "bad_base64"}, status_code=400)
 
     payload, ms = await asyncio.to_thread(
         core.extract_payload, readersmod, body.filename, data)
     log(event="extracted", filename=body.filename, ms=ms,
+        via="url" if body.url else "inline", fetch_ms=fetch_ms, bytes=len(data),
         chars=payload.get("chars"), error=payload.get("error"))
     return JSONResponse(payload, status_code=400 if "error" in payload else 200)

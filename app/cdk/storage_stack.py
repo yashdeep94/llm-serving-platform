@@ -149,6 +149,23 @@ class ArtifactStorageStack(Stack):
                     prefix="artifacts/",
                     expiration=Duration.days(retention_days),
                 ),
+                # Uploads staged for the document service to fetch. They
+                # live for the length of ONE parse -- the gateway deletes
+                # each one in a finally block, and the presigned URL it
+                # hands out expires in 60 seconds either way.
+                #
+                # So this rule is purely the backstop for a gateway that
+                # died between the PUT and the DELETE. One day rather than
+                # the artifact retention, because nothing should ever read
+                # one of these a second time and a bucket that quietly
+                # accumulates other people's documents is the kind of thing
+                # that is discovered in an audit.
+                s3.LifecycleRule(
+                    id="expire-staged-uploads",
+                    enabled=True,
+                    prefix="artifacts/uploads/",
+                    expiration=Duration.days(1),
+                ),
                 # A multipart upload that never completed is invisible in the
                 # console and billed forever. One day is generous for files
                 # this size.

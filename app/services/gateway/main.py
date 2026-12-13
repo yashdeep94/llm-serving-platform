@@ -1824,6 +1824,12 @@ UPLOAD_SLOTS = asyncio.Semaphore(int(os.environ.get("UPLOAD_SLOTS", "4")))
 # was made for artifacts.
 MAX_FILES_PER_OWNER = int(os.environ.get("MAX_FILES_PER_OWNER", "20"))
 
+#: Largest upload that may travel INSIDE the request to the document service.
+#: An ALB caps the request body to a Lambda target at 1 MB and base64 costs
+#: 4/3, so this leaves room for the JSON around it. Only reached when the
+#: blob store cannot presign -- on AWS the bytes go via a staged object.
+INLINE_EXTRACT_MAX_BYTES = int(os.environ.get("INLINE_EXTRACT_MAX_BYTES", "600000"))
+
 MAX_ARTIFACTS_PER_OWNER = int(os.environ.get("MAX_ARTIFACTS_PER_OWNER", "40"))
 
 
@@ -2507,8 +2513,54 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
         # not a fallback, it is the vulnerability with extra steps.
         #
         # So: no parser, no uploads. 503, and it says so.
-        async with UPLOAD_SLOTS:
-            result = await builder_client.extract(filename, data)
+        #
+        # HOW THE BYTES GET THERE. Preferably not in the request: an ALB caps
+        # the body to a Lambda target at 1 MB, base64 costs 4/3, and that put
+        # the real ceiling at ~786 KB against the 8 MB this endpoint accepts.
+        # Files in between were answered 413 by the ALB, which this code then
+        # reported to the user as "temporarily unavailable" -- untrue in both
+        # words. So when the blob store can mint a capability, the upload is
+        # staged and the service fetches it itself.
+        upload_key = ""
+        handoff_url = ""
+        if blob_store.presign_get("probe", 1) is not None:
+            upload_key = "uploads/{}".format(uuid.uuid4().hex)
+            try:
+                await blob_store.put(upload_key, data)
+                handoff_url = blob_store.presign_get(upload_key, 60) or ""
+            except Exception:
+                # Staging failed. Fall through to inline, which still works
+                # for the common small upload, rather than refusing outright.
+                log(event="upload_stage_failed", filename=filename, size=len(data))
+                upload_key = ""
+        if not handoff_url and len(data) > INLINE_EXTRACT_MAX_BYTES:
+            # No capability to hand out and too big to carry. Say which,
+            # because "try again" is false here and the user needs to know
+            # the file is the problem.
+            log(event="extract_too_large_for_transport",
+                filename=filename, size=len(data))
+            return JSONResponse(
+                {"error": "too_large",
+                 "reason": "That file is {} KB. Without durable storage "
+                           "configured this deployment can only read uploads "
+                           "up to {} KB.".format(
+                               len(data) // 1024,
+                               INLINE_EXTRACT_MAX_BYTES // 1024)},
+                status_code=413)
+        try:
+            async with UPLOAD_SLOTS:
+                result = await builder_client.extract(
+                    filename, data, url=handoff_url)
+        finally:
+            # The staged copy is the service's to read for 60 seconds and
+            # nobody's after that. The lifecycle rule on the uploads/ prefix
+            # is the backstop for when this does not run; this is the part
+            # that keeps the bucket from filling up between sweeps.
+            if upload_key:
+                try:
+                    await blob_store.delete(upload_key)
+                except Exception:
+                    pass
         if result is None:
             log(event="extract_unavailable", filename=filename,
                 size=len(data), note="failing closed; not parsing in-process")
