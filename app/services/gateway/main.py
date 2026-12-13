@@ -2491,13 +2491,53 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
     # parse, so every concurrent stream delivered nothing. python-docx and
     # friends are C extensions that release the GIL, so a thread genuinely
     # helps rather than merely moving the problem.
-    try:
+    filename = file.filename or "upload"
+
+    if builder_client is not None:
+        # THE REMOTE PATH, AND IT FAILS CLOSED.
+        #
+        # This is the opposite of what /build does, and the asymmetry is
+        # deliberate. A builder outage costs the user a file they can retry;
+        # falling back to in-process BUILDING is harmless. Falling back to
+        # in-process PARSING is not: it would put attacker-chosen bytes back
+        # in front of pypdf inside the process holding REDIS_URL, the
+        # artifact bucket and every caller's identity -- and it would do it
+        # exactly when the parser service is unhealthy, which is the state an
+        # attacker would try to cause. A fallback an attacker can trigger is
+        # not a fallback, it is the vulnerability with extra steps.
+        #
+        # So: no parser, no uploads. 503, and it says so.
         async with UPLOAD_SLOTS:
-            text = await asyncio.to_thread(
-                tools.extract_text, file.filename or "upload", data)
-    except tools.ToolError as exc:
-        return JSONResponse({"error": "unreadable", "reason": exc.message},
-                            status_code=exc.status)
+            result = await builder_client.extract(filename, data)
+        if result is None:
+            log(event="extract_unavailable", filename=filename,
+                size=len(data), note="failing closed; not parsing in-process")
+            return JSONResponse(
+                {"error": "unavailable",
+                 "reason": "File reading is temporarily unavailable. The "
+                           "answer still works -- try the upload again in a "
+                           "moment."},
+                status_code=503)
+        kind, value = result
+        if kind == "reject":
+            return JSONResponse({"error": "unreadable", "reason": value},
+                                status_code=400)
+        text = value
+    else:
+        # IN-PROCESS. Local development and the monolith shape the
+        # experiments compare against. Bounded, and off the event loop: a
+        # 51 KB .docx measured a 196 ms /health p50 against 3.6 ms idle --
+        # the loop was blocked for essentially the whole parse, so every
+        # concurrent stream delivered nothing. python-docx and friends are C
+        # extensions that release the GIL, so a thread genuinely helps rather
+        # than merely moving the problem.
+        try:
+            async with UPLOAD_SLOTS:
+                text = await asyncio.to_thread(
+                    tools.extract_text, filename, data)
+        except tools.ToolError as exc:
+            return JSONResponse({"error": "unreadable", "reason": exc.message},
+                                status_code=exc.status)
 
     # STORE WHAT A PROMPT CAN CARRY, NOT WHAT THE FILE CONTAINED.
     #

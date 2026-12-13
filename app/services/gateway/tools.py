@@ -26,6 +26,8 @@ from typing import List, Optional
 
 import httpx
 
+import readers
+
 SEARCH_PROVIDER = os.environ.get("SEARCH_PROVIDER", "duckduckgo")
 SEARCH_API_KEY = os.environ.get("SEARCH_API_KEY", "")
 SEARCH_RESULTS = int(os.environ.get("SEARCH_RESULTS", "5"))
@@ -40,11 +42,9 @@ MAX_CONTEXT_CHARS = MAX_CONTEXT_TOKENS * CHARS_PER_TOKEN
 MAX_FILE_BYTES = int(os.environ.get("MAX_FILE_BYTES", str(8 * 1024 * 1024)))
 FILE_TTL_S = int(os.environ.get("FILE_TTL_S", "3600"))
 
-TEXT_EXTENSIONS = {
-    ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml",
-    ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".go", ".rs", ".rb", ".sh",
-    ".sql", ".html", ".css", ".toml", ".ini", ".cfg", ".log", ".xml",
-}
+# One home, in readers.py, re-exported here so existing callers and tests
+# keep working. Two copies would drift the day someone adds .rst to one.
+TEXT_EXTENSIONS = readers.TEXT_EXTENSIONS
 
 
 class ToolError(Exception):
@@ -218,149 +218,38 @@ def render_sources(results: List[SearchResult], budget: int) -> str:
 # ---------------------------------------------------------------------------
 # Office formats
 # ---------------------------------------------------------------------------
-# CHANGED. These used to be refused, on the reasoning that each needs its own
-# parser for a feature nobody would exercise. That stopped being true the day
-# the gateway started WRITING .docx, .xlsx and .pptx: a product that hands you
-# a deck and then cannot read one back is asking you to retype it. The
-# libraries are already in the image for the writing side, so reading costs
-# nothing new.
+# MOVED to readers.py, and the move is the point.
 #
-# Every reader is bounded. These are zip containers, so a small upload can
-# decompress to an enormous amount of text -- MAX_FILE_BYTES caps what arrives,
-# and these caps bound what it can become. Extraction stops at the context
-# budget either way, because text past it is thrown away regardless.
-MAX_SHEET_ROWS = 2000
-MAX_SLIDES = 200
-MAX_PARAGRAPHS = 5000
-
-
-def _read_docx(data: bytes) -> str:
-    from docx import Document
-
-    doc = Document(io.BytesIO(data))
-    out: List[str] = []
-    for para in doc.paragraphs[:MAX_PARAGRAPHS]:
-        if para.text.strip():
-            out.append(para.text)
-    # Tables are content, not decoration: a runbook's timeouts usually live in
-    # one, and dropping them loses the half of the document that matters.
-    for table in doc.tables:
-        for row in table.rows[:MAX_SHEET_ROWS]:
-            cells = [c.text.strip() for c in row.cells]
-            if any(cells):
-                out.append(" | ".join(cells))
-        if sum(len(x) for x in out) > MAX_CONTEXT_CHARS * 2:
-            break
-    return "\n".join(out)
-
-
-def _read_xlsx(data: bytes) -> str:
-    from openpyxl import load_workbook
-
-    wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    out: List[str] = []
-    try:
-        for sheet in wb.worksheets:
-            out.append("# " + str(sheet.title))
-            for i, row in enumerate(sheet.iter_rows(values_only=True)):
-                if i >= MAX_SHEET_ROWS:
-                    out.append("... sheet truncated")
-                    break
-                cells = ["" if v is None else str(v) for v in row]
-                if any(c.strip() for c in cells):
-                    out.append(",".join(cells))
-            if sum(len(x) for x in out) > MAX_CONTEXT_CHARS * 2:
-                break
-    finally:
-        wb.close()
-    return "\n".join(out)
-
-
-def _read_pptx(data: bytes) -> str:
-    from pptx import Presentation
-
-    prs = Presentation(io.BytesIO(data))
-    out: List[str] = []
-    for n, slide in enumerate(prs.slides, 1):
-        if n > MAX_SLIDES:
-            break
-        # Slide number first: "change slide 4" has to mean something.
-        out.append("## Slide {}".format(n))
-        for shape in slide.shapes:
-            if shape.has_table:
-                for row in shape.table.rows:
-                    out.append(" | ".join(c.text.strip() for c in row.cells))
-            elif shape.has_text_frame and shape.text_frame.text.strip():
-                out.append(shape.text_frame.text)
-        if slide.has_notes_slide:
-            notes = slide.notes_slide.notes_text_frame.text.strip()
-            if notes:
-                out.append("Notes: " + notes)
-        if sum(len(x) for x in out) > MAX_CONTEXT_CHARS * 2:
-            break
-    return "\n".join(out)
-
-
-_OFFICE = {".docx": _read_docx, ".xlsx": _read_xlsx, ".pptx": _read_pptx}
-
-
+# These parsers used to live here, next to web search, and they ran inside the
+# gateway process. They read bytes the USER uploaded -- up to MAX_FILE_BYTES,
+# chosen by whoever sent them -- through pypdf, python-docx, python-pptx and
+# openpyxl. .docx, .xlsx and .pptx are ZIP containers full of XML, so zip
+# bombs and entity expansion apply directly.
+#
+# That is a strictly worse threat than the one the BUILDER was extracted for.
+# artifacts.py assembles documents from model output; this reads documents an
+# attacker composed on purpose. The builder was moved out to keep a parser
+# away from credentials, and this -- the more dangerous half -- was left
+# sitting beside REDIS_URL, the artifact bucket, the user table and every
+# caller's identity.
+#
+# readers.py is now shared with the document service exactly as artifacts.py
+# is, so there is one implementation rather than two. extract_text stays here
+# as a thin translation of ReadError to ToolError, so main.py and the tests
+# see the signature they always saw.
 def extract_text(filename: str, data: bytes) -> str:
-    """Pull text out of an upload.
+    """Pull text out of an upload. See readers.extract_text.
 
-    Text, code, PDF and the three Office formats this gateway can also write.
-    Anything else is refused by name rather than silently decoded into
-    mojibake."""
-    lower = filename.lower()
-    ext = os.path.splitext(lower)[1]
-
-    if ext in _OFFICE:
-        try:
-            text = _OFFICE[ext](data)
-        except Exception as exc:
-            raise ToolError(400, "Could not read that file: {}".format(
-                type(exc).__name__))
-        if not text.strip():
-            raise ToolError(400, "That file has no text in it to read.")
-        return text
-
-    if ext == ".pdf":
-        try:
-            from pypdf import PdfReader
-
-            reader = PdfReader(io.BytesIO(data))
-            pages = []
-            for page in reader.pages:
-                pages.append(page.extract_text() or "")
-                # Stop early: pages past the context budget cannot be used, and
-                # extracting a 400-page PDF to throw it away wastes the slot.
-                if sum(len(p) for p in pages) > MAX_CONTEXT_CHARS * 2:
-                    break
-            text = "\n\n".join(pages)
-        except Exception as exc:
-            raise ToolError(400, "Could not read that PDF: {}".format(
-                type(exc).__name__))
-        if not text.strip():
-            raise ToolError(
-                400,
-                "That PDF has no extractable text. Scanned pages need OCR, "
-                "which this service does not do.",
-            )
-        return text
-
-    if ext in TEXT_EXTENSIONS or not ext:
-        try:
-            return data.decode("utf-8")
-        except UnicodeDecodeError:
-            try:
-                return data.decode("latin-1")
-            except Exception:
-                raise ToolError(400, "That file is not readable as text.")
-
-    raise ToolError(
-        400,
-        "Unsupported file type '{}'. Text, code, Markdown, CSV, JSON, PDF, "
-        "Word, Excel and PowerPoint work.".format(ext or "unknown"),
-    )
+    IN-PROCESS PATH. main.py prefers the remote document service when
+    BUILDER_URL is set; this runs only when it is not -- local development,
+    and the monolith shape the experiments compare against.
+    """
+    try:
+        return readers.extract_text(filename, data, MAX_CONTEXT_CHARS)
+    except readers.ReadError as exc:
+        # The status was always 400 and stays 400: every one of these is the
+        # caller's file being unreadable, not the server failing.
+        raise ToolError(400, exc.message)
 
 
 def truncate(text: str, budget: int) -> tuple:

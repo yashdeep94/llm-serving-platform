@@ -1,0 +1,36 @@
+FILE PARSING MOVED OUT OF THE GATEWAY -- local verification
+date: 2026-12-13T04:56:49Z
+
+WHY: tools.py extract_text ran pypdf, python-docx, python-pptx and openpyxl
+IN THE GATEWAY PROCESS, on user-uploaded bytes up to MAX_FILE_BYTES (8 MB).
+The BUILDER was extracted to keep those same libraries away from
+credentials -- but it handles MODEL output. This half handles
+attacker-chosen input, and it was the half left next to REDIS_URL, the
+artifact bucket, the user table and every caller's identity.
+
+--- 1. builder UP: the parse happens in the other container ---
+POST /v1/files  (36,785 byte .docx)  http=200
+  {"file_id":"98f01597...","name":"up.docx","chars":55,"truncated":false}
+builder log:
+  {"event": "extracted", "filename": "up.docx", "ms": 28.0, "chars": 55,
+   "component": "builder", "trace": "e6d2a044d5e8"}
+
+--- 2. builder DOWN: it fails CLOSED ---
+POST /v1/files  http=503
+  {"error":"unavailable","reason":"File reading is temporarily unavailable..."}
+gateway log:
+  {"event": "extract_unavailable", "size": 36785,
+   "note": "failing closed; not parsing in-process"}
+
+This is the OPPOSITE of /build, which fails open to the in-process path.
+The asymmetry is the security property: a builder outage costs a file the
+user can retry, but falling back to in-process PARSING would put
+attacker-chosen bytes back in front of pypdf inside the process holding
+the credentials -- precisely when the parser service is unhealthy, which
+is the state an attacker would try to cause.
+
+--- 3. the refactor is behaviour-preserving ---
+readers.py extracted from tools.py; tools.extract_text kept as a thin
+ReadError -> ToolError translation, so main.py and the tests are
+unchanged. 264 tests pass, including the two that call extract_text
+directly.

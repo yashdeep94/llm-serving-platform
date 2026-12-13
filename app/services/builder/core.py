@@ -136,3 +136,42 @@ def max_response_bytes_from_env():
 
 def max_specs_from_env():
     return int(os.environ.get("MAX_SPECS_PER_CALL", "8"))
+
+
+# ---------------------------------------------------------------------------
+# The inbound half: text OUT of an upload.
+#
+# This is the same service for the same reason the libraries are the same
+# one. python-docx, pypdf, python-pptx and openpyxl are already installed
+# here for the writing side, and the whole argument for extracting this
+# service was keeping those parsers away from credentials. Reading hostile
+# uploads in the gateway while writing safe documents out here would have the
+# isolation exactly backwards.
+#
+# Note what does NOT come back: a file, a key, or anything the caller has to
+# fetch. Text in, text out. The service still stores nothing and still needs
+# no bucket.
+MAX_EXTRACT_CHARS = int(os.environ.get("MAX_EXTRACT_CHARS", "14000"))
+
+
+def extract_payload(readersmod, filename, data, max_context_chars=0):
+    """One upload in, its text out. Returns (payload_dict, ms).
+
+    Errors are returned as data rather than raised, because the transport on
+    both sides turns them into a 400 with the same sentence, and a parser
+    that raises through two different web frameworks is two behaviours to
+    keep identical.
+    """
+    started = time.perf_counter()
+    budget = max_context_chars or MAX_EXTRACT_CHARS
+    try:
+        text = readersmod.extract_text(filename, data, budget)
+    except readersmod.ReadError as exc:
+        return {"error": exc.message}, round((time.perf_counter() - started) * 1000.0, 1)
+    except Exception as exc:
+        # A parser that fails in a way its own module did not anticipate is
+        # exactly the case this service exists to contain. It must not become
+        # a 500 that looks like the gateway broke.
+        return ({"error": "Could not read that file: {}".format(type(exc).__name__)},
+                round((time.perf_counter() - started) * 1000.0, 1))
+    return {"text": text, "chars": len(text)}, round((time.perf_counter() - started) * 1000.0, 1)

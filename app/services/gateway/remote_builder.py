@@ -117,6 +117,56 @@ class RemoteBuilder:
             records.append(record)
         return records
 
+    async def extract(self, filename: str, data: bytes):
+        """Text out of an upload, parsed somewhere that holds no credentials.
+
+        Returns one of three things, and the caller must tell them apart:
+
+            ("ok",     text)    parsed
+            ("reject", message) the FILE is unreadable -- a 400, the user's
+                                problem, and the sentence is for them
+            None                the SERVICE is unreachable
+
+        The distinction matters more here than it does for build_all. A
+        rejected file and an unavailable parser look identical to a user
+        staring at a failed upload, and only one of them is worth paging
+        anybody about.
+
+        WHY THE PAYLOAD IS base64 IN JSON, for an 8 MB upload.
+
+        It is a 33% transfer overhead on a VPC-local hop, and it buys the
+        thing this split exists for: the gateway never has to hand the
+        document service a bucket to fetch from. A presigned-URL handoff
+        would be cheaper on bytes and would give the parser an S3 credential,
+        which is precisely what was being taken away from it.
+        """
+        if self._blocked():
+            self.short_circuited += 1
+            return None
+        try:
+            resp = await self._client.post(
+                "/extract",
+                json={"filename": filename,
+                      "data_b64": base64.b64encode(data).decode("ascii")},
+                headers=tracing.headers(),
+            )
+            payload = resp.json()
+        except Exception:
+            self._failed()
+            return None
+
+        if resp.status_code == 400 and "error" in payload:
+            # A file this parser cannot read is a SUCCESSFUL call. Counting it
+            # as a failure would trip the breaker on a user uploading three
+            # scanned PDFs and take the service down for everyone else.
+            self._succeeded()
+            return ("reject", payload["error"])
+        if resp.status_code != 200:
+            self._failed()
+            return None
+        self._succeeded()
+        return ("ok", payload.get("text", ""))
+
     # -- breaker -----------------------------------------------------------
     def _blocked(self) -> bool:
         """True while the breaker is open.

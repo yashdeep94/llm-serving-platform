@@ -27,6 +27,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 # Fargate image needs.
 COPY services/gateway/artifacts.py ${LAMBDA_TASK_ROOT}/artifacts.py
 COPY services/gateway/tracing.py   ${LAMBDA_TASK_ROOT}/tracing.py
+COPY services/gateway/readers.py ${LAMBDA_TASK_ROOT}/readers.py
 COPY services/builder/core.py      ${LAMBDA_TASK_ROOT}/core.py
 COPY services/builder/lambda_handler.py ${LAMBDA_TASK_ROOT}/lambda_handler.py
 

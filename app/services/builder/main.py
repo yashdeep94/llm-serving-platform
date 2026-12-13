@@ -54,6 +54,7 @@ sys.path.insert(0, "/app/gateway")
 
 import artifacts as artifactmod  # noqa: E402
 import core  # noqa: E402
+import readers as readersmod  # noqa: E402
 import tracing  # noqa: E402
 
 
@@ -129,3 +130,31 @@ async def build(body: BuildRequest):
         dropped_for_size=dropped,
         names=[r.get("name") for r in payload["records"]])
     return payload
+
+
+class ExtractRequest(BaseModel):
+    filename: str = "upload"
+    data_b64: str = ""
+
+
+@app.post("/extract")
+async def extract(body: ExtractRequest):
+    """Text out of an upload. The inbound half of the same isolation.
+
+    In a thread for the reason /build is: this process serves concurrent
+    callers and a parser is synchronous CPU work in a C extension. An 8 MB
+    PDF on the event loop blocks every other caller on this task.
+    """
+    import asyncio
+    from fastapi.responses import JSONResponse
+
+    try:
+        data = base64.b64decode(body.data_b64 or "")
+    except Exception:
+        return JSONResponse({"error": "bad_base64"}, status_code=400)
+
+    payload, ms = await asyncio.to_thread(
+        core.extract_payload, readersmod, body.filename, data)
+    log(event="extracted", filename=body.filename, ms=ms,
+        chars=payload.get("chars"), error=payload.get("error"))
+    return JSONResponse(payload, status_code=400 if "error" in payload else 200)

@@ -19,6 +19,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY services/gateway/artifacts.py /app/gateway/artifacts.py
 COPY services/gateway/tracing.py  /app/gateway/tracing.py
+COPY services/gateway/readers.py /app/gateway/readers.py
 # core.py carries everything that decides what comes back, so that this
 # service and the Lambda in Dockerfile.lambda return byte-identical responses.
 # Omitting it is not a subtle failure: main.py imports it at module scope and

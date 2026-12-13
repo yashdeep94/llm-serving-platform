@@ -65,6 +65,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import artifacts as artifactmod  # noqa: E402
 import core  # noqa: E402
+import readers as readersmod  # noqa: E402
 import tracing  # noqa: E402
 
 IMPORT_MS = round((time.perf_counter() - _IMPORT_STARTED) * 1000.0, 1)
@@ -125,6 +126,29 @@ def handler(event, context):
             "import_ms": IMPORT_MS,
             "cold": cold,
         }, trace_value)
+
+    if path == "/extract" and method == "POST":
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            import base64 as _b64
+            raw = _b64.b64decode(raw).decode("utf-8")
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return _response(400, {"error": "bad_json"}, trace_value)
+        import base64 as _b64
+        try:
+            data = _b64.b64decode(body.get("data_b64") or "")
+        except Exception:
+            return _response(400, {"error": "bad_base64"}, trace_value)
+        payload, ms = core.extract_payload(
+            readersmod, body.get("filename") or "upload", data)
+        log(event="extracted", filename=body.get("filename"), ms=ms,
+            cold=cold, chars=payload.get("chars"), error=payload.get("error"))
+        payload["cold"] = cold
+        # 400 for an unreadable file, so the gateway can pass the sentence
+        # straight through without inspecting the body.
+        return _response(400 if "error" in payload else 200, payload, trace_value)
 
     if path != "/build" or method != "POST":
         return _response(404, {"error": "not_found"}, trace_value)
