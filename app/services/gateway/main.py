@@ -3054,6 +3054,14 @@ async def debug_config(request: Request):
             and metadata_store.durable),
         "chat_store": (conversation_store.name
                        if conversation_store is not None else "browser"),
+        # ADDED, and the same argument as the two artifact lines above: a
+        # Valkey-backed account store and a DynamoDB-backed one sign people
+        # in identically, right up until the cache node is replaced and every
+        # account is gone. Nothing in the UI, the logs or the latency says
+        # which one is running. `accounts_durable` null means AUTH_MODE keeps
+        # no accounts, which is not the same as "they are at risk".
+        "account_store": verifier.account_store()[0],
+        "accounts_durable": verifier.account_store()[1],
         # The builder breaker, so "no files came back" has an answer that is
         # not a guess. `open` true means the gateway is deliberately not
         # calling the builder; `short_circuited` is how many requests that

@@ -1420,6 +1420,20 @@ async def run():
         check("an account item carries no TTL attribute", "ttl" not in stored,
               sorted(stored))
 
+        # /debug/config has to be able to ANSWER "are accounts durable?".
+        # Both stores sign people in identically, so behaviour cannot be the
+        # evidence -- the endpoint is.
+        check("the verifier reports a durable account store",
+              A.DevVerifier(ddb, "s").account_store() == ("dynamodb", True))
+        check("and reports an at-risk one as not durable",
+              A.DevVerifier(US.RedisUserStore(fr), "s").account_store()
+              == ("valkey", False))
+        # null, not False: "no accounts exist" is a different fact from
+        # "accounts exist and could be lost", and an operator must not read
+        # the first as the second.
+        check("with auth off the durability question does not apply",
+              A.NoopVerifier().account_store() == ("none", None))
+
         # The factory picks the durable backend whenever a table is configured,
         # and refuses to invent one when there is nothing at all.
         saved_table = US.USER_TABLE

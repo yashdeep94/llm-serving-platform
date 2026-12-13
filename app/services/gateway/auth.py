@@ -149,6 +149,19 @@ class TokenVerifier:
     async def verify(self, token: str) -> Optional[Identity]:
         raise NotImplementedError
 
+    def account_store(self):
+        """(where accounts live, whether losing that store loses them).
+
+        Reported by /debug/config for the same reason the artifact stores
+        are: it is a deployment fact that CANNOT be inferred from behaviour
+        until it is too late to check. A Valkey-backed account store and a
+        DynamoDB-backed one sign people in identically, right up until the
+        cache node is replaced and every account is gone. `None` for durable
+        means the question does not apply because this verifier keeps no
+        accounts.
+        """
+        return ("none", None)
+
 
 class NoopVerifier(TokenVerifier):
     """Null Object. Every caller is anonymous; tokens are ignored rather than
@@ -214,6 +227,10 @@ class CognitoVerifier(TokenVerifier):
         return Identity(sub, claims.get("email", ""), "cognito",
                         claims.get("name") or claims.get("given_name") or "")
 
+    def account_store(self):
+        # Not our store at all: the pool holds them, and AWS keeps it durable.
+        return ("cognito-user-pool", True)
+
 
 class DevVerifier(TokenVerifier):
     """Local development only.
@@ -230,6 +247,9 @@ class DevVerifier(TokenVerifier):
     def __init__(self, users: UserStore, secret: str):
         self.users = users
         self.secret = secret
+
+    def account_store(self):
+        return (self.users.name, self.users.durable)
 
     # -- password storage ---------------------------------------------------
     @staticmethod

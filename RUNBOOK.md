@@ -274,6 +274,11 @@ is not in `ops_admins` gets a token that works for chat and still 404s on
 - `artifacts_durable` is **true**. The backing stores are reported separately
   as `artifact_blob_store` and `artifact_meta_store`; on AWS both should name
   the S3/DynamoDB backends rather than the in-memory fallbacks.
+- `accounts_durable` is **true** and `account_store` is **`dynamodb`**. If it
+  says `valkey`, accounts are in the cache node — they sign in identically
+  right up until that node is replaced, and then they are gone. `null` for
+  `accounts_durable` means `AUTH_MODE` keeps no accounts at all, which is a
+  different fact from "accounts exist and are at risk".
 
 Then a real request — no credentials needed, the same way Artillery calls it:
 
