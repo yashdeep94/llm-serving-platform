@@ -1,0 +1,6 @@
+--- warm: 10 concurrent uploads ---
+  wall clock for the whole burst : 0.312 s
+  http codes                     : {'200': 10}
+  fastest request                : 0.176 s
+  median                         : 0.203 s
+  SLOWEST (the user who waits)   : 0.262 s

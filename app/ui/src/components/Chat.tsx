@@ -712,6 +712,15 @@ export function Chat() {
     setActiveId(s.id);
     setSidebarOpen(false);
     setAttachments([]);
+    // The open artifact IS the edit target -- `editable` reads it, and send()
+    // puts it on the wire as editArtifactId. Left alone it outlived the
+    // conversation that produced it, so the first message of a BRAND NEW chat
+    // was sent as a revision of a file the user could no longer see. The
+    // model dutifully returned that file instead of an answer, which looks
+    // like the model ignoring the question.
+    //
+    // Same reasoning as the attachments line above, one object later.
+    setOpenArtifact(null);
   }, []);
 
   const deleteChat = useCallback(
@@ -778,8 +787,10 @@ export function Chat() {
         setActiveId(id);
         // Attachments belong to the conversation they were staged in. Left
         // alone, a file picked in one chat rode along with the next message
-        // sent in a different one.
+        // sent in a different one. So does the open artifact, which is the
+        // edit target -- see newChat.
         setAttachments([]);
+        setOpenArtifact(null);
         setEditing(null);
         onClose?.();
       }}

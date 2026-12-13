@@ -1,0 +1,31 @@
+--- cold: 10 concurrent uploads ---
+  wall clock for the whole burst : 1.925 s
+  http codes                     : {'200': 10}
+  fastest request                : 1.083 s
+  median                         : 1.577 s
+  SLOWEST (the user who waits)   : 1.872 s
+
+LAMBDA-SIDE GROUND TRUTH (both bursts, 20 invocations total)
+------------------------------------------------------------
+distinct execution environments (log streams): 8
+invocations reporting cold=true              : 8
+invocations reporting cold=false             : 12
+
+Init Durations, the 8 that paid one:
+  368, 376, 383, 393, 421, 429, 443, 449 ms   (median 421)
+
+Billed Durations: min 13.20  median 33.37  max 976.46 ms
+
+READING IT
+  10 concurrent requests did NOT create 10 containers. Eight were enough:
+  the parse is ~11-30 ms warm, so the last arrivals reused an environment
+  that had already finished.
+
+  The eight cold starts ran CONCURRENTLY, not one after another. The burst
+  therefore paid roughly ONE cold start of added latency (~420 ms), not
+  eight. Cost scales with N; latency does not.
+
+  The slowest user waited 1.872 s, and only ~0.45 s of that was Lambda's
+  container init. The larger share is the first python-docx parse inside a
+  fresh container: 976 ms, against 11-30 ms once warm. That is OUR lazy
+  import, not AWS's cold start.
