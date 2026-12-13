@@ -53,10 +53,17 @@ from pydantic import BaseModel
 sys.path.insert(0, "/app/gateway")
 
 import artifacts as artifactmod  # noqa: E402
+import core  # noqa: E402
 import tracing  # noqa: E402
 
 
-MAX_SPECS = int(os.environ.get("MAX_SPECS_PER_CALL", "8"))
+MAX_SPECS = core.max_specs_from_env()
+# ZERO means no response budget, and that is the point of the parameter.
+# The 1 MB ceiling is a property of the ALB->Lambda path, not of the builder,
+# so the Fargate runtime must not inherit it -- otherwise the knob would
+# compare a capped builder against an uncapped one and call the difference
+# "Lambda". See core.py.
+MAX_RESPONSE_BYTES = core.max_response_bytes_from_env()
 
 app = FastAPI(title="builder-service")
 
@@ -103,29 +110,22 @@ async def build(body: BuildRequest):
     protocol and a failure mode to save a few KB on a path that already spent
     40 ms in python-docx.
     """
-    started = time.perf_counter()
-    specs = body.specs[:MAX_SPECS]
-
     # The build itself is synchronous CPU work in a C extension. It is in a
     # thread for the same reason it was in the gateway: this service also
     # serves concurrent callers, and a 40 ms build on the event loop blocks
     # every one of them. Extraction moved the problem to its own box; it did
     # not repeal it.
+    #
+    # lambda_handler.py calls the SAME core.build_payload without a thread,
+    # and that difference is correct rather than an inconsistency: a Lambda
+    # invocation serves exactly one request, so there is no event loop with
+    # other callers on it to block.
     import asyncio
-    records = await asyncio.to_thread(artifactmod.build_all, specs)
-    if body.bundle:
-        zipped = artifactmod.bundle(records)
-        if zipped:
-            records.append(zipped)
+    payload, elapsed, dropped = await asyncio.to_thread(
+        core.build_payload, artifactmod, body.specs,
+        body.bundle, MAX_SPECS, MAX_RESPONSE_BYTES)
 
-    out = []
-    for record in records:
-        item = {k: v for k, v in record.items() if k != "data"}
-        if "data" in record:
-            item["data_b64"] = base64.b64encode(record["data"]).decode("ascii")
-        out.append(item)
-
-    elapsed = (time.perf_counter() - started) * 1000.0
-    log(event="built", count=len(out), ms=round(elapsed, 1),
-        names=[r.get("name") for r in out])
-    return {"records": out, "build_ms": round(elapsed, 1)}
+    log(event="built", count=len(payload["records"]), ms=elapsed,
+        dropped_for_size=dropped,
+        names=[r.get("name") for r in payload["records"]])
+    return payload

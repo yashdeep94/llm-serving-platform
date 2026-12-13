@@ -1,0 +1,33 @@
+# The builder as a Lambda container image.
+#
+# WHY A CONTAINER IMAGE AND NOT A ZIP
+# -----------------------------------
+# python-docx, pypdf, python-pptx and the PDF engine carry compiled wheels and
+# fonts. A zip deployment caps at 250 MB unzipped and would need a Lambda
+# layer built per-architecture to get there; a container image allows 10 GB
+# and, more usefully here, is built from THE SAME requirements.txt and the
+# SAME artifacts.py as the Fargate builder. The `builder_runtime` knob is
+# only an honest comparison if the two runtimes are running identical code.
+#
+# Context is app/, for the reason services/builder/Dockerfile gives: this
+# image needs the gateway's own artifacts.py and tracing.py.
+FROM public.ecr.aws/lambda/python:3.12
+
+# The GATEWAY'S requirements file, same as the Fargate image. A hand-trimmed
+# copy would drift, and the first draft of the Fargate Dockerfile proved it by
+# pinning pypdf and python-pptx at different versions than the gateway.
+# fastapi, uvicorn and pydantic come along unused -- a few MB of image against
+# two services building the same document with different libraries.
+COPY services/gateway/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# Flat into the task root rather than /app/gateway: Lambda puts
+# LAMBDA_TASK_ROOT on sys.path already, and lambda_handler.py adds its own
+# directory, so `import artifacts` resolves without the path juggling the
+# Fargate image needs.
+COPY services/gateway/artifacts.py ${LAMBDA_TASK_ROOT}/artifacts.py
+COPY services/gateway/tracing.py   ${LAMBDA_TASK_ROOT}/tracing.py
+COPY services/builder/core.py      ${LAMBDA_TASK_ROOT}/core.py
+COPY services/builder/lambda_handler.py ${LAMBDA_TASK_ROOT}/lambda_handler.py
+
+CMD ["lambda_handler.handler"]

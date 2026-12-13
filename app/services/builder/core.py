@@ -1,0 +1,138 @@
+"""The build itself, shared by both front doors.
+
+WHY THIS FILE EXISTS
+--------------------
+The builder now has two entry points -- a FastAPI app on Fargate and a Lambda
+handler behind the same ALB -- and they must produce byte-identical responses
+or the `builder_runtime` knob measures two different programs instead of two
+runtimes. A knob that selects between two implementations is worthless as a
+comparison.
+
+So the transport lives in main.py and lambda_handler.py, and everything that
+decides WHAT COMES BACK lives here. Same reason this service imports the
+gateway's artifacts.py rather than carrying a copy: one place to be correct.
+
+THE RESPONSE BUDGET, AND WHY ONLY ONE RUNTIME NEEDS IT
+------------------------------------------------------
+On Fargate the response is an ordinary HTTP body and the only ceiling is
+MAX_ARTIFACT_BYTES per file (2 MB). Behind an ALB, Lambda has a documented
+hard limit:
+
+    "The maximum size of the response JSON that the Lambda function can
+     send is 1 MB."
+
+It appears nowhere in Service Quotas -- no quota code, no increase path -- so
+it is architectural, not adjustable. And it binds on the SUM, not per file:
+one call carries up to MAX_SPECS files plus a zip bundle in a single JSON
+response. Eight 2 MB files would be 16 MB, sixteen times over.
+
+AWS does not document whether that 1 MB is measured before or after base64.
+The wording is "response JSON", which implies the encoded body as it appears
+in the envelope, so this assumes encoded size counts. That is an engineering
+assumption rather than a cited figure, which is exactly why the default
+leaves headroom rather than sitting at 1048576.
+
+WHAT IT DOES WHEN THE BUDGET IS HIT, AND WHY IT IS NOT A NEW FAILURE MODE
+-------------------------------------------------------------------------
+It reuses the path that already exists. artifacts.build_all already emits
+{"name": ..., "error": "too_large"} for a single file over
+MAX_ARTIFACT_BYTES, the gateway already renders that, and the user already
+sees one file fail while the answer and the other files arrive. Overflowing
+the response budget produces the same record for the same reason, so nothing
+downstream needs to learn a new shape.
+
+Files are kept in the order the model asked for them, and the first ones that
+fit win. Not largest-first: the model's order is the order it will refer to
+them in its own prose, so dropping the last one leaves an answer that is
+wrong about its final file rather than wrong about an arbitrary middle one.
+
+In practice this almost never fires. A realistic four-file call measured 73 KB
+in total -- the .docx itself 37 KB -- against a 900 KB default. The budget is
+a guard rail, not a working constraint.
+"""
+import base64
+import os
+import time
+
+
+# Deliberately under the documented 1 MB, not at it. The envelope, the
+# headers, the per-record metadata and the JSON punctuation all count against
+# the same ceiling, and the measurement point for base64 is undocumented.
+# Spending 148 KB to never find out which way AWS rounds is a good trade.
+DEFAULT_MAX_RESPONSE_BYTES = 900_000
+
+# Roughly what one record costs beyond its payload: artifact_id, name, mime,
+# bytes, kind, ext, and the source markdown. The source is the expensive one
+# -- it is the whole document again as text -- so this is a floor, and the
+# accounting below measures the real serialized record rather than trusting
+# this number. It exists only to reject a budget so small nothing could fit.
+_RECORD_OVERHEAD_FLOOR = 512
+
+
+def build_payload(artifactmod, specs, bundle=True, max_specs=8,
+                  max_response_bytes=0):
+    """Specs in, the JSON-ready response dict out.
+
+    artifactmod is passed in rather than imported so the two entry points
+    resolve it the way their own runtime does -- /app/gateway on Fargate, the
+    task root under Lambda -- without this module caring which.
+
+    max_response_bytes of 0 means no budget, which is the Fargate path.
+    """
+    started = time.perf_counter()
+    specs = list(specs)[:max_specs]
+
+    records = artifactmod.build_all(specs)
+    if bundle:
+        zipped = artifactmod.bundle(records)
+        if zipped:
+            records.append(zipped)
+
+    out = []
+    used = 0
+    dropped = 0
+    for record in records:
+        item = {k: v for k, v in record.items() if k != "data"}
+        if "data" in record:
+            item["data_b64"] = base64.b64encode(record["data"]).decode("ascii")
+
+        if max_response_bytes:
+            # Measure the real cost of this record, encoded, rather than
+            # estimating from the raw byte count. base64 is 4/3 but the
+            # source markdown and the metadata are not, and they are carried
+            # in the same envelope.
+            cost = _record_cost(item)
+            if used + cost > max_response_bytes:
+                # Same shape build_all already produces for an oversized
+                # single file, so the gateway and the UI need no new case.
+                out.append({"name": record.get("name"), "error": "too_large"})
+                dropped += 1
+                continue
+            used += cost
+        out.append(item)
+
+    elapsed = (time.perf_counter() - started) * 1000.0
+    payload = {"records": out, "build_ms": round(elapsed, 1)}
+    if dropped:
+        # Surfaced rather than silent: a response that quietly contains fewer
+        # files than were asked for is the kind of thing that gets diagnosed
+        # six months later.
+        payload["dropped_for_size"] = dropped
+    return payload, round(elapsed, 1), dropped
+
+
+def _record_cost(item):
+    """Serialized size of one record, as it will appear in the response."""
+    import json
+    try:
+        return len(json.dumps(item))
+    except (TypeError, ValueError):
+        return _RECORD_OVERHEAD_FLOOR + len(item.get("data_b64", ""))
+
+
+def max_response_bytes_from_env():
+    return int(os.environ.get("MAX_RESPONSE_BYTES", "0"))
+
+
+def max_specs_from_env():
+    return int(os.environ.get("MAX_SPECS_PER_CALL", "8"))

@@ -1,0 +1,158 @@
+"""The builder as a Lambda behind the same ALB.
+
+WHY THIS EXISTS AT ALL -- THE ARITHMETIC
+----------------------------------------
+The Fargate builder runs continuously and does 22.2 ms of work on the
+minority of turns that ask for a file. Always-on billing for bursty work:
+
+    builder on Fargate (0.5 vCPU, 1 GB)     $0.0247/hr   $18.02/month
+    1,000 builds/month on Lambda                         $0.005
+    10,000 builds/month on Lambda                        $0.052
+
+Break-even is about 3.5 MILLION builds a month. There is no volume this
+project could reach where Fargate is the cheaper shape, and the work is
+exactly what Lambda is for: bursty, stateless, nothing to keep warm between
+calls, no connections to pool.
+
+WHY IT IS AN ALB TARGET AND NOT A FUNCTION URL
+----------------------------------------------
+remote_builder.py speaks HTTP to BUILDER_URL. Pointing that at an ALB
+listener whose target is a Lambda means the gateway's code does not change at
+all -- not the client, not the failure handling, not the trace propagation.
+The runtime becomes a deployment choice rather than an application one, which
+is the only way `builder_runtime` is an honest A/B.
+
+A Function URL would lift the response ceiling (Lambda's own sync limit is
+6 MB, and response streaming reaches 200 MB) but it needs SigV4 from inside
+the VPC and a different client path, so it would be comparing two programs.
+
+THE CONSTRAINT THIS RUNTIME ADDS
+--------------------------------
+ALB caps a Lambda response at a documented 1 MB, on the SUM of all files in
+one call, and it is not in Service Quotas so it cannot be raised. core.py
+owns the budget and degrades through the `too_large` record that already
+exists. See its docstring.
+
+WHAT IS DELIBERATELY NOT HERE
+-----------------------------
+No S3 client, no bucket, no table, no identity -- the same emptiness the
+Fargate task definition has, and for the same reason. Handing the builder a
+bucket to write large artifacts into would lift the 1 MB ceiling and hand the
+document parsers a credential, which is half of why this service was
+extracted. The cheaper answer is a response budget that almost never fires: a
+realistic four-file call is 73 KB against a 900 KB budget.
+
+COLD START IS THE REAL RISK, AND IT IS MEASURED, NOT ASSUMED
+------------------------------------------------------------
+This image carries python-docx, pypdf, python-pptx and a PDF engine. That is
+not small, and a cold start lands on a user who has already waited ~7 s for
+the model. The import cost is paid once per container, so it is hoisted to
+module scope below rather than hidden inside the handler, where it would be
+invisible to Lambda's own Init Duration metric.
+"""
+import json
+import os
+import sys
+import time
+
+# Module scope on purpose. Lambda reports time spent here as Init Duration,
+# billed separately and visible in the logs; importing inside the handler
+# would move the same seconds into the first invocation's Duration and make
+# cold start look like a slow build. Measure the thing where it happens.
+_IMPORT_STARTED = time.perf_counter()
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import artifacts as artifactmod  # noqa: E402
+import core  # noqa: E402
+import tracing  # noqa: E402
+
+IMPORT_MS = round((time.perf_counter() - _IMPORT_STARTED) * 1000.0, 1)
+
+MAX_SPECS = core.max_specs_from_env()
+# Non-zero here and zero on Fargate: the budget is a property of the ALB
+# ->Lambda path, not of the builder.
+MAX_RESPONSE_BYTES = core.max_response_bytes_from_env() or core.DEFAULT_MAX_RESPONSE_BYTES
+
+_COLD = True
+
+
+def log(**fields):
+    fields["component"] = "builder"
+    fields["runtime"] = "lambda"
+    fields.update(tracing.log_fields())
+    fields["ts"] = round(time.time(), 3)
+    print(json.dumps(fields), flush=True)
+
+
+def _response(status, body, trace_value=None):
+    headers = {"content-type": "application/json"}
+    if trace_value:
+        headers[tracing.TRACE_HEADER] = trace_value
+    return {
+        "statusCode": status,
+        # ALB wants this; omitting it yields a 502 with an unhelpful message.
+        "statusDescription": "%d" % status,
+        "headers": headers,
+        "body": json.dumps(body),
+        "isBase64Encoded": False,
+    }
+
+
+def handler(event, context):
+    """ALB target protocol: one event in, one response dict out."""
+    global _COLD
+    cold = _COLD
+    _COLD = False
+
+    headers = event.get("headers") or {}
+    # ALB lowercases header names; the gateway sends the trace header in
+    # whatever case tracing.py chose, so look for both rather than assume.
+    incoming = headers.get(tracing.TRACE_HEADER.lower()) or headers.get(tracing.TRACE_HEADER)
+    tracing.begin(incoming)
+    trace_value = tracing.header_value()
+
+    path = event.get("path", "/")
+    method = (event.get("httpMethod") or "GET").upper()
+
+    if path == "/health":
+        return _response(200, {
+            "status": "ok",
+            "formats": artifactmod.supported(),
+            "runtime": "lambda",
+            # Surfaced so the comparison against Fargate has the number in
+            # the response rather than only in CloudWatch.
+            "import_ms": IMPORT_MS,
+            "cold": cold,
+        }, trace_value)
+
+    if path != "/build" or method != "POST":
+        return _response(404, {"error": "not_found"}, trace_value)
+
+    raw = event.get("body") or "{}"
+    if event.get("isBase64Encoded"):
+        import base64 as _b64
+        raw = _b64.b64decode(raw).decode("utf-8")
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return _response(400, {"error": "bad_json"}, trace_value)
+
+    specs = body.get("specs") or []
+    bundle = bool(body.get("bundle", True))
+
+    # No thread offload here, unlike main.py. That is not an oversight: a
+    # Lambda invocation serves exactly one request, so there is no event loop
+    # with other callers on it to block. The reason the Fargate builder needs
+    # a thread is the reason this one does not.
+    payload, elapsed, dropped = core.build_payload(
+        artifactmod, specs, bundle=bundle,
+        max_specs=MAX_SPECS, max_response_bytes=MAX_RESPONSE_BYTES)
+
+    log(event="built", count=len(payload["records"]), ms=elapsed,
+        cold=cold, dropped_for_size=dropped,
+        names=[r.get("name") for r in payload["records"]])
+
+    payload["cold"] = cold
+    payload["import_ms"] = IMPORT_MS
+    return _response(200, payload, trace_value)

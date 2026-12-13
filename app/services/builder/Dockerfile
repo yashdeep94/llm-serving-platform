@@ -19,6 +19,11 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 COPY services/gateway/artifacts.py /app/gateway/artifacts.py
 COPY services/gateway/tracing.py  /app/gateway/tracing.py
+# core.py carries everything that decides what comes back, so that this
+# service and the Lambda in Dockerfile.lambda return byte-identical responses.
+# Omitting it is not a subtle failure: main.py imports it at module scope and
+# the container exits on ModuleNotFoundError.
+COPY services/builder/core.py     /app/core.py
 COPY services/builder/main.py     /app/main.py
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
