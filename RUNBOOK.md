@@ -168,6 +168,17 @@ cdk deploy LlmServingStack --require-approval never \
 bytes into ElastiCache, where evicting a key refills the token bucket it
 shares space with. Pass them.
 
+`artifact_table` also carries **user accounts**, at `pk = USER#<email>`. One
+table, two item collections; the gateway is the only service that owns data,
+so there is nothing for database-per-service to separate. If you want them
+apart anyway, add `-c user_table=NAME` — `user_store.py` reads `USER_TABLE`
+first and falls back to `ARTIFACT_TABLE`, so the split costs an env var and
+no code.
+
+Synth now **refuses** `auth_mode=dev` with neither table set, because accounts
+would land in ElastiCache: one `cache.t4g.micro`, no replica, no snapshots.
+For a load-test-only deploy that needs no accounts, `-c auth_mode=off`.
+
 **Expect 20–30 minutes.** ElastiCache alone is ~10, and the GPU instance then
 pulls a ~15 GB CUDA image before the model sync begins.
 

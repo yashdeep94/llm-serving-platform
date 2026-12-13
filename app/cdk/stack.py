@@ -142,23 +142,41 @@ DEFAULTS = {
     # Gateway tier sizing and behavior
     "gateway_cpu": "512",             # SPEC
     "gateway_memory": "1024",         # SPEC
-    "gateway_count": "2",             # SPEC: CHANGED from 1. At 1 a deploy is
-                                      # an outage and a crash is an outage.
+    "gateway_count": "2",             # SPEC: CHANGED from 1. It buys
+                                      # AVAILABILITY, NOT CAPACITY, and the
+                                      # distinction is the whole point.
                                       #
-                                      # ⚠️ 2 IS ONLY SAFE ONCE REDIS_URL IS SET.
-                                      # The code shares the dev auth secret
-                                      # through Valkey (auth.resolve_dev_secret,
-                                      # SETNX) -- but THIS STACK PROVISIONS NO
-                                      # VALKEY AND SETS NO REDIS_URL, so
-                                      # resolve_dev_secret falls back to a
-                                      # per-process secret and a user who signs
-                                      # in via task A gets 401s from task B.
-                                      # The same gap turns the token bucket and
-                                      # admission control OFF entirely
-                                      # (limits.Limiter.redis is None), so two
-                                      # tasks admit twice the intended load.
-                                      # Add ElastiCache + REDIS_URL before
-                                      # deploying this, or set -c gateway_count=1.
+                                      # Not capacity: admission is a single
+                                      # Valkey key (limits.py, admit:inflight),
+                                      # so N tasks still draw from one counter
+                                      # of max_inflight. Scaling the gateway
+                                      # does not raise mu by one request. mu is
+                                      # set by the one L4 downstream. The CPU
+                                      # policy below exists for latency under
+                                      # burst, not for throughput.
+                                      #
+                                      # What it buys: a crashed task is
+                                      # degraded rather than down, and the two
+                                      # tasks land in different AZs.
+                                      #
+                                      # And it is the only count that EXERCISES
+                                      # the shared state. At 1 task, holding the
+                                      # dev signing secret in a module global
+                                      # and the inflight count in a Python int
+                                      # would pass every test in the suite. Two
+                                      # is what makes the design falsifiable.
+                                      #
+                                      # CORRECTED: an earlier note here said 2
+                                      # was unsafe because the stack provisioned
+                                      # no Valkey and set no REDIS_URL. It does
+                                      # both now -- see the ElastiCache block
+                                      # and REDIS_URL below. That note also said
+                                      # a deploy at 1 task was an outage; it was,
+                                      # under CDK's default minHealthyPercent=50
+                                      # (floor(0.5 x 1) = 0 tasks required).
+                                      # min_healthy_percent=100 on the service
+                                      # fixed that, so only the crash half of
+                                      # the argument still stands.
     # Artifact storage. ONE retention number drives BOTH the S3 lifecycle
     # rule and the DynamoDB item TTL, and dev/provision.py reads the same
     # default so local and AWS cannot drift. They drifted once already:
@@ -173,6 +191,29 @@ DEFAULTS = {
                                       # Valkey. Must be set together with
                                       # artifact_bucket -- the gateway
                                       # refuses to start with only one.
+    "user_table": "",                 # SPEC: ADDED. Where accounts live.
+                                      # Empty = they share artifact_table,
+                                      # which is the ordinary single-table
+                                      # shape: ONE data-owning service, two
+                                      # item collections (USER# and OWNER#).
+                                      # Database-per-service has nothing to
+                                      # separate here -- the inference service
+                                      # owns no data at all.
+                                      #
+                                      # This knob exists so that stops being a
+                                      # one-way door. Set it and accounts move
+                                      # to their own table with no code change:
+                                      # user_store.py reads USER_TABLE first
+                                      # and falls back to ARTIFACT_TABLE. The
+                                      # split is an env var, not a rewrite.
+                                      #
+                                      # With BOTH empty, accounts fall back to
+                                      # Valkey -- and the node below is one
+                                      # cache.t4g.micro with no replica and no
+                                      # snapshots, chosen that way BECAUSE
+                                      # nothing durable was supposed to be in
+                                      # it. Synth refuses that combination; see
+                                      # the account-durability check.
     "inference_read_timeout_s": "60", # SPEC: max silence between upstream chunks
     "safety_mode": "off",             # SPEC: off | input | input_output
     "enable_thinking": "false",       # SPEC: Qwen3.5 thinking mode (Break bonus)
@@ -461,6 +502,23 @@ class LlmServingStack(Stack):
                     "(native tool calling)" if gens > 1 else "(single pass)",
                     max_inflight, ctx("max_num_seqs"), ctx("queue_depth_max"),
                     effective_rps, worst_wait_s, read_timeout_s))
+
+        # Accounts must land somewhere that survives the cache node. Checked
+        # at synth rather than discovered when ElastiCache is replaced during
+        # maintenance and every account in the demo is gone -- a failure with
+        # no error, no log line and no way to tell it from "nobody signed up".
+        if ctx("auth_mode") == "dev" and not (ctx("user_table")
+                                              or ctx("artifact_table")):
+            raise ValueError(
+                "auth_mode=dev creates real accounts, but neither user_table "
+                "nor artifact_table is set, so they would be written to the "
+                "ElastiCache node -- one cache.t4g.micro, no replica, no "
+                "snapshots. Losing it would take every account with it.\n"
+                "  Fix: deploy LlmServingStorageStack and pass "
+                "-c artifact_table=$ARTIFACT_TABLE (RUNBOOK.md step 4), or "
+                "-c user_table=NAME for a table of their own.\n"
+                "  Or, for a load-test-only deploy that needs no accounts at "
+                "all: -c auth_mode=off.")
 
         # Our own timeout must fire BEFORE the ALB's, or a slow upstream is a
         # 504 we never logged and never counted. They used to be equal.
@@ -873,6 +931,7 @@ class LlmServingStack(Stack):
                 "EXPOSE_DEBUG": "true",
                 "ARTIFACT_BUCKET": ctx("artifact_bucket"),
                 "ARTIFACT_TABLE": ctx("artifact_table"),
+                "USER_TABLE": ctx("user_table"),
                 "ARTIFACT_RETENTION_DAYS": ctx("artifact_retention_days"),
                 # SPEC: boto3 resolves no region on its own and raises
                 # NoRegionError at client construction. Lambda injects
@@ -913,6 +972,17 @@ class LlmServingStack(Stack):
                 # else's metadata.
                 resources=["arn:aws:dynamodb:{}:{}:table/{}".format(
                     self.region, self.account, ctx("artifact_table"))],
+            ))
+        # Accounts, when they are NOT in the artifact table. Two actions, no
+        # more: sign-up puts, sign-in gets. No DeleteItem, because nothing in
+        # the service deletes an account -- granting it would widen what a bug
+        # can do for a feature that does not exist. No Query either: every
+        # account read is a GetItem on a key the caller already supplied.
+        if ctx("user_table") and ctx("user_table") != ctx("artifact_table"):
+            gw_task.task_role.add_to_policy(iam.PolicyStatement(
+                actions=["dynamodb:PutItem", "dynamodb:GetItem"],
+                resources=["arn:aws:dynamodb:{}:{}:table/{}".format(
+                    self.region, self.account, ctx("user_table"))],
             ))
 
         gw_sg = ec2.SecurityGroup(

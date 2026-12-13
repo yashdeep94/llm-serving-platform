@@ -16,8 +16,10 @@ WHY TWO BACKENDS
 ----------------
 `CognitoVerifier` is production: RS256, keys fetched from the pool's JWKS, and
 the `sub` claim is the identity. `DevVerifier` is local development: HS256 with
-a local secret and a tiny user store in Valkey, so the whole sign-up/sign-in
-flow can be built and tested without provisioning a user pool.
+a local secret and a tiny user store, so the whole sign-up/sign-in flow can
+be built and tested without provisioning a user pool. Where that store lives
+-- DynamoDB when deployed, Valkey on a laptop -- is user_store.py's problem,
+not this file's.
 
 They sit behind one `TokenVerifier` interface, so main.py never learns which is
 in play -- the same Strategy shape as the safety filter. The dev backend
@@ -37,6 +39,8 @@ from typing import Optional
 import httpx
 import jwt
 from jwt import PyJWKClient
+
+from user_store import UserStore, make_user_store
 
 AUTH_MODE = os.environ.get("AUTH_MODE", "off")  # off | dev | cognito
 
@@ -223,8 +227,8 @@ class DevVerifier(TokenVerifier):
 
     enabled = True
 
-    def __init__(self, redis, secret: str):
-        self.redis = redis
+    def __init__(self, users: UserStore, secret: str):
+        self.users = users
         self.secret = secret
 
     # -- password storage ---------------------------------------------------
@@ -266,10 +270,6 @@ class DevVerifier(TokenVerifier):
         return await asyncio.to_thread(cls._encode, password)
 
     # -- accounts -----------------------------------------------------------
-    @staticmethod
-    def _key(email: str) -> str:
-        return "user:" + email.strip().lower()
-
     async def sign_up(self, email: str, password: str,
                       name: str = "") -> Identity:
         email = email.strip().lower()
@@ -283,7 +283,6 @@ class DevVerifier(TokenVerifier):
         # back into the page, so it must not be able to carry a newline into
         # a header or a 10 KB blob into a greeting.
         name = " ".join((name or "").split())[:NAME_MAX_CHARS]
-        key = self._key(email)
         record = {
             "sub": secrets.token_hex(16),
             "email": email,
@@ -291,16 +290,15 @@ class DevVerifier(TokenVerifier):
             "password": await self._encode_async(password),
             "created_at": str(int(time.time())),
         }
-        # NX: creating an account must not overwrite one. Without this, signing
-        # up with an existing address would silently reset that user's password.
-        created = await self.redis.hsetnx(key, "sub", record["sub"])
-        if not created:
+        # Create, never overwrite. Without that guarantee, signing up with an
+        # existing address would silently reset that user's password -- which
+        # is why it is the store's contract rather than a convention here.
+        if not await self.users.create(email, record):
             raise AuthError(409, "That email already has an account.")
-        await self.redis.hset(key, mapping=record)
         return Identity(record["sub"], email, "dev", name)
 
     async def sign_in(self, email: str, password: str) -> Identity:
-        record = await self.redis.hgetall(self._key(email))
+        record = await self.users.get(email)
         # Same message whether the account is missing or the password is wrong:
         # distinguishing them tells an attacker which emails are registered.
         ok = await self._check_async(password, record.get("password", ""))
@@ -347,9 +345,13 @@ def make_verifier(mode: str, redis, dev_secret: Optional[str] = None) -> TokenVe
     if mode == "off":
         return NoopVerifier()
     if mode == "dev":
-        if redis is None:
-            raise ValueError("AUTH_MODE=dev needs REDIS_URL for the user store")
-        return DevVerifier(redis, dev_secret or DEV_SECRET)
+        users = make_user_store(redis)
+        if users is None:
+            raise ValueError(
+                "AUTH_MODE=dev needs somewhere to keep accounts: set "
+                "USER_TABLE or ARTIFACT_TABLE for DynamoDB, or REDIS_URL "
+                "for the local Valkey store")
+        return DevVerifier(users, dev_secret or DEV_SECRET)
     if mode == "cognito":
         return CognitoVerifier(COGNITO_REGION, COGNITO_USER_POOL_ID,
                                COGNITO_CLIENT_ID)

@@ -613,8 +613,9 @@ async def run():
     # ignored". Nothing proved a valid one is honoured, which is the half that
     # carries the larger token budget and the durable artifact owner key.
     import auth as A
+    import user_store as US
     await fr.flushall()
-    dev = A.DevVerifier(fr, "unit-test-secret")
+    dev = A.DevVerifier(US.RedisUserStore(fr), "unit-test-secret")
     ident = await dev.sign_up("person@example.com", "a-good-password")
     check("sign-up returns an identity with a sub", bool(ident.sub))
     again = await dev.sign_in("person@example.com", "a-good-password")
@@ -623,7 +624,7 @@ async def run():
     back = await dev.verify(token)
     check("a token this verifier issued verifies",
           back is not None and back.sub == ident.sub)
-    other = A.DevVerifier(fr, "a-different-secret")
+    other = A.DevVerifier(US.RedisUserStore(fr), "a-different-secret")
     check("a token signed with another secret does not",
           await other.verify(token) is None)
     try:
@@ -1330,6 +1331,123 @@ async def run():
     out2 = late.feed("```markdown\n# Doc\n```")
     check("a ```markdown document opened after go_greedy is withheld",
           "# Doc" not in out2 and late.saw_file)
+
+    # ------------------------------------------------------------------
+    print("\n=== 33. accounts are durable: both stores obey one contract ===")
+    # Accounts moved off Valkey and onto DynamoDB, because the deployed cache
+    # is a single unreplicated node with no snapshots -- losing it must cost a
+    # reset, never someone's account. Two implementations now answer the same
+    # two calls, so this runs the SAME checks against both. If they ever drift,
+    # sign-in starts behaving differently in dev than in production, which is
+    # the exact bug class that is impossible to reproduce locally.
+    import user_store as US
+
+    class FakeDdb:
+        """Enough DynamoDB to exercise the conditional write for real."""
+
+        class ConditionalCheckFailedException(Exception):
+            pass
+
+        class _Ex:
+            pass
+
+        def __init__(self):
+            self.items = {}
+            self.exceptions = self._Ex()
+            self.exceptions.ConditionalCheckFailedException = \
+                FakeDdb.ConditionalCheckFailedException
+
+        def put_item(self, TableName, Item, ConditionExpression=None):
+            key = (Item["pk"]["S"], Item["sk"]["S"])
+            if ConditionExpression == "attribute_not_exists(pk)" \
+                    and key in self.items:
+                raise self.exceptions.ConditionalCheckFailedException()
+            self.items[key] = Item
+
+        def get_item(self, TableName, Key):
+            item = self.items.get((Key["pk"]["S"], Key["sk"]["S"]))
+            return {"Item": item} if item else {}
+
+    class FakeBoto3:
+        """Stands in for the real SDK, which the test venv does not install."""
+
+        def __init__(self):
+            self.ddb = FakeDdb()
+            self.kwargs = None
+
+        def client(self, service, **kwargs):
+            self.kwargs = dict(kwargs, service=service)
+            return self.ddb
+
+    fake_boto = FakeBoto3()
+    saved_boto, saved_cfg = US.boto3, US.BotoConfig
+    US.boto3, US.BotoConfig = fake_boto, lambda **kw: kw
+    try:
+        ddb = US.DynamoUserStore("UnitTestTable")
+        check("the client is built with bounded timeouts, not boto3 defaults",
+              fake_boto.kwargs["config"]["connect_timeout"] == 2
+              and fake_boto.kwargs["config"]["read_timeout"] == 5,
+              fake_boto.kwargs["config"])
+
+        await fr.flushall()
+        for store in (US.RedisUserStore(fr), ddb):
+            who = store.name
+            rec = {"sub": "s-" + who, "email": "a@example.com", "name": "A",
+                   "password": "pbkdf2-placeholder", "created_at": "1"}
+            check("%s: a new account is created" % who,
+                  await store.create("a@example.com", rec) is True)
+            got = await store.get("a@example.com")
+            check("%s: the record reads back whole" % who,
+                  got.get("sub") == rec["sub"]
+                  and got.get("password") == rec["password"], got)
+            # The one guarantee that matters: a second signup must NOT overwrite,
+            # or anyone could reset a stranger's password by re-registering it.
+            clash = dict(rec, sub="attacker", password="attacker-chosen")
+            check("%s: a duplicate signup is refused" % who,
+                  await store.create("a@example.com", clash) is False)
+            still = await store.get("a@example.com")
+            check("%s: and left the original password untouched" % who,
+                  still.get("password") == rec["password"], still)
+            check("%s: email case does not create a second account" % who,
+                  await store.create("A@Example.COM", clash) is False)
+            check("%s: an unknown account reads as empty, not an error" % who,
+                  await store.get("nobody@example.com") == {})
+
+        # No `ttl` attribute: the artifact table has TTL enabled, and DynamoDB only
+        # expires items that carry the attribute. One stray `ttl` here would delete
+        # every account 30 days after signup, silently.
+        stored = list(ddb._c.items.values())[0]
+        check("an account item carries no TTL attribute", "ttl" not in stored,
+              sorted(stored))
+
+        # The factory picks the durable backend whenever a table is configured,
+        # and refuses to invent one when there is nothing at all.
+        saved_table = US.USER_TABLE
+        try:
+            US.USER_TABLE = "SomeTable"
+            check("a configured table wins over Valkey",
+                  type(US.make_user_store(fr)).__name__ == "DynamoUserStore")
+            US.USER_TABLE = ""
+            check("with no table it falls back to Valkey",
+                  type(US.make_user_store(fr)).__name__ == "RedisUserStore")
+            check("with neither it returns None rather than guessing",
+                  US.make_user_store(None) is None)
+        finally:
+            US.USER_TABLE = saved_table
+    finally:
+        US.boto3, US.BotoConfig = saved_boto, saved_cfg
+
+    # And the verifier factory turns that None into a refusal to start, rather
+    # than a gateway that accepts signups into nowhere.
+    US_saved = US.USER_TABLE
+    try:
+        US.USER_TABLE = ""
+        A.make_verifier("dev", None)
+        check("AUTH_MODE=dev with no store refuses to start", False)
+    except ValueError:
+        check("AUTH_MODE=dev with no store refuses to start", True)
+    finally:
+        US.USER_TABLE = US_saved
 
     await gw.aclose()
     await main.client.aclose()
