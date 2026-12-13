@@ -52,7 +52,7 @@ flowchart TB
         ALB["<b>Public ALB</b> · idle timeout 120 s<br/>━━━━━━━━━━━━━<br/><b>:443 HTTPS</b> ← ACM cert <i>(NOT BUILT)</i><br/>  default → gateway<br/><b>:80 HTTP</b><br/>  rule: /v1/* · /health · /debug/* → <b>gateway</b><br/>  default → 301 HTTPS<br/><i>Artillery POSTs over :80 unredirected</i>"]
 
         subgraph GWT["<b>Gateway tier</b> · Fargate · min 2, max 4"]
-            GW["FastAPI :8000<br/>① token bucket, per user<br/>② admission control, bounded<br/>③ output budget — max_tokens cap<br/>④ safety filter<br/>⑤ EMF metrics<br/>───────────────<br/><b>+ serves the SPA as static files</b><br/><i>one origin · no CORS · no CDN</i>"]
+            GW["FastAPI :8000<br/>① token bucket, per user<br/>② admission control, bounded<br/>③ output budget — max_tokens cap<br/>④ safety filter<br/>⑤ EMF metrics<br/>───────────────<br/><b>+ serves the SPA as static files</b><br/><i>fallback path — the SPA now ships via CloudFront (§11.1)</i>"]
         end
 
         RD[("<b>Redis / Valkey</b><br/>limiter + admission state<br/><i>mandatory once gateway > 1</i>")]
@@ -125,7 +125,7 @@ worth, and the difference is call frequency, not network.
 Everything that need not be synchronous goes out the side — **and serverless
 is correct for that tail.**
 
-> **The SPA is served by the gateway itself** (§9), so there is one origin, no CORS and no CDN in
+> **The SPA ships from S3 via CloudFront**, with `/v1/*` on the same distribution, so there is still one origin and no CORS. The gateway also retains a copy as a fallback (§9, §11.1). There is no CDN in
 > the stream path. **Artillery hits the API, not the static files**, so the UI steals no CPU under
 > test. Multiple chat sessions live in `localStorage` and cost the backend nothing, because the API
 > is stateless by design.
@@ -652,9 +652,17 @@ deployment actually presented — the method survives, the numbers will not.
 **Peer vote is 50%.** This is the only part of the project that no architecture decision can win
 for you. Full reasoning in `09_the-ui.md`; this is what we are building.
 
-### How it is served — Option D
+### How it is served — Option D, later amended
 
 **Our own SPA, served as static files by the FastAPI gateway.** `$0`, no new infrastructure.
+
+> **Amended in §11.1.** Option D was right about the *interface* — one origin, no CORS — and wrong
+> to achieve it by **COPYing the SPA into the gateway image**. That fused two unrelated
+> responsibilities: serving bytes that are identical for every viewer, and admitting requests to a
+> GPU. The cost showed up as a full backend image build plus an ECS rollout for a CSS change, and
+> as an interface that died whenever the gateway did. The SPA now ships from S3 through
+> CloudFront with `/v1/*` on the same distribution, which **keeps** the one-origin property and
+> drops the coupling. The gateway still carries a copy as a fallback.
 
 | | Why not |
 |---|---|
@@ -989,6 +997,31 @@ the stream path.**
 > (Chrome caps at 2 h). Splitting `app.` from `api.` with CORS configured once is ordinary
 > production practice. **The real argument against CloudFront was always time and risk in the last
 > six days, not architecture.**
+
+> ### ✅ How this actually resolved — CloudFront **is** deployed
+> Both objections above were correct about the two shapes they considered. The shape built is a
+> third one: **one distribution, two origins, and the load test bypassing it.**
+>
+> | the objection | why it no longer applies |
+> |---|---|
+> | *"origin response timeout is 30 s, Artillery buffers past 60 s"* | The timeout measures **time to first byte**, and the two traffic classes differ on exactly that. The SPA sends `stream: true` — first byte at **~57 ms**, nowhere near the limit. Artillery sends `stream: false` and buffers the whole generation (**56.3 s** measured, evidence 09), so **Artillery keeps hitting the ALB directly**. That also keeps the graded numbers comparable with every earlier run instead of introducing a new failure mode into the measurement. Origin timeout is set to **60 s**, the maximum without a quota increase. |
+> | *"an HTTPS page cannot `fetch` an HTTP API — mixed content"* | Only true for *SPA-only*. The API is on the **same distribution** under `/v1/*`, `/debug/*` and `/health`, so the browser makes same-origin HTTPS requests and CloudFront speaks HTTP to the ALB on the AWS backbone. One origin is preserved; the gateway/SPA coupling is not. |
+>
+> Three settings carry it, each a way this normally breaks: **`CachingDisabled`** on the API
+> behaviours (caching a per-user `GET /v1/quota` would serve one user another user's data);
+> **`AllViewerExceptHost`** (the default policy *strips* `Authorization`, so every signed-in
+> request would arrive anonymous — `ExceptHost` rather than `AllViewer` because the ALB must see
+> its own `Host` to route); and **`compress=False`** on those behaviours (CloudFront buffers what
+> it compresses, and buffering SSE converts token-by-token delivery into one block at the end,
+> destroying the 57 ms TTFT while every aggregate number stayed green).
+>
+> **The honest remaining limitation:** viewer→CloudFront is HTTPS, CloudFront→ALB is **HTTP**. The
+> hop crosses the AWS backbone in cleartext. Closing it needs a domain and an ACM certificate on
+> the ALB — which is the Route 53 option this section originally costed at ~1 hour. CloudFront was
+> chosen over it because it needs **no domain purchase**, and it buys the SPA separation as well.
+>
+> ⚠️ **What this does not claim:** CloudFront adds no capacity. μ is still **1.09 req/s**, set by
+> the one L4. Edge caching helps the SPA's assets and nothing on the inference path.
 
 ### 11.2 Identity — and the landmine in it
 

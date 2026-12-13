@@ -69,7 +69,10 @@ produced seventeen edges across fourteen boxes and were unreadable.
 
 ```mermaid
 flowchart TB
-    SPA["React SPA"] -->|"HTTP :80 · SSE ⚠️ no TLS"| ALB["Application Load Balancer"]
+    SPA["React SPA"] -->|"HTTPS · SSE"| CF["CloudFront<br/>*.cloudfront.net · managed cert"]
+    CF -->|"default behaviour<br/>cached"| SPAB[("S3 · built SPA")]
+    CF -->|"/v1/* · /debug/* · /health<br/>no cache · Authorization forwarded<br/>compress off, so SSE is not buffered"| ALB["Application Load Balancer"]
+    LOAD["Artillery<br/>stream: false"] -->|"direct — buffered replies<br/>run to 56.3 s"| ALB
     ALB --> PIPE
 
     subgraph gw["Gateway · FastAPI · 2+ tasks"]
@@ -109,7 +112,6 @@ flowchart TB
     ENGINE -.->|"/metrics · polled"| GW
     GW -.-> CW["CloudWatch<br/>EMF metrics · logs"]
     BUILD["Builder"] -.-> CW
-    GW -.->|"serves the built SPA<br/>one origin · no CORS"| SPA["React SPA"]
 
     style LAKE fill:#1e3a2a,color:#fff
     style STREAM fill:#4a3728,color:#fff
@@ -240,10 +242,27 @@ The limiter and the builder are both ordinary Python modules and both equally
 extractable. The measurements said to treat them oppositely. That is the part
 of this design worth arguing about.
 
-The gateway serves the SPA itself, so there is one origin and no CORS. That
-also means a generated `.html` file is same-origin content — which is why every
-download is forced to `application/octet-stream` with `nosniff`. See
+The SPA is served from S3 through CloudFront, and the API reaches the same
+distribution under `/v1/*`, so there is still **one origin and no CORS** — the
+property is preserved, the coupling is not. It used to hold because the SPA was
+COPYed into the gateway image, which meant a CSS change cost a backend image
+build and an ECS rollout, and a gateway outage took the interface down with it.
+
+That also means a generated `.html` file is same-origin content — which is why
+every download is forced to `application/octet-stream` with `nosniff`. See
 [Security](#security-decisions-worth-knowing).
+
+The image still contains the SPA as well. It costs nothing, and it means the
+ALB URL serves the whole application if the distribution ever misbehaves.
+
+**Load tests keep hitting the ALB directly, and that is not laziness.**
+CloudFront's origin response timeout is time-to-first-byte, capped at 60 s
+without a quota increase. The SPA streams (`stream: true`), so a human request
+produces its first byte in ~57 ms and never approaches it. Artillery sends
+`stream: false`, so the gateway buffers the whole generation — measured at
+56.3 s under the collapse run. Routing that through the edge would add a
+failure mode to the graded measurement and make the numbers incomparable with
+every earlier run.
 
 ---
 
