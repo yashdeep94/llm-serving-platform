@@ -1562,12 +1562,50 @@ class LlmServingStack(Stack):
                 width=12,
             ),
             cw.GraphWidget(
-                title="Rejections and errors",
+                title="Other rejections and errors",
                 left=[
                     llm_metric("SafetyBlocks", "Sum", "safety blocks"),
                     llm_metric("UpstreamErrors", "Sum", "upstream errors"),
                     alb_metric(public_alb, "HTTPCode_ELB_504_Count", "Sum", "public ALB 504"),
                     alb_metric(public_alb, "HTTPCode_ELB_502_Count", "Sum", "public ALB 502"),
+                ],
+                width=12,
+            ),
+        )
+        dashboard.add_widgets(
+            cw.GraphWidget(
+                # THE MISSING INSTRUMENT. Shed and RateLimited have been
+                # emitted since the limiters were written and appeared on no
+                # widget, so the dashboard could not show the one behaviour
+                # this system is built to demonstrate. During the first
+                # Artillery run the answer to "is admission control working?"
+                # had to be read out of raw log lines after the fact.
+                #
+                # Sum, not Average: these are counters. An average over a
+                # period with no rejections is not 0, it is no datapoint,
+                # and the line simply vanishes -- which reads as "fine".
+                title="Admission control: the 429s (shed vs rate limited)",
+                left=[
+                    llm_metric("Shed", "Sum", "shed -- at_capacity, 429"),
+                    llm_metric("RateLimited", "Sum", "rate limited -- token bucket, 429"),
+                ],
+                # InFlight on the right axis because it is a LEVEL against two
+                # counters. It is also the canary for the defect that made the
+                # first collapse run meaningless: with Valkey unreachable the
+                # limiter failed open and InFlight pinned at -1.0, which is
+                # visible here at a glance and was not visible anywhere before.
+                right=[llm_metric("InFlight", "Maximum", "in flight (max_inflight = 38)")],
+                width=12,
+            ),
+            cw.GraphWidget(
+                # Lambda against mu, which is the whole argument of the load
+                # tests. mu = 1.09 req/s measured. The collapse test drives
+                # 2.5 req/s (2.3x capacity) and the containment test 0.40
+                # req/s (37%). Without arrival rate on the dashboard the
+                # rejection counters above have no denominator.
+                title="Arrival rate: requests/s reaching the ALB (mu = 1.09)",
+                left=[
+                    alb_metric(public_alb, "RequestCount", "Sum", "requests (sum per period)"),
                 ],
                 width=12,
             ),

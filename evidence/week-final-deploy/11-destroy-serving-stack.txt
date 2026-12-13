@@ -21,3 +21,34 @@ b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 LlmServingStack: destroying... [1/1]
 current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
 LlmServingStack | DELETE_FAILED | AWS::ECS::ClusterCapacityProviderAssociations | Cluster/Cluster (Cluster3DA9CCBA) Resource handler returned message: "The specified capacity provider is in use and cannot be removed. (Service: AmazonECS; Status Code: 400; Error Code: ResourceInUseException; Request ID: ff888778-f180-44a5-bfbd-82cc2dfa8bde; Proxy: null)" (RequestToken: f0d65c84-a4d5-0729-32ea-121168509c67, HandlerErrorCode: null)
+❌  LlmServingStack: destroy failed DeploymentError: The stack named LlmServingStack is in a failed state. You may need to delete it from the AWS console : DELETE_FAILED (The following resource(s) failed to delete: [Cluster3DA9CCBA]. ): Resource handler returned message: "The specified capacity provider is in use and cannot be removed. (Service: AmazonECS; Status Code: 400; Error Code: ResourceInUseException; Request ID: ff888778-f180-44a5-bfbd-82cc2dfa8bde; Proxy: null)" (RequestToken: f0d65c84-a4d5-0729-32ea-121168509c67, HandlerErrorCode: null)
+The stack named LlmServingStack is in a failed state. You may need to delete it from the AWS console : DELETE_FAILED (The following resource(s) failed to delete: [Cluster3DA9CCBA]. ): Resource handler returned message: "The specified capacity provider is in use and cannot be removed. (Service: AmazonECS; Status Code: 400; Error Code: ResourceInUseException; Request ID: ff888778-f180-44a5-bfbd-82cc2dfa8bde; Proxy: null)" (RequestToken: f0d65c84-a4d5-0729-32ea-121168509c67, HandlerErrorCode: null)
+exit=1 finished: 2026-12-13T04:18:39Z
+
+=== RETRY (first attempt ended DELETE_FAILED on ClusterCapacityProviderAssociations) ===
+cause: the association cannot be removed while a service still references the
+capacity provider. The inference service was still DRAINING when CloudFormation
+reached it. Also found and cleared by hand:
+  - ASG still desired=1 with zero tasks on it     -> scaled to 0
+  - instance held in Terminating:Wait by the ECS   -> completed the lifecycle
+    draining lifecycle hook, heartbeat 3600s          action (CONTINUE)
+started: 2026-12-13T04:19:03Z
+---
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+LlmServingStack: destroying... [1/1]
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
