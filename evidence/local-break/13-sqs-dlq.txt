@@ -1,0 +1,233 @@
+THE DEAD-LETTER QUEUE, EXERCISED -- 2026-12-14T13:48:07Z
+
+WHY THIS TEST EXISTS
+A poison message is the one failure the Valkey stream could not handle. With
+XREADGROUP/XACK a row that can never be parsed leaves two choices: ack it and
+lose it, or leave it pending and retry it forever. SQS has a third: after
+maxReceiveCount deliveries it REDRIVES the message to a dead-letter queue,
+where it is still readable and no longer blocks the queue behind it.
+This is the concrete reason the tail moved off the Valkey stream, so it is
+the one claim that has to be demonstrated rather than asserted.
+
+CONFIG, READ BACK FROM THE QUEUE ITSELF
+  {
+      "Attributes": {
+          "VisibilityTimeout": "60",
+          "RedrivePolicy": "{\"deadLetterTargetArn\": \"arn:aws:sqs:us-east-1:000000000000:capstone-usage-events-dlq\", \"maxReceiveCount\": 3}"
+      }
+  }
+
+A message becomes visible again 60 s after each failed receive, and the 3rd
+failure is the last one the main queue tolerates. Expect the redrive at
+roughly t+180s, not immediately.
+
+BASELINE   main=0  dlq=0
+
+INJECTING a poison message straight onto the queue (bypassing SNS, because
+the point is a message the WORKER cannot parse, not one SNS cannot carry):
+  {not valid json
+  MessageId 3820a630-be39-4622-865b-ee9313919c4e
+
+AND four good requests behind it, to prove the poison does not block them.
+  4 x 200 through /v1/chat
+
+WATCHING. main = still being retried, dlq = redriven, unparseable = worker refusals
+        t    main    dlq   unparseable
+       0s       0      0             4
+      16s       0      0             4
+      35s       0      0             4
+      50s       0      0             4
+      70s       0      0             5
+      86s       0      0             5
+     103s       0      0             5
+     119s       0      0             6
+     138s       0      0             6
+     153s       0      0             6
+     173s       0      0             6
+     189s       0      1             6
+
+REDRIVEN at t=189s
+
+WHAT IS IN THE DEAD-LETTER QUEUE
+  Body                    '{not valid json'
+  ApproximateReceiveCount 4
+
+  The body is intact. A poison message is not discarded and not retried
+  forever -- it is parked somewhere an operator can read it.
+
+THE QUEUE BEHIND IT KEPT MOVING
+  main queue depth now: 0
+  lake:
+    2026-12-14 13:47:01        258 usage/dt=2026-12-14/hh=13/usage-134701-1.jsonl
+    2026-12-14 13:47:11       1029 usage/dt=2026-12-14/hh=13/usage-134711-1.jsonl
+    2026-12-14 13:48:08        256 usage/dt=2026-12-14/hh=13/usage-134808-1.jsonl
+    2026-12-14 13:48:18        768 usage/dt=2026-12-14/hh=13/usage-134818-1.jsonl
+
+  worker, last lines:
+    worker-1  | {"event": "flushed", "rows": 4, "total": 5, "component": "worker", "ts": 1797256031.255}
+    worker-1  | {"event": "unparseable", "bytes": 15, "component": "worker", "ts": 1797256088.156}
+    worker-1  | {"event": "flushed", "rows": 1, "total": 6, "component": "worker", "ts": 1797256088.859}
+    worker-1  | {"event": "flushed", "rows": 3, "total": 9, "component": "worker", "ts": 1797256098.872}
+    worker-1  | {"event": "unparseable", "bytes": 15, "component": "worker", "ts": 1797256148.324}
+    worker-1  | {"event": "unparseable", "bytes": 15, "component": "worker", "ts": 1797256209.325}
+
+########## READING
+
+The claim was: a poison message is parked, not lost and not retried forever,
+and it does not block the queue behind it. All three halves are visible above.
+
+  Received 3 times      t ~= 10s, 70s, 119s -- one per 60 s visibility window,
+                        each one a worker `unparseable` line
+  Redriven              t = 189s, on the 4th delivery attempt
+  ApproximateReceiveCount = 4, which is maxReceiveCount(3) + 1. SQS redrives
+                        when the count WOULD exceed the limit, not when it
+                        reaches it -- so "3 receives" means three failures
+                        tolerated, a fourth refused.
+  Body                  '{not valid json' -- byte-for-byte what was sent. An
+                        operator can read it, which `MAXLEN` eviction never
+                        allowed.
+  Behind it             the four good events were flushed at t~=20s and t~=30s
+                        (rows 1 then 3), long before the poison was resolved.
+                        Head-of-line blocking does not happen here because the
+                        poison message is INVISIBLE during its 60 s window,
+                        not parked at the front of the queue.
+
+WHY THE RETRIES LOOK SLOW, AND WHY THAT IS RIGHT
+189 s to quarantine one bad row reads badly until you ask what the alternative
+costs. The 60 s visibility timeout is sized for the WORKER's real failure --
+a lake write that is slow or briefly unavailable -- not for a parse error. A
+message that fails because S3 was having a bad minute should get its next
+try a minute later, not instantly; retrying a transient failure at full speed
+is how a backlog becomes an outage. Paying 189 s on the rare unparseable row
+is the price of not hammering S3 on the common one.
+
+ONE LOCAL/AWS DIFFERENCE, STATED SO IT IS NOT MISTAKEN FOR A RESULT
+  local  MessageRetentionPeriod 345600 s = 4 days (the SQS default; dev/
+         provision.py does not set it)
+  AWS    retention_period = Duration.days(usage_retention_days) = 14 days,
+         set on BOTH the queue and the DLQ in cdk/stack.py
+The "14 days" in design/13 and ARCHITECTURE.md is a property of the deployed
+stack and is verified in the synthesized template, NOT by this run.
+
+########## AND VERIFIED IN THE SYNTHESIZED TEMPLATE -- cdk synth LlmServingStack, exit 0
+
+  UsageTopic          AWS::SNS::Topic        DisplayName "INFO7375 usage events"
+  UsageQueue          AWS::SQS::Queue        MessageRetentionPeriod 1209600 (14 days)
+                                             VisibilityTimeout      60
+                                             RedrivePolicy          -> UsageDlq, maxReceiveCount 3
+  UsageDlq            AWS::SQS::Queue        MessageRetentionPeriod 1209600 (14 days)
+  Subscription        AWS::SNS::Subscription Protocol "sqs"
+                                             RawMessageDelivery true
+
+So the 14 days IS in the deployed stack, on the dead-letter queue as well as
+the main queue -- which is the one that matters: a message is only interesting
+in the DLQ if it is still there when somebody looks. The local run above used
+the SQS default of 4 days because dev/provision.py does not set retention; the
+redrive BEHAVIOUR it demonstrates is identical, and the retention number is
+this template's, not that run's.
+
+RawMessageDelivery true is why the worker parses the body directly instead of
+unwrapping an SNS envelope -- the same setting dev/provision.py passes locally,
+which is what makes the local run a test of the deployed code path.
+
+########## WHAT A USAGE ROW ACTUALLY CARRIES -- schema widened 2026-12-14
+
+Five fields were added. Every one of them was ALREADY MEASURED somewhere in
+the request path and thrown away at the lake boundary, which is the cheapest
+kind of gap to close.
+
+  trace_id                the full trace root. Joins by equality to the ALB
+                          access log and to the X-Amzn-Trace-Id response
+                          header; the gateway's own log lines carry only the
+                          last 12 hex digits, so joining to THOSE is a suffix
+                          match. Also the nearest thing to a primary key --
+                          the tail is at-least-once, so duplicate rows are
+                          possible and nothing could collapse them before.
+  model                   constant today. The point is that it is recorded
+                          today: a second lane or a model upgrade cannot
+                          retrofit this onto rows already written.
+  input_tokens            PREFILL, from ctx.input_charged -- what the prompt
+                          actually cost at the bucket. The lake used to
+                          report what a turn PRODUCED and not what it COST,
+                          while the entire capacity argument for this system
+                          is prefill against decode.
+  admission_wait_ms       what the GATEWAY cost, separate from what the model
+                          cost. ttft_ms includes the queued wait inside the
+                          engine; this does not.
+  inflight_at_admission   concurrency as this request saw it.
+
+MEASURED, one idle request then a burst of 30:
+
+  idle          admission_wait_ms 2.3    ttft_ms 416.3
+  under load    admission_wait_ms 4.4 -- 18.0
+
+  That separation is the reason to carry both numbers. 18 ms of chain against
+  416 ms of model says the queue is the engine's, not ours -- a claim that
+  previously had no field to rest on.
+
+  inflight_at_admission across the burst: 1,2,3,4,5,6,7,8,9,10,11,12
+  Twelve distinct values, and 12 is exactly max_inflight (max_num_seqs 8 +
+  queue_depth_max 4). The field tracks the ramp to the ceiling and stops.
+
+  trace_id distinct on 12 of 12 rows.
+
+########## A LIMIT OF THE LAKE, FOUND WHILE VERIFYING THIS -- THEN CLOSED
+
+FOUND. A burst of 30 produced 18 sheds and the lake received ZERO shed rows.
+
+  main.py  rejection = await PIPELINE.run(ctx)
+           if rejection is not None: return rejection   <- returned here
+           stats = new_stats(req, ctx)                  <- never reached
+
+A refused request returned before stats existed, so it never reached settle()
+and never emitted. The lake held ADMITTED REQUESTS ONLY -- survivorship bias
+in the one dimension this system is actually about. "What fraction was
+refused, and why" could not be asked of the lake at all.
+
+AND A SECOND, WORSE ONE ON THE AGENT PATH. /v1/agent takes its slot mid-stream,
+and its outer `finally` DOES call settle() -- so a shed there did emit a row,
+carrying the "ok" that new_stats() sets by default. A refusal filed as a
+success is worse than a refusal filed nowhere: the first corrupts the success
+rate, the second merely omits.
+
+CLOSED. The chain already knew which stage refused; it was only logged.
+  pipeline.py   ctx.refused_by = stage.name, recorded BEFORE unwind()
+  main.py       emit_refusal() on both refusing paths, built from new_stats()
+                so the refused row and the served row cannot drift apart
+  main.py       the agent mid-stream shed now sets stats["outcome"]
+
+`outcome` is the STAGE NAME, so the lake answers not just "was it refused"
+but which gate did it: output_budget, input_budget, rate_limit, input_safety
+or admission. Five different operational stories that were one missing row.
+
+MEASURED, after the change -- 1 oversized max_tokens, 1 oversized prompt,
+then a burst of 30:
+
+  outcome          n    mean total_ms   inflight_at_admission
+  ok              12         2999.2     1..12
+  admission       18           10.1     12   <- exactly max_inflight
+  input_budget     1            0.1     -1   <- never reached admission
+  output_budget    1            0.1     -1
+
+  Refusing cost 9.1 ms against 2999.2 ms to serve -- 330x cheaper -- and now
+  computable FROM THE LAKE rather than only from CloudWatch.
+
+  (9.1 ms is the mean across all 20 refusals, weighted by n:
+  (18*10.1 + 0.1 + 0.1) / 20. Corrected 2026-12-14: this line read
+  "13.4 ms ... 223x", which is not derivable from the table above it.
+  The ratio to quote on the day is still 752x from 15-redis-engine-rerun.txt
+  -- 150 arrivals on the shipped engine, against this 32-request burst.)
+
+  The -1 is not a gap. inflight_at_admission is set by the Admission stage,
+  so a request refused by a cheaper gate never had one -- and a budget
+  rejection reports no concurrency rather than a 0 that would read as "the
+  system was idle". Likewise admission_wait_ms is null on every refusal: no
+  lease was granted, so there is no wait to report.
+
+The operational path is unchanged and still authoritative for alerting: the
+Admission stage emits Shed=1 to CloudWatch and /debug/slots keeps the
+admitted/shed counters. Every shed number in 09-artillery-local.txt came from
+those, and still does. The lake is now the HISTORICAL view of the same event,
+which is the split this design argues for everywhere else.
+
+Whether this made refusing expensive is re-measured in 14-refusal-cost-rerun.txt.

@@ -20,7 +20,7 @@ orphaned buckets nobody remembers creating, each one still billing. Flip to
 retain the moment a file in there belongs to someone who would miss it.
 
 WHAT IT REPLACES. With ARTIFACT_BUCKET unset the gateway falls back to
-ValkeyBlobStore, which writes the file BYTES into the cache with SETEX
+RedisBlobStore, which writes the file BYTES into the cache with SETEX
 (artifact_store.py line 40 and line 120). That is not merely the wrong tier
 for blobs. The cache also holds the token bucket, and TAKE_LUA reads
 
@@ -203,6 +203,35 @@ class ArtifactStorageStack(Stack):
             ],
         )
 
+        # ADDED: the analytics lake. The worker service in stack.py drains the
+        # usage stream into here, one whole-object PUT per batch, partitioned
+        # dt=YYYY-MM-DD/hh=HH so Athena can skip days rather than scan them.
+        #
+        # SEPARATE from the artifact bucket on purpose -- see names.usage_bucket.
+        # Artifacts are meant to expire; usage history is meant to survive, and
+        # one bucket cannot hold both rules without one of them being wrong.
+        usage_bucket = s3.Bucket(
+            self,
+            "UsageBucket",
+            bucket_name=names.usage_bucket(self.account, self.region),
+            removal_policy=removal_policy,
+            auto_delete_objects=destroying,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            enforce_ssl=True,
+            versioned=False,
+            lifecycle_rules=[
+                s3.LifecycleRule(
+                    id="abort-incomplete",
+                    enabled=True,
+                    abort_incomplete_multipart_upload_after=Duration.days(1),
+                ),
+                # The batches are small and numerous, which is exactly the
+                # shape Glacier's per-object overhead punishes. Keep them in
+                # Standard; at this volume the whole lake is cents.
+            ],
+        )
+
         table = dynamodb.Table(
             self,
             "ArtifactTable",
@@ -241,6 +270,7 @@ class ArtifactStorageStack(Stack):
         CfnOutput(self, "ArtifactBucketName", value=bucket.bucket_name)
         CfnOutput(self, "ArtifactTableName", value=table.table_name)
         CfnOutput(self, "ModelBucketName", value=model_bucket.bucket_name)
+        CfnOutput(self, "UsageBucketName", value=usage_bucket.bucket_name)
         CfnOutput(
             self,
             "DeployHint",

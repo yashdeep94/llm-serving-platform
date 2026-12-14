@@ -11,7 +11,7 @@
 # actually wrote -- admission control, the token bucket, the abort path, the
 # ops panel -- on any laptop.
 #
-#   docker compose up --build          # valkey + mock engine + gateway + UI
+#   docker compose up --build          # redis + mock engine + gateway + UI
 #   open http://localhost:8000         # the SPA, served by the gateway
 #   open http://localhost:8000/ops     # the operator panel
 #
@@ -21,14 +21,17 @@
 services:
   # Shared state. NOT optional: the token bucket and the admission counters
   # must be shared, or N gateway tasks enforce N times the intended limit.
-  # Valkey rather than Redis because that is what ElastiCache deploys -- same
-  # protocol, same client, same Lua, ~20% cheaper managed.
-  valkey:
-    image: valkey/valkey:8-alpine
+  # Redis, matching cache_engine's deployed default (cdk/stack.py) so the
+  # local engine and the ElastiCache one are the same thing. This ran
+  # valkey/valkey:8-alpine until 2026-12-14; Valkey is BSD where Redis 7.4+
+  # is RSALv2/SSPL, and that was the reason. One engine end to end won,
+  # because the wire protocol is identical and nothing here branches on it.
+  redis:
+    image: redis:8-alpine
     ports:
       - "6379:6379"
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -38,7 +41,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      SERVED_MODEL_NAME: "${SERVED_MODEL_NAME:-qwen3-14b-awq}"
       MODEL_LABEL: "${MODEL_LABEL:-Qwen3-14B}"
       MAX_NUM_SEQS: "8"          # small, so admission control is reachable
       # Overridable so the bake-off can run the SAME stack with the engine's
@@ -62,7 +65,7 @@ services:
       - "8080:8080"
     environment:
       MODEL_DIR: "/models/model"
-      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      SERVED_MODEL_NAME: "${SERVED_MODEL_NAME:-qwen3-14b-awq}"
       MODEL_LABEL: "${MODEL_LABEL:-Qwen3-14B}"
       MAX_NUM_SEQS: "32"
       MAX_MODEL_LEN: "8192"
@@ -85,21 +88,21 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      valkey:
+      redis:
         condition: service_healthy
     environment:
-      INFERENCE_URL: "http://inference:8080"
-      REDIS_URL: "redis://valkey:6379"
+      INFERENCE_URL: "${INFERENCE_URL:-http://inference:8080}"
+      REDIS_URL: "redis://redis:6379"
       # Native tool calling, off by default here as in production. The right
       # vLLM --tool-call-parser for this model is unresolved and needs the
       # real engine, so this exercises the gateway's half only:
       #   NATIVE_TOOLS=on docker compose up -d --build gateway
       NATIVE_TOOLS: "${NATIVE_TOOLS:-off}"
-      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      SERVED_MODEL_NAME: "${SERVED_MODEL_NAME:-qwen3-14b-awq}"
       MODEL_LABEL: "${MODEL_LABEL:-Qwen3-14B}"
       INFERENCE_READ_TIMEOUT_S: "60"
-      MAX_NUM_SEQS: "8"          # must match the engine's
-      QUEUE_DEPTH_MAX: "4"       # small locally, so shedding is easy to show
+      MAX_NUM_SEQS: "${MAX_NUM_SEQS:-8}"   # must match the engine's
+      QUEUE_DEPTH_MAX: "${QUEUE_DEPTH_MAX:-4}"   # small locally, so shedding is easy to show
       MAX_OUTPUT_TOKENS: "2048"
       # Overridable for the bake-off. The limiter is still CONSULTED on every
       # request either way -- same Lua, same round trip -- it just always
@@ -107,7 +110,10 @@ services:
       # of being refused. Both variants get the identical override.
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
       ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
-      SAFETY_MODE: "off"
+      USER_REFILL_TPS: "${USER_REFILL_TPS:-1000}"
+      USER_BURST_TOKENS: "${USER_BURST_TOKENS:-20000}"
+      SAFETY_MODE: "${SAFETY_MODE:-off}"
+      SAFETY_SECRET: "${SAFETY_SECRET:-BLUEFALCON42}"
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"      # no CloudWatch locally
       EXPOSE_DEBUG: "true"
@@ -119,11 +125,20 @@ services:
       # sign-out button appeared to be missing.
       AUTH_MODE: "${AUTH_MODE:-off}"
       OPS_ADMINS: "${OPS_ADMINS:-}"   # with AUTH_MODE off there is nobody to check
-      # off | log | stream.  `log` is the default and the honest baseline --
-      # structured JSON to stdout, which in production is CloudWatch Logs.
-      # `stream` is the event-driven variant: append to a Valkey stream and
-      # let the worker drain it. See services/gateway/analytics.py.
-      ANALYTICS_MODE: "${ANALYTICS_MODE:-log}"
+      # off | log | sns.  `log` is the honest baseline -- structured JSON to
+      # stdout, which in production is CloudWatch Logs. `sns` is the
+      # event-driven variant and the default: publish to an SNS topic, which
+      # fans out to an SQS queue the worker drains. Replaced a Redis stream
+      # on 2026-12-14. See services/gateway/analytics.py.
+      ANALYTICS_MODE: "${ANALYTICS_MODE:-sns}"
+      USAGE_TOPIC_ARN: "arn:aws:sns:us-east-1:000000000000:capstone-usage"
+      AWS_ENDPOINT_URL: "http://localstack:4566"
+      # Dummy credentials for localstack. On AWS the task role supplies
+      # these and none of the three lines exist -- which is exactly why
+      # the publish failed here first: no task role, no credentials.
+      AWS_ACCESS_KEY_ID: "localkey"
+      AWS_SECRET_ACCESS_KEY: "localsecret"
+      AWS_DEFAULT_REGION: "us-east-1"
 
   # --------------------------------------------------------------------------
   # ARCHITECTURE BAKE-OFF. Local experiment; none of this is deployed.
@@ -145,7 +160,7 @@ services:
       context: .
       dockerfile: services/limiter/Dockerfile
     environment:
-      REDIS_URL: "redis://valkey:6379"
+      REDIS_URL: "redis://redis:6379"
       MAX_INFLIGHT: "12"          # must match the gateway's own arithmetic
       LEASE_TTL_S: "90"
       # The limits now live HERE, not in the gateway -- that is what moving
@@ -157,8 +172,10 @@ services:
       # before any percentile.
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
       ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
+      USER_REFILL_TPS: "${USER_REFILL_TPS:-1000}"
+      USER_BURST_TOKENS: "${USER_BURST_TOKENS:-20000}"
     depends_on:
-      valkey:
+      redis:
         condition: service_healthy
 
   # Byte-identical to `gateway` except for LIMITER_URL. That is the whole
@@ -172,21 +189,24 @@ services:
     ports:
       - "8010:8000"
     depends_on:
-      valkey:
+      redis:
         condition: service_healthy
     environment:
-      INFERENCE_URL: "http://inference:8080"
-      REDIS_URL: "redis://valkey:6379"
+      INFERENCE_URL: "${INFERENCE_URL:-http://inference:8080}"
+      REDIS_URL: "redis://redis:6379"
       LIMITER_URL: "http://limiter:8000"
-      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      SERVED_MODEL_NAME: "${SERVED_MODEL_NAME:-qwen3-14b-awq}"
       MODEL_LABEL: "${MODEL_LABEL:-Qwen3-14B}"
       INFERENCE_READ_TIMEOUT_S: "60"
-      MAX_NUM_SEQS: "8"
-      QUEUE_DEPTH_MAX: "4"
+      MAX_NUM_SEQS: "${MAX_NUM_SEQS:-8}"
+      QUEUE_DEPTH_MAX: "${QUEUE_DEPTH_MAX:-4}"
       MAX_OUTPUT_TOKENS: "2048"
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
       ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
-      SAFETY_MODE: "off"
+      USER_REFILL_TPS: "${USER_REFILL_TPS:-1000}"
+      USER_BURST_TOKENS: "${USER_BURST_TOKENS:-20000}"
+      SAFETY_MODE: "${SAFETY_MODE:-off}"
+      SAFETY_SECRET: "${SAFETY_SECRET:-BLUEFALCON42}"
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"
       EXPOSE_DEBUG: "true"
@@ -210,26 +230,40 @@ services:
     volumes:
       - ./experiments/results:/results
 
-  # Drains the usage stream into a partitioned "lake". Stands in for Firehose
-  # writing Parquet to S3. See services/worker/main.py.
-  #   ANALYTICS_MODE=stream docker compose --profile events up -d
+  # Long-polls the usage SQS queue and writes batches into the S3 lake,
+  # hour-partitioned. This is the SAME service the CDK stack runs as
+  # AnalyticsWorker, against the same code, the same queue semantics and the
+  # same bucket layout -- localstack is the only difference, and it is one
+  # environment variable. See services/worker/main.py.
+  #   docker compose --profile events up -d --build
   worker:
     profiles: ["events"]
     build:
       context: .
       dockerfile: services/worker/Dockerfile
     environment:
-      REDIS_URL: "redis://valkey:6379"
-      ANALYTICS_STREAM: "events:usage"
-      ANALYTICS_GROUP: "lake"
+      # SNS -> SQS, replacing the Redis stream (2026-12-14). No REDIS_URL:
+      # the worker does not speak to the cache at all any more.
+      USAGE_QUEUE_URL: "http://localstack:4566/000000000000/capstone-usage-events"
       BATCH_MAX: "${BATCH_MAX:-200}"
       BATCH_SECONDS: "${BATCH_SECONDS:-10}"
-      LAKE_DIR: "/lake"
-    volumes:
-      - ./experiments/lake:/lake
+      # Short poll locally. 20 s is right in AWS where an empty receive costs
+      # money; locally it only makes a demo look hung.
+      SQS_WAIT_SECONDS: "${SQS_WAIT_SECONDS:-2}"
+      # The lake is S3 here exactly as it is on AWS -- localstack stands in,
+      # and the two ENDPOINT_URLs are the only lines that differ between the
+      # two. There is no local-filesystem mode: the deployed shape is the one
+      # shape that gets exercised. See services/worker/main.py.
+      LAKE_BUCKET: "capstone-usage"
+      LAKE_PREFIX: "usage"
+      S3_ENDPOINT_URL: "http://localstack:4566"
+      AWS_ENDPOINT_URL: "http://localstack:4566"
+      AWS_ACCESS_KEY_ID: "localkey"
+      AWS_SECRET_ACCESS_KEY: "localsecret"
+      AWS_DEFAULT_REGION: "us-east-1"
     depends_on:
-      valkey:
-        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
 
   # --------------------------------------------------------------------------
   # THE HYBRID. Not an experiment -- this is the recommended shape.
@@ -261,26 +295,37 @@ services:
     ports:
       - "8020:8000"
     depends_on:
-      valkey:
+      redis:
         condition: service_healthy
     environment:
-      INFERENCE_URL: "http://inference:8080"
-      REDIS_URL: "redis://valkey:6379"
+      INFERENCE_URL: "${INFERENCE_URL:-http://inference:8080}"
+      REDIS_URL: "redis://redis:6379"
       BUILDER_URL: "http://builder:8000"
-      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      SERVED_MODEL_NAME: "${SERVED_MODEL_NAME:-qwen3-14b-awq}"
       MODEL_LABEL: "${MODEL_LABEL:-Qwen3-14B}"
       INFERENCE_READ_TIMEOUT_S: "60"
-      MAX_NUM_SEQS: "8"
-      QUEUE_DEPTH_MAX: "4"
+      MAX_NUM_SEQS: "${MAX_NUM_SEQS:-8}"
+      QUEUE_DEPTH_MAX: "${QUEUE_DEPTH_MAX:-4}"
       MAX_OUTPUT_TOKENS: "2048"
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
       ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
-      SAFETY_MODE: "off"
+      USER_REFILL_TPS: "${USER_REFILL_TPS:-1000}"
+      USER_BURST_TOKENS: "${USER_BURST_TOKENS:-20000}"
+      SAFETY_MODE: "${SAFETY_MODE:-off}"
+      SAFETY_SECRET: "${SAFETY_SECRET:-BLUEFALCON42}"
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"
       EXPOSE_DEBUG: "true"
       OPS_ADMINS: ""
-      ANALYTICS_MODE: "${ANALYTICS_MODE:-log}"
+      ANALYTICS_MODE: "${ANALYTICS_MODE:-sns}"
+      USAGE_TOPIC_ARN: "arn:aws:sns:us-east-1:000000000000:capstone-usage"
+      AWS_ENDPOINT_URL: "http://localstack:4566"
+      # Dummy credentials for localstack. On AWS the task role supplies
+      # these and none of the three lines exist -- which is exactly why
+      # the publish failed here first: no task role, no credentials.
+      AWS_ACCESS_KEY_ID: "localkey"
+      AWS_SECRET_ACCESS_KEY: "localsecret"
+      AWS_DEFAULT_REGION: "us-east-1"
       TRACE_SAMPLE_RATE: "${TRACE_SAMPLE_RATE:-1.0}"
 
   # --------------------------------------------------------------------------
@@ -295,13 +340,13 @@ services:
   # lifecycle rules, which is the thing being tested here. (MinIO's Docker
   # Hub image now requires a login.)
   localstack:
-    profiles: ["durable"]
+    profiles: ["durable", "events"]
     # PINNED to 3, deliberately. `latest` is now the licensed pro image and
     # exits on startup without an auth token -- which is a supply-chain
     # surprise worth not inheriting on demo morning.
     image: localstack/localstack:3
     environment:
-      SERVICES: "s3,dynamodb"
+      SERVICES: "s3,dynamodb,sns,sqs"
       DEBUG: "0"
     ports:
       - "4566:4566"
@@ -311,10 +356,10 @@ services:
       timeout: 4s
       retries: 30
 
-  # Creates the bucket and the table, then exits. Idempotent, so bringing the
-  # profile up twice is not an error.
+  # Creates the buckets, the table and the SNS->SQS bus with its DLQ, then
+  # exits. Idempotent, so bringing the profile up twice is not an error.
   provision:
-    profiles: ["durable"]
+    profiles: ["durable", "events"]
     build:
       context: .
       dockerfile: dev/Dockerfile.provision
@@ -327,8 +372,18 @@ services:
       AWS_DEFAULT_REGION: "us-east-1"
       S3_ENDPOINT_URL: "http://localstack:4566"
       DDB_ENDPOINT_URL: "http://localstack:4566"
+      AWS_ENDPOINT_URL: "http://localstack:4566"
       ARTIFACT_BUCKET: "capstone-artifacts"
       ARTIFACT_TABLE: "capstone-state"
+      LAKE_BUCKET: "capstone-usage"
+      # The bus. These three names and the two numbers below must match the
+      # CDK block in cdk/stack.py, or the DLQ behaviour proved locally is not
+      # the behaviour that deploys.
+      USAGE_TOPIC_NAME: "capstone-usage"
+      USAGE_QUEUE_NAME: "capstone-usage-events"
+      USAGE_DLQ_NAME: "capstone-usage-events-dlq"
+      USAGE_DLQ_MAX_RECEIVES: "3"
+      USAGE_VISIBILITY_S: "60"
 
   # The gateway, pointed at the durable stores. Same image as `gateway`.
   gateway-durable:
@@ -339,31 +394,36 @@ services:
     ports:
       - "8030:8000"
     depends_on:
-      valkey:
+      redis:
         condition: service_healthy
     environment:
-      INFERENCE_URL: "http://inference:8080"
-      REDIS_URL: "redis://valkey:6379"
-      SERVED_MODEL_NAME: "qwen3-14b-awq"
+      INFERENCE_URL: "${INFERENCE_URL:-http://inference:8080}"
+      REDIS_URL: "redis://redis:6379"
+      SERVED_MODEL_NAME: "${SERVED_MODEL_NAME:-qwen3-14b-awq}"
       MODEL_LABEL: "${MODEL_LABEL:-Qwen3-14B}"
       INFERENCE_READ_TIMEOUT_S: "60"
-      MAX_NUM_SEQS: "8"
-      QUEUE_DEPTH_MAX: "4"
+      MAX_NUM_SEQS: "${MAX_NUM_SEQS:-8}"
+      QUEUE_DEPTH_MAX: "${QUEUE_DEPTH_MAX:-4}"
       MAX_OUTPUT_TOKENS: "2048"
       ANON_REFILL_TPS: "${ANON_REFILL_TPS:-300}"
       ANON_BURST_TOKENS: "${ANON_BURST_TOKENS:-10000}"
-      SAFETY_MODE: "off"
+      USER_REFILL_TPS: "${USER_REFILL_TPS:-1000}"
+      USER_BURST_TOKENS: "${USER_BURST_TOKENS:-20000}"
+      SAFETY_MODE: "${SAFETY_MODE:-off}"
+      SAFETY_SECRET: "${SAFETY_SECRET:-BLUEFALCON42}"
       ENABLE_THINKING: "false"
       EMIT_METRICS: "false"
       EXPOSE_DEBUG: "true"
       # The only profile that runs with auth ON, because it is the only one
       # where signing in buys anything: chat sync needs a verified `sub`, and
       # an anonymous owner is a browser cookie rather than an account.
-      # The dev verifier shares its signing secret through Valkey, so this
+      # The dev verifier shares its signing secret through Redis, so this
       # also exercises the multi-task path the CDK runs with gateway_count 2.
       AUTH_MODE: "dev"
       OPS_ADMINS: "${OPS_ADMINS:-ops@example.com}"
-      ANALYTICS_MODE: "${ANALYTICS_MODE:-log}"
+      ANALYTICS_MODE: "${ANALYTICS_MODE:-sns}"
+      USAGE_TOPIC_ARN: "arn:aws:sns:us-east-1:000000000000:capstone-usage"
+      AWS_ENDPOINT_URL: "http://localstack:4566"
       AWS_ACCESS_KEY_ID: "localkey"
       AWS_SECRET_ACCESS_KEY: "localsecret"
       AWS_DEFAULT_REGION: "us-east-1"

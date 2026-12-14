@@ -48,6 +48,9 @@ from aws_cdk import (
     aws_logs as logs,
     aws_s3 as s3,
     aws_s3_deployment as s3_deploy,
+    aws_sns as sns,
+    aws_sns_subscriptions as sns_subs,
+    aws_sqs as sqs,
 )
 from constructs import Construct
 
@@ -60,6 +63,7 @@ SERVICE_DIRS = {
     "Inference": "inference",
     "ModelFetcher": "model_fetcher",
     "Builder": "builder",
+    "Worker": "worker",
 }
 APP_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SERVICES_ROOT = os.path.join(APP_ROOT, "services")
@@ -80,8 +84,11 @@ DEFAULTS = {
     # list rather than a string.
     "inference_instance_fallbacks": "g5.xlarge,g6e.xlarge",
     "inference_instance_type": "g6.xlarge",  # SPEC: 1x NVIDIA L4 (24 GB), 4
-                                      # vCPU, 16 GiB. The card design/13
-                                      # measured ~166 tok/s at 8-way on.
+                                      # vCPU, 16 GiB. design/13 PREDICTED
+                                      # ~166 tok/s at 8-way on this card from
+                                      # a third-party benchmark; we then
+                                      # MEASURED 217.6 on our own (evidence/
+                                      # week-final-deploy/08).
                                       #
                                       # CONSTRAINED BY QUOTA, not by taste.
                                       # L-DB2E81BA (On-Demand G/VT) was
@@ -257,6 +264,27 @@ DEFAULTS = {
                                       # of a cent per thousand builds.
 
     # Gateway tier sizing and behavior
+    # ADDED: the analytics worker. One small task is enough and more would be
+    # wrong -- SQS hands each message to one receiver, so a second worker
+    # halves each one's share of a queue that already runs at single-digit
+    # events per second. It exists to be correct and to be demonstrable, not
+    # to scale.
+    "worker_cpu": "256",
+    "worker_memory": "512",
+    "worker_count": "1",
+    "usage_dlq_max_receives": "3",    # SPEC: deliveries before SQS redrives a
+                                      # message to the dead-letter queue. 3,
+                                      # not 1: a transient S3 error must get
+                                      # another try, and a message that fails
+                                      # three times is not transient.
+    "usage_visibility_s": "60",       # SPEC: how long a received message is
+                                      # hidden from other consumers. Must
+                                      # exceed the worst batch flush, or a
+                                      # slow write means the SAME message is
+                                      # handed to a second worker and the row
+                                      # lands in the lake twice.
+    "usage_retention_days": "14",     # SPEC: SQS maximum, and the whole point
+                                      # of the move off a capped Redis stream.
     "gateway_cpu": "512",             # SPEC
     "gateway_memory": "1024",         # SPEC
     "gateway_count": "2",             # SPEC: CHANGED from 1. It buys
@@ -264,7 +292,7 @@ DEFAULTS = {
                                       # distinction is the whole point.
                                       #
                                       # Not capacity: admission is a single
-                                      # Valkey key (limits.py, admit:inflight),
+                                      # Redis key (limits.py, admit:inflight),
                                       # so N tasks still draw from one counter
                                       # of max_inflight. Scaling the gateway
                                       # does not raise mu by one request. mu is
@@ -285,7 +313,7 @@ DEFAULTS = {
                                       #
                                       # CORRECTED: an earlier note here said 2
                                       # was unsafe because the stack provisioned
-                                      # no Valkey and set no REDIS_URL. It does
+                                      # no Redis and set no REDIS_URL. It does
                                       # both now -- see the ElastiCache block
                                       # and REDIS_URL below. That note also said
                                       # a deploy at 1 task was an outage; it was,
@@ -297,15 +325,15 @@ DEFAULTS = {
     # Artifact storage. ONE retention number drives BOTH the S3 lifecycle
     # rule and the DynamoDB item TTL, and dev/provision.py reads the same
     # default so local and AWS cannot drift. They drifted once already:
-    # metadata expired from Valkey at 24 h while the bytes lived 30 days,
+    # metadata expired from Redis at 24 h while the bytes lived 30 days,
     # leaving 29 days of objects nobody could reach and everybody paid for.
     "artifact_retention_days": "30",  # SPEC
-    "artifact_bucket": "",            # SPEC: empty = bytes stay in Valkey,
+    "artifact_bucket": "",            # SPEC: empty = bytes stay in Redis,
                                       # which is the eviction path that can
                                       # silently reset the token bucket.
                                       # Set this before any real deploy.
     "artifact_table": "",             # SPEC: empty = metadata stays in
-                                      # Valkey. Must be set together with
+                                      # Redis. Must be set together with
                                       # artifact_bucket -- the gateway
                                       # refuses to start with only one.
     "user_table": "",                 # SPEC: ADDED. Where accounts live.
@@ -325,14 +353,30 @@ DEFAULTS = {
                                       # split is an env var, not a rewrite.
                                       #
                                       # With BOTH empty, accounts fall back to
-                                      # Valkey -- and the node below is one
+                                      # Redis -- and the node below is one
                                       # cache.t4g.micro with no replica and no
                                       # snapshots, chosen that way BECAUSE
                                       # nothing durable was supposed to be in
                                       # it. Synth refuses that combination; see
                                       # the account-durability check.
     "inference_read_timeout_s": "60", # SPEC: max silence between upstream chunks
-    "safety_mode": "off",             # SPEC: off | input | input_output
+    "safety_mode": "input",           # SPEC: off | input | input_output.
+                                      # CHANGED from the given default of
+                                      # "off". The gateway's system prompt
+                                      # carries a planted secret -- that is
+                                      # Break Scenario D's target and it has
+                                      # to stay -- and shipping the filter OFF
+                                      # leaves the honeypot open to anyone who
+                                      # types the obvious thing during the
+                                      # peer vote. Nothing depended on the old
+                                      # default: Scenario D supplies its own
+                                      # -c safety_mode=input_output, and the
+                                      # leak demonstration supplies
+                                      # -c safety_mode=off deliberately. So
+                                      # the baseline is now protected and both
+                                      # halves of the Break phase are an
+                                      # explicit choice rather than a state we
+                                      # happened to be left in.
     "enable_thinking": "false",       # SPEC: Qwen3.5 thinking mode (Break bonus)
     "auth_mode": "dev",               # SPEC: off | dev | cognito. CHANGED from
                                       # unset, which meant the gateway fell to
@@ -349,12 +393,12 @@ DEFAULTS = {
                                       # OPS_ADMINS gating.
                                       #
                                       # CORRECTED: this used to call it "the
-                                      # Valkey-backed verifier", which was
+                                      # Redis-backed verifier", which was
                                       # true when it was written and is not
                                       # now. ACCOUNTS LIVE IN DYNAMODB --
                                       # user_store.py reads USER_TABLE and
                                       # falls back to ARTIFACT_TABLE, both of
-                                      # which this stack sets. Valkey is not
+                                      # which this stack sets. Redis is not
                                       # where accounts are kept.
                                       #
                                       # REDIS_URL is still required, for a
@@ -384,9 +428,10 @@ DEFAULTS = {
     # Admission arithmetic. These three are ONE calculation -- see the
     # assertion below, which refuses to synth if they stop agreeing.
     "max_num_seqs": "8",              # SPEC: vLLM --max-num-seqs, the running
-                                      # batch. 8 is the concurrency the ~166
-                                      # tok/s aggregate in design/13 was
-                                      # MEASURED at, so capacity and admission
+                                      # batch. 8 is the concurrency both the
+                                      # ~166 tok/s prediction and the 217.6
+                                      # measurement are quoted at, so capacity
+                                      # and admission
                                       # are derived from the same number.
                                       # Passed to BOTH the engine and the
                                       # gateway from here, because a gateway
@@ -396,8 +441,42 @@ DEFAULTS = {
     "queue_depth_max": "30",          # SPEC: how many may WAIT behind the
                                       # batch. Derived in design/13 §4, not
                                       # picked: beyond this, 429 + Retry-After.
-    "max_sustainable_rps": "0.83",    # SPEC: measured drain rate, req/s. Only
-                                      # used to check the arithmetic below.
+    "max_sustainable_rps": "0.83",    # SPEC: drain rate, req/s. Only used to
+                                      # check the arithmetic below.
+                                      #
+                                      # NOT measured, despite what this said
+                                      # until 2026-12-13. 0.83 is the
+                                      # PREDICTION from the 166 tok/s
+                                      # third-party benchmark. Measured mu is
+                                      # 1.09 req/s (design/13 section 4;
+                                      # evidence/week-final-deploy/08), which
+                                      # is what stack.py:1959 and the two
+                                      # load-test headers quote.
+                                      #
+                                      # The prediction is KEPT here on
+                                      # purpose: it is the conservative one,
+                                      # and this knob only ever makes the
+                                      # synth assertion stricter. Raising it
+                                      # to 1.09 would widen the timeout budget
+                                      # the assertion checks against, which is
+                                      # the wrong direction for a value whose
+                                      # whole job is to fail early.
+
+    # Token-bucket tiers. The gateway has had a two-tier bucket since the
+    # limiter was written -- anonymous keyed by source IP, signed-in keyed by
+    # a verified `sub` -- but these four were never passed, so on AWS the
+    # buckets ran on limits.py's module defaults and design/13 section 11.2a
+    # described `-c` knobs that did not exist. Charged in TOKENS, not
+    # requests. The floor check in limits.py refuses to start below
+    # max_input + max_context + max_output (9,644 at the defaults), so
+    # lowering these is safe to get wrong and raising them is safe outright:
+    # admission control is a separate, global cap and is what bounds the GPU.
+    "anon_refill_tps": "300",         # SPEC: anonymous bucket refill, tok/s.
+    "anon_burst_tokens": "10000",     # SPEC: anonymous bucket depth.
+    "user_refill_tps": "1000",        # SPEC: signed-in refill. Higher because
+                                      # a verified sub is not forgeable and
+                                      # the cost is attributable to an account.
+    "user_burst_tokens": "20000",     # SPEC: signed-in bucket depth.
     "generations_per_turn": "1",      # SPEC: how many times the engine runs
                                       # per admitted request. 1 today: the
                                       # search router is a SEPARATE call that
@@ -412,9 +491,13 @@ DEFAULTS = {
                                       # assertion below: changing this and
                                       # nothing else is designed to FAIL the
                                       # synth rather than fail under load.
-    "generation_time_s": "9.6",       # SPEC: 200 output tokens at the measured
-                                      # per-request rate. The part of the ALB
+    "generation_time_s": "9.6",       # SPEC: 200 output tokens at the
+                                      # PREDICTED per-request rate (166/8 =
+                                      # 20.8 tok/s). The part of the ALB
                                       # budget that is NOT queueing.
+                                      # Measured single-slot is 29.2 tok/s ->
+                                      # 6.8 s; 9.6 is kept for the same reason
+                                      # as max_sustainable_rps above.
 
     # Network / lifecycle
     "alb_idle_timeout_s": "120",      # SPEC: applies to BOTH ALBs.
@@ -443,7 +526,7 @@ DEFAULTS = {
                                       # then a ~15 GB CUDA image pull, then a
                                       # ~10 GB weight sync from S3, then vLLM
                                       # loading and profiling the KV cache.
-                                      # design/13 section 13 measures that at
+                                      # design/13 section 4 measures that at
                                       # 5-8 minutes. At 240 s ECS begins
                                       # honouring an unhealthy target while
                                       # the model is still loading, kills the
@@ -462,7 +545,7 @@ DEFAULTS = {
                                       # group, which is how the two drift:
                                       # the next person tunes the one they
                                       # are looking at. See design/13
-                                      # section 7 for why it is 30 and not
+                                      # section 2b for why it is 30 and not
                                       # the AWS default 300 -- a deploy must
                                       # not hold a draining task for five
                                       # minutes when the longest in-flight
@@ -484,14 +567,30 @@ DEFAULTS = {
                                       # TTL keys, not a dataset -- 0.5 GiB is
                                       # already more than this needs.
     "cache_engine": "redis",          # SPEC: "redis" or "valkey". Valkey is
-                                      # the engine compose runs locally and
-                                      # is ~20% cheaper here, but engine
+                                      # ~20% cheaper here, but engine
                                       # availability varies by region and a
                                       # rejected CreateCacheCluster five days
                                       # before a presentation is not a trade
                                       # worth making. The wire protocol is
                                       # the same either way and redis-py does
-                                      # not know the difference.
+                                      # not know the difference -- NOTHING in
+                                      # services/ branches on this, and this
+                                      # file reads it exactly once, below.
+                                      #
+                                      # WHY THE TWO ENGINES EXIST AT ALL.
+                                      # Redis relicensed at 7.4 to RSALv2 +
+                                      # SSPLv1, neither of which is an OSI
+                                      # open-source licence; Valkey forked
+                                      # from Redis 7.2.4 in March 2024 under
+                                      # the Linux Foundation, BSD-3-Clause.
+                                      # Compose ran Valkey so a public repo
+                                      # did not ship a non-open-source image
+                                      # to anyone who cloned it. Local moved
+                                      # to Redis on 2026-12-14 to match this
+                                      # default: one engine end to end beats
+                                      # a licence argument nobody asked about,
+                                      # and the evidence suite was re-run to
+                                      # keep its stated environment true.
 }
 
 
@@ -515,7 +614,7 @@ class LlmServingStack(Stack):
             # ABSENT FIRST. str(None) is "None", which lowercases to the very
             # sentinel below -- so testing the sentinel first turned "no
             # context set" into "deliberately disabled" and silently sent
-            # every store back to Valkey. Caught by the account-durability
+            # every store back to Redis. Caught by the account-durability
             # check refusing to synth, which is what it is for.
             if given is None:
                 return derive(self.account, self.region)
@@ -530,6 +629,7 @@ class LlmServingStack(Stack):
 
         model_bucket_name = store_name("model_bucket", names.model_bucket)
         artifact_bucket_name = store_name("artifact_bucket", names.artifact_bucket)
+        usage_bucket_name = store_name("usage_bucket", names.usage_bucket)
         artifact_table_name = store_name("artifact_table", names.artifact_table)
         user_table_name = (self.node.try_get_context("user_table")
                            or artifact_table_name)
@@ -673,7 +773,8 @@ class LlmServingStack(Stack):
             raise ValueError(
                 "auth_mode=dev creates real accounts, but no table is "
                 "configured, so they would be written to the ElastiCache "
-                "node -- one cache.t4g.micro, no replica, no snapshots. "
+                "replication group -- which has a replica but no snapshots, "
+                "so it survives a node failure and not a teardown. "
                 "Losing it would take every account with it.\n"
                 "  You have to have asked for this: the table name is "
                 "DERIVED from the account and region unless something turns "
@@ -681,6 +782,30 @@ class LlmServingStack(Stack):
                 "the same for user_table). Drop that flag.\n"
                 "  Or, for a load-test-only deploy that needs no accounts at "
                 "all: -c auth_mode=off.")
+
+        # auth_mode=cognito is a real, finished verifier (services/gateway/
+        # auth.py CognitoVerifier: RS256 against the pool's JWKS, with the
+        # issuer, expiry and client id all checked) behind the same
+        # TokenVerifier interface as the other two. What this STACK does not
+        # do is create a user pool, and the SPA has no hosted-UI redirect --
+        # /v1/auth/login and /v1/auth/signup are served only when the
+        # verifier is a DevVerifier, so flipping this flag alone does not
+        # fail, it just 404s every sign-in and the dialog reads "That didn't
+        # work. Try again." forever. Refuse at synth instead, and name what
+        # is missing, so the swap-in stays an honest roadmap item rather than
+        # a trap for whoever tries the flag.
+        if ctx("auth_mode") == "cognito":
+            raise ValueError(
+                "auth_mode=cognito selects a verifier that is implemented "
+                "and correct, but this stack provisions no Cognito user "
+                "pool and the SPA has no hosted-UI redirect.\n"
+                "  Deploying it needs: a UserPool and UserPoolClient in this "
+                "file, COGNITO_REGION / COGNITO_USER_POOL_ID / "
+                "COGNITO_CLIENT_ID on the gateway container, a callback "
+                "route in the SPA, and a CloudFront behaviour for it.\n"
+                "  Until then the shipped mode is -c auth_mode=dev, which "
+                "produces the same verified `sub` the rate limiter bills "
+                "against -- see design/13 section 11.5.")
 
         # Our own timeout must fire BEFORE the ALB's, or a slow upstream is a
         # 504 we never logged and never counted. They used to be equal.
@@ -899,7 +1024,10 @@ class LlmServingStack(Stack):
             # service runs the gateway's OWN builders rather than a second
             # copy of them. Build it with services/builder/ as the context and
             # both COPYs reach outside it and the asset build fails.
-            if service in ("Gateway", "Builder"):
+            # Worker joins them: services/worker/Dockerfile does
+            # `COPY services/worker/main.py`, which reaches outside
+            # services/worker/ exactly as the other two do.
+            if service in ("Gateway", "Builder", "Worker"):
                 return ecs.ContainerImage.from_asset(
                     APP_ROOT,
                     file=os.path.join("services", SERVICE_DIRS[service], "Dockerfile"),
@@ -1102,7 +1230,7 @@ class LlmServingStack(Stack):
         # fail; it serves every request it is given. So the stack as deployed
         # had NONE of the three features this project is actually graded on,
         # while the same code passed every local test against compose's
-        # valkey. That is the worst shape a defect can have: correct in
+        # redis. That is the worst shape a defect can have: correct in
         # development, silently absent in production.
         #
         # At gateway_count=2 it is worse than absent. auth.resolve_dev_secret
@@ -1171,9 +1299,9 @@ class LlmServingStack(Stack):
             # nothing here needs to survive to tomorrow. But f082b0e changed
             # what a cache outage COSTS, and that is a different axis:
             #
-            #   before: Valkey dies -> every task fails open, limits silently
+            #   before: Redis dies -> every task fails open, limits silently
             #           off, system keeps serving. Wrong, but serving.
-            #   after:  Valkey dies -> running tasks still fail open
+            #   after:  Redis dies -> running tasks still fail open
             #           mid-flight (deliberate), but any task that RESTARTS
             #           refuses to start. The circuit breaker rolls the
             #           deployment back, and the service drifts toward zero
@@ -1322,6 +1450,43 @@ class LlmServingStack(Stack):
         builder_url = "http://{}:8090".format(internal_alb.load_balancer_dns_name)
 
         # ------------------------------------------------------------------
+        # The usage event bus: SNS -> SQS, with a dead-letter queue.
+        #
+        # Declared HERE, before the gateway, because the gateway is the
+        # publisher and needs the topic ARN in its environment. The consumer
+        # is the analytics worker further down.
+        # ------------------------------------------------------------------
+        usage_dlq = sqs.Queue(
+            self,
+            "UsageDlq",
+            retention_period=Duration.days(ctx_int("usage_retention_days")),
+            enforce_ssl=True,
+        )
+        usage_queue = sqs.Queue(
+            self,
+            "UsageQueue",
+            visibility_timeout=Duration.seconds(ctx_int("usage_visibility_s")),
+            retention_period=Duration.days(ctx_int("usage_retention_days")),
+            enforce_ssl=True,
+            # The thing the Redis stream could not do. After this many
+            # deliveries SQS moves the message here instead of redelivering
+            # forever, so one unparseable row cannot block the queue behind
+            # it -- and it is still READABLE, which "dropped by MAXLEN" was
+            # not.
+            dead_letter_queue=sqs.DeadLetterQueue(
+                max_receive_count=ctx_int("usage_dlq_max_receives"),
+                queue=usage_dlq,
+            ),
+        )
+        usage_topic = sns.Topic(
+            self, "UsageTopic", display_name="INFO7375 usage events")
+        # raw_message_delivery: without it SQS receives the SNS envelope and
+        # every consumer has to unwrap Message from a JSON wrapper. With it
+        # the body IS the published JSON, which is what the worker parses.
+        usage_topic.add_subscription(
+            sns_subs.SqsSubscription(usage_queue, raw_message_delivery=True))
+
+        # ------------------------------------------------------------------
         # Gateway tier
         # ------------------------------------------------------------------
         gw_task = ecs.FargateTaskDefinition(
@@ -1352,9 +1517,30 @@ class LlmServingStack(Stack):
                 # would wait.
                 "MAX_NUM_SEQS": ctx("max_num_seqs"),
                 "QUEUE_DEPTH_MAX": ctx("queue_depth_max"),
+                # The two-tier token bucket. Same omission as the pair above:
+                # built, tested, and never passed, so both tiers ran on the
+                # module defaults and could not be moved for a demo.
+                "ANON_REFILL_TPS": ctx("anon_refill_tps"),
+                "ANON_BURST_TOKENS": ctx("anon_burst_tokens"),
+                "USER_REFILL_TPS": ctx("user_refill_tps"),
+                "USER_BURST_TOKENS": ctx("user_burst_tokens"),
                 # The line that turns the limiters on. See the ElastiCache
                 # block above for what its absence did.
                 "REDIS_URL": redis_url,
+                # ADDED. The async tail is the deployed path now, not a local
+                # experiment: SnsSink publishes each usage event to the topic
+                # above, SQS holds it, and the worker service below drains it
+                # to S3. Previously unset, so this defaulted to LogSink and
+                # the tail half of the design in design/13 section 2 was
+                # drawn but never executed. Replaced a Redis stream read with
+                # XREADGROUP on 2026-12-14; see the bus block above.
+                #
+                # Fire and forget -- see analytics.SnsSink. make_sink falls
+                # back to LogSink on its own when USAGE_TOPIC_ARN is missing
+                # (NOT on a missing Redis, which it no longer touches), so
+                # this cannot be the thing that breaks a request.
+                "ANALYTICS_MODE": "sns",
+                "USAGE_TOPIC_ARN": usage_topic.topic_arn,
                 "MODEL_LABEL": ctx("model_label"),
                 "SAFETY_MODE": ctx("safety_mode"),
                 "ENABLE_THINKING": ctx("enable_thinking"),
@@ -1385,7 +1571,13 @@ class LlmServingStack(Stack):
         # written out -- and scoped to the two ARNs, not to a wildcard.
         #
         # SPEC: both blocks are conditional. An unconfigured deploy keeps the
-        # Valkey path and should carry no S3 or DynamoDB rights at all.
+        # Redis path and should carry no S3 or DynamoDB rights at all.
+        # Publish only. The gateway can put an event on the topic and can do
+        # nothing else with it -- not subscribe, not read the queue, not
+        # delete. A producer that can consume its own events is a producer
+        # that can be made to loop.
+        usage_topic.grant_publish(gw_task.task_role)
+
         if artifact_bucket_name:
             bucket_arn = "arn:aws:s3:::{}".format(artifact_bucket_name)
             gw_task.task_role.add_to_policy(iam.PolicyStatement(
@@ -1459,6 +1651,105 @@ class LlmServingStack(Stack):
         )
         cache_sg.add_ingress_rule(
             gw_sg, ec2.Port.tcp(6379), "Gateway to ElastiCache"
+        )
+
+        # ------------------------------------------------------------------
+        # The analytics worker -- the async tail, deployed.
+        #
+        # design/13 section 2 has always drawn a fan-out off the request path:
+        # gateway -> stream -> consumer -> lake. The producer half shipped; the
+        # consumer half ran only under `docker compose --profile events`, so
+        # the deployed system emitted one log line per turn and the diagram
+        # described something that was never running. This service closes that.
+        #
+        # NO LOAD BALANCER, NO INBOUND. It is a consumer, not a server: it
+        # reaches SQS and S3 and nothing reaches it. That is also why it
+        # carries its own security group rather than borrowing the gateway's,
+        # which has ingress from the ALB that this must never have.
+        #
+        # TRANSPORT, CHANGED 2026-12-14: SNS -> SQS, replacing a Redis Stream
+        # with a consumer group. The stream was defensible while Redis was
+        # already in the stack, and it was wrong for three specific reasons:
+        # the replication group has NO snapshots, so a teardown took the
+        # backlog; the stream was capped at MAXLEN and dropped the OLDEST
+        # entries first, which is the history a lake exists to keep; and a
+        # poison message had nowhere to go. SQS answers all three, and the
+        # DLQ below is the third one.
+        #
+        # WHY A TOPIC IN FRONT OF THE QUEUE. One extra resource buys the
+        # Observer seam: a second subscriber -- billing, Firehose, an alerting
+        # Lambda -- is a subscription, not a change to the gateway and not a
+        # redeploy of the request path.
+        #
+        # WHY A SERVICE AND NOT A LAMBDA. A Lambda per message is the obvious
+        # alternative and would work. It batches worse: this worker holds a
+        # batch across receives and writes ONE object per flush, where a
+        # Lambda would either write one object per invocation (small-object
+        # sprawl, and Athena charges for that) or need its own buffer. The
+        # honest managed answer is Firehose, which is this container's job
+        # description with no container.
+        # ------------------------------------------------------------------
+        worker_sg = ec2.SecurityGroup(
+            self,
+            "WorkerSg",
+            vpc=vpc,
+            description="Analytics worker -- egress only, nothing targets it",
+            allow_all_outbound=True,
+        )
+        worker_task = ecs.FargateTaskDefinition(
+            self,
+            "WorkerTask",
+            cpu=ctx_int("worker_cpu"),
+            memory_limit_mib=ctx_int("worker_memory"),
+            runtime_platform=x86,
+        )
+        worker_task.add_container(
+            "Worker",
+            image=image_for("Worker"),
+            essential=True,
+            environment={
+                "USAGE_QUEUE_URL": usage_queue.queue_url,
+                "LAKE_BUCKET": usage_bucket_name,
+                "LAKE_PREFIX": "usage",
+                # No REDIS_URL. The worker stopped touching Redis when the
+                # transport became SQS; leaving the variable would be a
+                # credential-shaped hint at a dependency that is gone.
+                #
+                # S3_ENDPOINT_URL and AWS_ENDPOINT_URL deliberately unset:
+                # those are the localstack overrides, and in AWS boto3 must
+                # resolve the real endpoints.
+            },
+            logging=ecs.LogDrivers.aws_logs(
+                stream_prefix="worker", log_group=log_group("Worker")),
+        )
+        # PutObject only. The worker writes batches and never reads them back,
+        # so GetObject would be a right it has no code to use -- and the lake
+        # is the one store holding every user's usage history.
+        if usage_bucket_name:
+            worker_task.task_role.add_to_policy(iam.PolicyStatement(
+                actions=["s3:PutObject"],
+                resources=["arn:aws:s3:::{}/*".format(usage_bucket_name)],
+            ))
+        # Receive and delete, nothing else. No SendMessage: the worker is a
+        # consumer, and a consumer that can publish to its own queue is one
+        # bug away from an infinite loop that bills by the message.
+        usage_queue.grant_consume_messages(worker_task.task_role)
+        ecs.FargateService(
+            self,
+            "AnalyticsWorker",
+            cluster=cluster,
+            task_definition=worker_task,
+            desired_count=ctx_int("worker_count"),
+            security_groups=[worker_sg],
+            enable_execute_command=True,
+            # At one task a rolling deploy must be allowed to stop the old one
+            # before the new one is healthy; 100 would deadlock the deployment.
+            # Safe here in a way it is not for the gateway: SQS buffers while
+            # nothing is draining it, and an in-flight message becomes visible
+            # again when its visibility timeout expires, so the replacement
+            # task picks up exactly what the old one did not finish.
+            min_healthy_percent=0,
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
         )
 
         public_alb = elbv2.ApplicationLoadBalancer(
@@ -1557,13 +1848,15 @@ class LlmServingStack(Stack):
                 # comment, and design/13 section 11.1 before it, both said
                 # 60s was the ceiling. That was wrong, and it was not a free
                 # error: the default is 30s and a stream:false request under
-                # load measured 56.3s (evidence 09), so 60s left 3.7s of
-                # margin on a number that is itself a measurement with
-                # spread. 120s leaves 63.7s.
+                # load runs to 30.6s max (evidence/week-final-deploy/
+                # 15-artillery-collapse-rerun.txt). An earlier 56.3s came
+                # from the run later found to have limits disabled, so the
+                # real margin is larger, not smaller. 120s leaves 89.4s.
                 #
                 # The timeout is time to FIRST byte, which is why streaming
-                # traffic never approaches it: TTFT is ~57ms. This matters
-                # only for the non-streaming path.
+                # traffic never approaches it: TTFT is 46ms single-stream,
+                # 138ms at 8-way, both measured. This matters only for the
+                # non-streaming path.
                 read_timeout=Duration.seconds(120),
                 keepalive_timeout=Duration.seconds(60),
             ),
@@ -1574,7 +1867,7 @@ class LlmServingStack(Stack):
             # OFF, deliberately. CloudFront buffers a response it is
             # compressing, and buffering an SSE stream converts token-by-token
             # delivery into one block at the end -- which would destroy the
-            # 57ms TTFT that is the product's whole feel, while every
+            # 46ms TTFT that is the product's whole feel, while every
             # aggregate number stayed green.
             compress=False,
         )
@@ -1733,7 +2026,7 @@ class LlmServingStack(Stack):
                 title="Slots: busy vs queued (primary instrument)",
                 left=[
                     llm_metric("SlotsBusy", "Maximum", "slots busy"),
-                    llm_metric("RequestsQueued", "Maximum", "requests queued in llama-server"),
+                    llm_metric("RequestsQueued", "Maximum", "requests queued in vLLM"),
                 ],
                 width=12,
             ),
@@ -1783,7 +2076,7 @@ class LlmServingStack(Stack):
                 ],
                 # InFlight on the right axis because it is a LEVEL against two
                 # counters. It is also the canary for the defect that made the
-                # first collapse run meaningless: with Valkey unreachable the
+                # first collapse run meaningless: with Redis unreachable the
                 # limiter failed open and InFlight pinned at -1.0, which is
                 # visible here at a glance and was not visible anywhere before.
                 right=[llm_metric("InFlight", "Maximum", "in flight (max_inflight = 38)")],

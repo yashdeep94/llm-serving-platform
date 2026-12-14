@@ -1,0 +1,102 @@
+THE ASYNC TAIL, END TO END -- 2026-12-14
+
+########## SUPERSEDED LATER THE SAME DAY -- READ THIS FIRST
+Everything below is a true record of the VALKEY-STREAM tail, which is what
+shipped first and what was measured here. The transport has since moved to
+SNS -> SQS; the closing section of this file ("WHAT IS STILL NOT BUILT")
+says SNS and SQS are not built, and that sentence is no longer true.
+
+  what still holds   the producer is fire-and-forget and never awaited; the
+                     worker is its own Fargate service; the lake is its own
+                     bucket, S3-only, one code path; and BOTH defects found
+                     here (unbounded memory on a lake outage, the
+                     .dockerignore that broke the durable profile) are fixed
+                     and still fixed.
+  what changed       XADD -> SNS Publish, XREADGROUP/XACK -> receive/delete,
+                     MAXLEN eviction -> 14-day retention, and the thing that
+                     forced the move: a poison message now redrives to a
+                     dead-letter queue instead of being acked away or
+                     retried forever.
+
+  the replacement run is 13-sqs-dlq.txt
+  the reasoning is design/13_final-design.md section 5
+
+This file is kept rather than rewritten because the comparison IS the
+argument: the stream was a defensible choice that one failure mode defeated,
+and that is more useful on a slide than pretending SQS was obvious.
+
+
+WHAT CHANGED AND WHY
+The producer half of the event tail had always shipped: analytics.StreamSink
+XADDs one usage event per turn, fire and forget. The consumer half ran only
+under a compose profile, and ANALYTICS_MODE defaulted to "log" with the CDK
+never setting it -- so the DEPLOYED system emitted a CloudWatch log line and
+the stream in design/13 section 2 was drawn but never executed.
+
+That is now closed. The gateway runs ANALYTICS_MODE=stream on AWS, the worker
+is its own Fargate service (AnalyticsWorker), and the lake is its own bucket.
+
+  worker had NO S3 support before this. It wrote to LAKE_DIR, a local
+  directory. Deploying that to Fargate would have drained the stream into an
+  ephemeral task filesystem -- a worse claim than the one being fixed. The
+  worker is now S3-only, with S3_ENDPOINT_URL pointing at localstack locally
+  and unset in AWS: ONE code path, so the deployed shape is the shape that
+  actually gets exercised.
+
+VERIFIED LOCALLY -- the same image the CDK deploys, against localstack
+
+  $ docker compose --profile events up -d --build
+  {"event":"group_created","stream":"events:usage","group":"lake"}
+  {"event":"worker_start","stream":"events:usage","consumer":"daac55eef134",
+   "bucket":"capstone-usage","prefix":"usage","endpoint":"http://localstack:4566"}
+
+  4 chat requests through /v1/chat, then:
+
+  worker      {"event":"flushed","rows":3,"total":3}
+  stream      XLEN events:usage          -> 4
+  lake        usage/dt=2026-12-14/hh=02/usage-023255-1.jsonl   769 B
+              usage/dt=2026-12-14/hh=02/usage-023306-1.jsonl   255 B
+  pending     XPENDING events:usage lake -> 0        <- everything acked
+
+  one row, verbatim:
+  {"event":"usage","ts":1797215572.952,"outcome":"ok","authenticated":false,
+   "owner_hash":"e29af3a7cb44dc82","output_tokens":2,"thinking_tokens":0,
+   "ttft_ms":188.48,"total_ms":260.3,"tokens_per_second":27.85,
+   "wants_file":false}
+
+  Note owner_hash, not a user id. The lake carries no identity.
+
+VERIFIED IN THE SYNTHESIZED TEMPLATE
+
+  ECS services        InferenceService, GatewayService, AnalyticsWorker
+  Gateway env         ANALYTICS_MODE = stream
+  Worker env          LAKE_BUCKET = info7375-usage-<account>-us-east-1
+                      S3_ENDPOINT_URL unset  <- real S3, not localstack
+  Worker IAM          s3:PutObject ONLY, on <bucket>/*
+                      no GetObject: the worker writes batches and never reads
+                      them back, and the lake holds every user's usage history
+  Buckets             info7375-artifacts-*, info7375-models-*, info7375-usage-*
+
+  cdk synth exit 0. Test suite: PASS 272  FAIL 0.
+
+TWO DEFECTS FOUND AND FIXED ON THE WAY
+
+1. Unbounded memory on a lake outage. The worker retried a failed flush but
+   kept READING new events each cycle and appending them to the same batch, so
+   an S3 outage ended as an OOM kill -- losing the batch the retry existed to
+   protect. It now stops reading while a flush is outstanding: the unacked
+   events are safe in the consumer group's pending list, and another worker in
+   the group can take new arrivals meanwhile.
+
+2. `.dockerignore` excluded `dev/`, so `COPY dev/provision.py` could not
+   resolve and `docker compose --profile durable` had been unbuildable -- the
+   error said "not found" and never mentioned .dockerignore. One negation
+   fixed it.
+
+WHAT IS STILL NOT BUILT, SAID PLAINLY  [SUPERSEDED -- see the header]
+SNS, SQS and EventBridge. The claim is NOT that they are unnecessary; it is
+that at this volume -- single-digit events per second, bounded by one L4 --
+a Valkey stream with a consumer group gives the same three properties people
+buy Kinesis for (at-least-once, parallelism, replay) for one XADD and one
+small task. Swapping in SQS is now a change of one component, not a feature
+that does not exist.

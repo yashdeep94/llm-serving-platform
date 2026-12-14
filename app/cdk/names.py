@@ -46,6 +46,18 @@ def artifact_bucket(account: str, region: str) -> str:
     return "{}-artifacts-{}-{}".format(PREFIX, account, region)
 
 
+def usage_bucket(account: str, region: str) -> str:
+    """The analytics lake -- one object per drained batch, hour-partitioned.
+
+    Its own bucket rather than a prefix in the artifact one, because the two
+    want opposite lifecycles: artifacts are deliberately short-lived (the
+    retention rule in storage_stack.py expires them), and usage history is
+    the thing you keep. Sharing a bucket would have meant one rule quietly
+    deleting the other's data.
+    """
+    return "{}-usage-{}-{}".format(PREFIX, account, region)
+
+
 def artifact_table(account: str, region: str) -> str:
     """Accounts, conversations and the artifact index -- one table.
 

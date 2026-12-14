@@ -24,3 +24,8 @@ load-test
 evidence
 scripts
 dev
+# ...except the one file a dev-profile image actually COPYs. `dev` above
+# excludes the directory, which silently broke `--profile durable`: the
+# provision image's `COPY dev/provision.py` could not resolve it and the
+# build failed with "not found" rather than anything mentioning this file.
+!dev/provision.py
