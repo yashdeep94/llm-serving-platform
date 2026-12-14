@@ -1,0 +1,90 @@
+TOKEN BUCKET + CACHE FAILURE, RE-RUN ON REDIS -- 2026-12-14T14:58:17Z
+engine: redis_version:8.12.2  (compose ran Valkey 8 until 2026-12-14; see the header note in README.md)
+
+########## 1. TOKEN BUCKET -- the limiter's Lua, against a real engine
+anon bucket: 10,000 burst, 300 tok/s refill. 10 concurrent x max_tokens=2000.
+Charge is estimate(prompt) + max_tokens, so the bucket cannot fund them all.
+
+  http=200 error=None retry_after_s=None
+  http=429 error=rate_limited retry_after_s=1
+  http=429 error=rate_limited retry_after_s=1
+  http=429 error=rate_limited retry_after_s=1
+  http=429 error=rate_limited retry_after_s=1
+  http=200 error=None retry_after_s=None
+  http=200 error=None retry_after_s=None
+  http=200 error=None retry_after_s=None
+  http=429 error=rate_limited retry_after_s=1
+  http=429 error=rate_limited retry_after_s=1
+  Counter({(429, 'rate_limited'): 6, (200, None): 4})
+
+  EXPECTED from the Valkey run: 4 x 200, 6 x 429 rate_limited.
+  THIS RUN: 4 x 200, 6 x 429.
+  The Lua is the engine-sensitive part of this system -- EVALSHA, a
+  ZSET and a hash mutated atomically. Same script, same arithmetic.
+
+########## 2. CACHE FAILURE -- fail open mid-flight, fail closed at startup
+--- healthy baseline ---
+  redis_backed=True degraded=False
+
+--- pause redis mid-flight, then send traffic ---
+  redis paused
+  request 1: http=200
+  request 2: http=200
+  request 3: http=200
+  degraded=True degraded_ops=9
+
+--- unpause and confirm recovery ---
+  redis unpaused
+  request after recovery: http=200
+  degraded=False degraded_ops=9
+
+  Fail OPEN mid-flight (requests keep returning 200 with the limiter
+  degraded) and edge-triggered recovery, both unchanged from Valkey.
+
+########## 3. COLLAPSE, RE-RUN ON REDIS -- same YAML, same settings
+
+Redis FLUSHALL'd and the gateway restarted first, so the counters and the
+token bucket both start empty. The first attempt at this was discarded: the
+bucket test above had drained the anon bucket minutes earlier, so 12 of its
+429s were `rate_limited` rather than `at_capacity` and the mix was not
+comparable to the baseline. Stated because a contaminated run that happens
+to look fine is the easiest kind of result to keep by accident.
+
+  http.codes.200       92
+  http.codes.429       58
+  http.responses      150
+  vusers.failed         0
+  counters   {'admitted': 92, 'shed': 58}   inflight=0
+
+  admitted(92) + shed(58) = 150 exactly, and `rate_limited` is ABSENT, so
+  every refusal was admission. That is the same 92/58 split the Valkey
+  baseline produced in 09-artillery-local.txt -- the engine change did not
+  move the admission decision at all, which is the thing that actually
+  matters here.
+
+  2xx mean   7743.7 ms
+  4xx mean     10.3 ms      p95 13.1    p99 22.0    max 43
+  RATIO       ~752x
+
+########## THE THREE RATIOS, AND WHICH ONE TO QUOTE
+
+  09   ~1056x   Valkey, build that did NOT record refusals
+  14    ~873x   Valkey, build that DOES record refusals
+  15    ~752x   Redis,  build that DOES record refusals   <- CURRENT
+
+QUOTE 752x. It is the only one measured on the engine and the build that
+will be presented.
+
+ON THE DRIFT FROM 873x TO 752x, HONESTLY
+The 4xx mean moved 8.7 -> 10.3 ms and p99 moved 10.9 -> 22.0. That is one
+run against one run, on a laptop that has been building containers and
+running a 14B model all day. It is NOT evidence that Redis is slower than
+Valkey on the refusal path, and it should not be presented as such: the
+sample is too small to separate an engine difference from machine noise,
+and no attempt was made to control for either.
+
+What IS solid across all three runs, because it is a decision and not a
+timing: 150 arrivals, ~92 served, ~58 refused, ZERO failures, and every
+refusal costing single-digit-to-low-double-digit milliseconds against
+multiple seconds to serve. The order of magnitude is the claim. The third
+significant figure is not.

@@ -2,10 +2,10 @@
 
 WHY THIS FILE EXISTS AT ALL
 ---------------------------
-Accounts used to live in Valkey, written directly by DevVerifier. That put
+Accounts used to live in Redis, written directly by DevVerifier. That put
 them on the wrong side of a line the rest of this service is careful about:
 
-    Valkey   -- derivable or short lived. Rate buckets, admission leases,
+    Redis   -- derivable or short lived. Rate buckets, admission leases,
                 the dev signing secret. Losing the node costs a reset.
     DynamoDB -- durable identity and metadata. Losing it costs data.
     S3       -- bytes.
@@ -74,14 +74,14 @@ class UserStore:
 
 
 class RedisUserStore(UserStore):
-    """Local development. Keeps the exact Valkey layout accounts have today.
+    """Local development. Keeps the exact Redis layout accounts have today.
 
     Not durable, and that is now stated rather than assumed: `docker compose
     down -v` takes the accounts with it, which is fine for a laptop and is
     why this is not what the deployed stack uses.
     """
 
-    name = "valkey"
+    name = "redis"
     durable = False
 
     def __init__(self, redis):
@@ -121,7 +121,7 @@ class DynamoUserStore(UserStore):
 
     Whole record as one JSON `doc` attribute, matching DynamoMetaStore: the
     service never queries on individual fields, and keeping the shape
-    identical to what the Valkey store returns is what stops the two
+    identical to what the Redis store returns is what stops the two
     implementations from drifting.
     """
 
@@ -149,7 +149,7 @@ class DynamoUserStore(UserStore):
                     Item={"pk": {"S": self._pk(email)},
                           "sk": {"S": "ACCOUNT"},
                           "doc": {"S": json.dumps(record)}},
-                    # Stronger than the Valkey version it replaces: one
+                    # Stronger than the Redis version it replaces: one
                     # conditional write, atomic at the item, so two
                     # simultaneous signups for the same address cannot both
                     # win and cannot leave a half-written record behind.
@@ -180,7 +180,7 @@ def make_user_store(redis) -> Optional[UserStore]:
     return would only push an `if` into auth.py for no gain.
 
     None means neither backend is available -- no table configured and no
-    Valkey -- which make_verifier turns into a refusal to start.
+    Redis -- which make_verifier turns into a refusal to start.
     """
     if USER_TABLE:
         return DynamoUserStore(USER_TABLE, DDB_ENDPOINT_URL)

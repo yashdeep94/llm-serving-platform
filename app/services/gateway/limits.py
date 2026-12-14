@@ -29,7 +29,7 @@ autoscaling guarantees:
     in-process token bucket   -> N tasks enforce N x the intended limit
     in-process admission count -> N tasks admit N x the intended depth
 
-So the counters live in Redis (ElastiCache Valkey), not in the process.
+So the counters live in Redis (ElastiCache Redis), not in the process.
 
 AND WHY NOT A BARE INCR/DECR
 ----------------------------
@@ -61,7 +61,7 @@ except Exception:                                      # pragma: no cover
     tracing = None
 
 # How often a CONTINUING outage may re-log. The first degraded op always
-# logs; after that this floor stops a Valkey outage from writing one line per
+# logs; after that this floor stops a Redis outage from writing one line per
 # request, which is its own kind of unreadable.
 DEGRADE_LOG_EVERY_S = float(os.environ.get("DEGRADE_LOG_EVERY_S", "30"))
 
@@ -149,7 +149,7 @@ USER_BURST_TOKENS = float(os.environ.get("USER_BURST_TOKENS", "20000"))
 
 
 def make_store(redis_url: str = ""):
-    """A Valkey handle for STORAGE, separate from the limiter's own.
+    """A Redis handle for STORAGE, separate from the limiter's own.
 
     WHY THIS IS NOT `limiter.redis`. It was, at 29 call sites in main.py --
     uploads, artifacts, the dev signing secret, the analytics stream. Reaching
@@ -157,7 +157,7 @@ def make_store(redis_url: str = ""):
     cost two real things rather than only being untidy:
 
       * With LIMITER_URL set, RemoteLimiter.redis is None BY DESIGN -- it owns
-        no Valkey. So the microservice shape could not store an artifact, could
+        no Redis. So the microservice shape could not store an artifact, could
         not accept an upload, and `make_verifier("dev", None)` raised outright:
         LIMITER_URL plus AUTH_MODE=dev refused to boot.
 
@@ -406,7 +406,7 @@ class Limiter:
 
         CHANGED, and this was the project's own Result 3 happening inside the
         component that experiment was about. Measured before this rewrite:
-        Valkey paused, three requests served with limits entirely OFF,
+        Redis paused, three requests served with limits entirely OFF,
         /health green throughout, and EXACTLY ONE log line ever produced --
         after which `degraded` stayed true forever, including long after
         recovery. Three separate defects in eight lines:
@@ -732,7 +732,7 @@ def owner_identity(request) -> Tuple[str, bool]:
     main.py and already on request.state by the time any route runs.
 
     The `anon:` prefix is not decoration. Owner keys from the two tiers share
-    one keyspace in Valkey, and a signed-in `sub` is also a hex string -- the
+    one keyspace in Redis, and a signed-in `sub` is also a hex string -- the
     prefix makes it impossible for a minted cookie value to ever name a real
     account's bucket.
     """

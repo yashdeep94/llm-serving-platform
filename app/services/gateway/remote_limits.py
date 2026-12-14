@@ -5,7 +5,7 @@ REMOTE PROXY, and the reason the bake-off is believable.
 Named precisely, because this file used to say "Strategy" while
 ARCHITECTURE.md said "Remote Proxy" and both cannot be the headline. Strategy
 is about interchangeable ALGORITHMS behind one interface; what varies here is
-not the algorithm -- it is the same Lua against the same Valkey either way --
+not the algorithm -- it is the same Lua against the same Redis either way --
 but WHERE it runs. A stand-in object that presents the real one's interface
 and forwards across a process boundary is a Remote Proxy. The choice between
 the two is made by a Simple Factory (`make_limiter`), which is the piece that
@@ -16,7 +16,7 @@ peek, acquire, release, inflight, bump, counters, capacity, backed -- so
 main.py holds one of them in one variable and never learns which. Switching
 the whole system between a monolith and a two-service deployment is therefore
 setting LIMITER_URL, and nothing else changes: same routes, same pipeline,
-same Lua, same Valkey.
+same Lua, same Redis.
 
 That matters for the measurement. If the microservice variant needed its own
 branch of the gateway, any latency difference could be the branch rather than
@@ -29,9 +29,9 @@ free. You can have the boundary without buying the network.
 
 FAILING OPEN, AND WHY IT IS WORSE HERE
 ---------------------------------------
-In-process, `Limiter` fails open when VALKEY is unreachable -- one dependency,
+In-process, `Limiter` fails open when REDIS is unreachable -- one dependency,
 and losing it degrades every caller equally. Out of process there are now TWO
-ways to lose the limiter: Valkey can be down, or the limiter service can be.
+ways to lose the limiter: Redis can be down, or the limiter service can be.
 The second one is new, it is caused entirely by the split, and it fails open
 the same way -- which is to say the system silently stops enforcing its own
 capacity limit because a container it did not used to need went away.
@@ -108,7 +108,7 @@ class RemoteLimiter:
 
     @property
     def redis(self):
-        # Nothing here owns a Valkey handle, and nothing needs one to.
+        # Nothing here owns a Redis handle, and nothing needs one to.
         #
         # This used to be the hole in the microservice shape: main.py reached
         # through the limiter for generic storage at 29 call sites, so with
@@ -120,7 +120,7 @@ class RemoteLimiter:
         #
         # Kept returning None rather than deleted, because `backed` and the
         # rest of this surface mirror Limiter and a missing attribute would
-        # be a different failure from an honest "I have no Valkey".
+        # be a different failure from an honest "I have no Redis".
         return None
 
     def capacity(self, authenticated: bool) -> int:

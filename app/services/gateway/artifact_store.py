@@ -2,7 +2,7 @@
 
 WHY THIS FILE EXISTS
 --------------------
-Artifacts used to be stored whole -- metadata and base64 bytes in one Valkey
+Artifacts used to be stored whole -- metadata and base64 bytes in one Redis
 value, up to ~2.7 MB each, 40 per owner. That is ~107 MB for one owner
 against an ElastiCache Serverless floor of 100 MB, and the owner key is
 caller-chosen, so the per-owner cap is not a system cap.
@@ -26,7 +26,7 @@ rate-limiting and admission-control outage, arriving silently, and it is the
 exact failure shape experiments/README.md Result 3 is built around.
 
 main.py already made this argument once, for uploads: "this is the SAME
-Valkey the token bucket and the admission leases live in... one client's
+Redis the token bucket and the admission leases live in... one client's
 attachments could switch off the admission control this project is about",
 and fixed it by storing extracted text rather than bytes. The argument was
 never applied to artifacts, which are the larger of the two. This file
@@ -37,7 +37,7 @@ THE PATTERN
 Strategy, selected by a Simple Factory on one environment variable --
 the same shape as every other swappable thing in this service.
 
-    ARTIFACT_BUCKET unset  -> ValkeyBlobStore  (unchanged behaviour)
+    ARTIFACT_BUCKET unset  -> RedisBlobStore  (unchanged behaviour)
     ARTIFACT_BUCKET set    -> S3BlobStore
 
 Both are exercised locally: `docker compose --profile s3 up` runs MinIO,
@@ -45,12 +45,12 @@ which speaks the same S3 API, so the code path that runs on AWS is the code
 path that runs on a laptop. A store that is only ever tested in production is
 not tested.
 
-WHAT STAYS IN VALKEY
+WHAT STAYS IN REDIS
 --------------------
 The METADATA record -- name, mime, size, kind, and the `source` markdown the
 revise path needs. A few KB, bounded, and it is genuinely cache: losing it
 costs a download, not an outage. Only the bytes move. That is the whole
-change, and it takes an owner's Valkey residency from ~107 MB to ~200 KB.
+change, and it takes an owner's Redis residency from ~107 MB to ~200 KB.
 """
 
 import asyncio
@@ -97,7 +97,7 @@ class BlobStore:
         """A time-limited URL another service may read this one object with.
 
         None means "this store cannot hand out capabilities", which is the
-        honest answer for Valkey and for the null store, and the caller has
+        honest answer for Redis and for the null store, and the caller has
         to have a plan for it rather than assume a URL.
 
         WHY A URL AND NOT THE BYTES. The document service is a Lambda behind
@@ -123,7 +123,7 @@ class BlobStore:
         return None
 
 
-class ValkeyBlobStore(BlobStore):
+class RedisBlobStore(BlobStore):
     """The original behaviour, kept and kept honest.
 
     This is not dead code and not a fallback nobody runs -- it is what the
@@ -133,7 +133,7 @@ class ValkeyBlobStore(BlobStore):
     on trust.
     """
 
-    name = "valkey"
+    name = "redis"
     durable = False
 
     def __init__(self, redis, ttl_s: int):
@@ -166,7 +166,7 @@ class S3BlobStore(BlobStore):
 
     Expiry is a BUCKET LIFECYCLE RULE, not a per-object TTL, because S3 has
     no per-object TTL. That is a real difference worth stating rather than
-    glossing: Valkey deletes at the second, S3 lifecycle runs roughly once a
+    glossing: Redis deletes at the second, S3 lifecycle runs roughly once a
     day. So the metadata record's TTL is what the read path trusts -- an
     object whose metadata has expired is unreachable the moment the metadata
     goes, whether or not the bytes are still sitting in the bucket. The
@@ -240,4 +240,4 @@ def make_blob_store(redis, ttl_s: int) -> BlobStore:
     """
     if ARTIFACT_BUCKET:
         return S3BlobStore(ARTIFACT_BUCKET, S3_ENDPOINT_URL, S3_PREFIX)
-    return ValkeyBlobStore(redis, ttl_s)
+    return RedisBlobStore(redis, ttl_s)

@@ -18,7 +18,7 @@ WHY TWO BACKENDS
 the `sub` claim is the identity. `DevVerifier` is local development: HS256 with
 a local secret and a tiny user store, so the whole sign-up/sign-in flow can
 be built and tested without provisioning a user pool. Where that store lives
--- DynamoDB when deployed, Valkey on a laptop -- is user_store.py's problem,
+-- DynamoDB when deployed, Redis on a laptop -- is user_store.py's problem,
 not this file's.
 
 They sit behind one `TokenVerifier` interface, so main.py never learns which is
@@ -85,8 +85,8 @@ async def resolve_dev_secret(redis, fallback: str) -> str:
     An explicit DEV_AUTH_SECRET still takes priority and is never stored; an
     operator who sets one has said what they want.
 
-    If Valkey cannot be reached the process keeps its own secret. That is not
-    a silent downgrade: the dev user store is in Valkey too, so a gateway that
+    If Redis cannot be reached the process keeps its own secret. That is not
+    a silent downgrade: the dev user store is in Redis too, so a gateway that
     cannot reach it cannot authenticate anyone anyway.
     """
     if os.environ.get("DEV_AUTH_SECRET"):
@@ -154,7 +154,7 @@ class TokenVerifier:
 
         Reported by /debug/config for the same reason the artifact stores
         are: it is a deployment fact that CANNOT be inferred from behaviour
-        until it is too late to check. A Valkey-backed account store and a
+        until it is too late to check. A Redis-backed account store and a
         DynamoDB-backed one sign people in identically, right up until the
         cache node is replaced and every account is gone. `None` for durable
         means the question does not apply because this verifier keeps no
@@ -198,7 +198,7 @@ class CognitoVerifier(TokenVerifier):
         # unlucky request arrives first after expiry -- so a slow or hanging
         # Cognito endpoint freezes every concurrent stream AND /health for as
         # long as it takes. At gateway_count 1 that is a total outage and the
-        # ALB deregisters the task. The Valkey client next door is configured
+        # ALB deregisters the task. The Redis client next door is configured
         # at socket_timeout=0.25 for an operation far cheaper than this one.
         self.jwks = PyJWKClient(
             self.issuer + "/.well-known/jwks.json", timeout=2)
@@ -370,7 +370,7 @@ def make_verifier(mode: str, redis, dev_secret: Optional[str] = None) -> TokenVe
             raise ValueError(
                 "AUTH_MODE=dev needs somewhere to keep accounts: set "
                 "USER_TABLE or ARTIFACT_TABLE for DynamoDB, or REDIS_URL "
-                "for the local Valkey store")
+                "for the local Redis store")
         return DevVerifier(users, dev_secret or DEV_SECRET)
     if mode == "cognito":
         return CognitoVerifier(COGNITO_REGION, COGNITO_USER_POOL_ID,

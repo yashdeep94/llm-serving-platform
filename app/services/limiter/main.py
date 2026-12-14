@@ -13,7 +13,7 @@ It is the most favourable split available, which is what makes the test fair:
 
   * it is on the hot path of EVERY request, so any cost shows up immediately
     rather than hiding in a rarely-taken branch
-  * it is genuinely self-contained -- one dependency (Valkey), no shared
+  * it is genuinely self-contained -- one dependency (Redis), no shared
     memory with the rest of the gateway, a small and obvious interface
   * it is the kind of thing people really do extract, because "rate limiting
     as a service" is a product category

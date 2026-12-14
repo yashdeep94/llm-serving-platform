@@ -34,7 +34,7 @@ else.
 
 WHY IT IS STATELESS, AND WHY THAT MATTERS BEYOND TIDINESS
 ----------------------------------------------------------
-It takes specs and returns bytes. It does not touch Valkey, does not know who
+It takes specs and returns bytes. It does not touch Redis, does not know who
 the owner is, and does not store anything -- the gateway still owns storage,
 eviction and the TTL. That keeps the security boundary where it already was
 (one service decides what a caller may read) and it is also what makes this

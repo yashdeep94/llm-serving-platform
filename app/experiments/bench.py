@@ -141,7 +141,7 @@ async def worker(client, url, budget, results, max_tokens, prompts=None):
 async def run(url: str, workers: int, requests: int, warmup: int,
               max_tokens: int, prompts=None):
     # Warm-up is not politeness. The first request through a fresh process
-    # pays for connection setup, the Lua script being loaded into Valkey, and
+    # pays for connection setup, the Lua script being loaded into Redis, and
     # Python importing whatever it imports lazily -- costs a real deployment
     # pays once and this benchmark would otherwise charge to whichever variant
     # happened to run first.

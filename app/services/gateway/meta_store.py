@@ -6,15 +6,15 @@ Moving the bytes to S3 fixed the eviction path, but it left something worse
 behind, and it took a question to notice it: *"so the artifact is still
 stored under S3, we are just caching it in the cache, right?"*
 
-No. And that was the problem. After the byte split, Valkey held the ONLY copy
+No. And that was the problem. After the byte split, Redis held the ONLY copy
 of the metadata -- including `blob`, the pointer to the object. S3 held bytes
-that nothing could address. So Valkey was not a cache of anything; it was the
+that nothing could address. So Redis was not a cache of anything; it was the
 authoritative index, in a store whose own documentation says durability is
 not supported, with a 24-hour TTL in front of a 30-day lifecycle.
 
 Two consequences, both real:
 
-  * Lose Valkey and every artifact becomes unreachable, while the bytes stay
+  * Lose Redis and every artifact becomes unreachable, while the bytes stay
     in the bucket, billed, forever.
   * From hour 24 the metadata expires and the bytes do not. 29 days of
     objects nobody can reach and everybody pays for.
@@ -25,14 +25,14 @@ durable. ARTIFACT_RETENTION_DAYS is that number: it sets the DynamoDB item's
 `ttl` and the S3 lifecycle rule, and dev/provision.py and the CDK stack both
 read it so they cannot drift.
 
-Once metadata is durable, Valkey becomes what it was wrongly assumed to be
+Once metadata is durable, Redis becomes what it was wrongly assumed to be
 already -- a cache. Losing it costs a slower read, not a lost file.
 
 THE PATTERN
 -----------
 Strategy + Simple Factory, same as every other swappable thing here.
 
-    ARTIFACT_TABLE unset -> ValkeyMetaStore (unchanged, 24 h, not durable)
+    ARTIFACT_TABLE unset -> None, i.e. stay in Redis (unchanged, 24 h, not durable)
     ARTIFACT_TABLE set   -> DynamoMetaStore (ARTIFACT_RETENTION_DAYS, durable)
 
 THE KEY DESIGN
@@ -107,7 +107,7 @@ class DynamoMetaStore(MetaStore):
     service never does -- every read is "give me this owner's artifacts" or
     "give me this one by id". In exchange, adding a field to an artifact
     record never needs a migration, and the shape stays identical to what the
-    Valkey store holds, so the two implementations cannot drift apart in what
+    Redis store holds, so the two implementations cannot drift apart in what
     they return.
     """
 
@@ -177,7 +177,7 @@ class DynamoMetaStore(MetaStore):
                     continue
                 out.append(json.loads(item["doc"]["S"]))
             # Newest first, to match what the sidebar showed when this was a
-            # Valkey sorted set. The sort key is the id, not a timestamp, so
+            # Redis sorted set. The sort key is the id, not a timestamp, so
             # ordering has to come from the record.
             out.sort(key=lambda r: r.get("created_at", 0), reverse=True)
             return out
@@ -191,11 +191,11 @@ class DynamoMetaStore(MetaStore):
 
 def make_meta_store(retention_days: int = ARTIFACT_RETENTION_DAYS
                     ) -> Optional[MetaStore]:
-    """Simple Factory. None means "stay on Valkey", which is the default.
+    """Simple Factory. None means "stay on Redis", which is the default.
 
     Returning None rather than a Null Object is deliberate and matches
     make_builder_client: the two paths differ in more than behaviour -- the
-    Valkey path maintains a sorted-set index and an eviction cap that
+    Redis path maintains a sorted-set index and an eviction cap that
     DynamoDB does not need, so main.py genuinely has to branch. A no-op that
     quietly did nothing would lose files without an error.
     """

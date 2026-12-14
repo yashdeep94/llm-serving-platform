@@ -39,7 +39,7 @@ opens and calls return None immediately for OPEN_FOR_S. One trial request
 is let through after that (half-open); if it succeeds the breaker closes.
 
 The choice of state is worth stating: the breaker is PER PROCESS, in memory,
-not shared through Valkey. Shared state would trip faster across the fleet,
+not shared through Redis. Shared state would trip faster across the fleet,
 but it would also make document building depend on the store whose outage
 the limiter already has to survive -- and the failure it protects against is
 a local one, since each gateway task holds its own connection pool to the

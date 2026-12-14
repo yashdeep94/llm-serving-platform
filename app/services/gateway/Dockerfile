@@ -42,6 +42,6 @@ EXPOSE 8000
 # per-process state you add would be duplicated per worker (the Week 3
 # per-worker cache problem again). Scale with more tasks.
 #
-# This is also why the token bucket and admission counters live in Valkey: at
+# This is also why the token bucket and admission counters live in Redis: at
 # more than one task, in-process counters enforce N times the intended limit.
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--timeout-keep-alive", "75"]
