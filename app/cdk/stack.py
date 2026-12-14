@@ -1734,7 +1734,7 @@ class LlmServingStack(Stack):
         # consumer, and a consumer that can publish to its own queue is one
         # bug away from an infinite loop that bills by the message.
         usage_queue.grant_consume_messages(worker_task.task_role)
-        ecs.FargateService(
+        worker_service = ecs.FargateService(
             self,
             "AnalyticsWorker",
             cluster=cluster,
@@ -2117,6 +2117,15 @@ class LlmServingStack(Stack):
         CfnOutput(self, "ClusterName", value=cluster.cluster_name)
         CfnOutput(self, "GatewayServiceName", value=gw_service.service_name)
         CfnOutput(self, "InferenceServiceName", value=inf_service.service_name)
+        # ADDED: the analytics tail, for RUNBOOK section 6.5. A tail that has
+        # stopped draining looks exactly like one that is working: the gateway
+        # publishes to SNS, counts a failure into `analytics_dropped`, and
+        # serves the request anyway. Nothing user-facing changes when this
+        # breaks, so it has to be checked on purpose -- and these three are
+        # what checking it needs.
+        CfnOutput(self, "WorkerServiceName", value=worker_service.service_name)
+        CfnOutput(self, "UsageQueueUrl", value=usage_queue.queue_url)
+        CfnOutput(self, "UsageDlqUrl", value=usage_dlq.queue_url)
         CfnOutput(
             self,
             "DashboardUrl",

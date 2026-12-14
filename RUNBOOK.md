@@ -37,6 +37,75 @@ destroy fails partway with the stack in `DELETE_FAILED`.
 
 ---
 
+## 0.5 Capturing the run
+
+Every `.txt` in `evidence/` is captured terminal output, and the design
+documents cite them by line. A step that is not captured did not happen as far
+as the report is concerned, so set this up **before** §1 rather than
+reconstructing it afterwards.
+
+Pick a directory per deploy cycle. Do not write into an existing one — the
+2026-12-13 set is the record of what was true on 2026-12-13, and overwriting
+it loses the ability to say what changed:
+
+```bash
+export EV="$(git rev-parse --show-toplevel)/evidence/week-final-aws-rerun"
+mkdir -p "$EV"
+```
+
+Then one helper, which writes the header this directory's files all share and
+still prints to the screen so you can watch the deploy:
+
+```zsh
+cap() {
+  local f="$EV/$1" title="$2"; shift 2
+  local -a q; q=( "${(@q-)@}" )
+  { printf '# %s\n# %s\n\n$ %s\n\n' \
+      "$title" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${q[*]}"
+    "$@" 2>&1
+  } | tee "$f"
+}
+```
+
+`${(@q-)@}` is zsh, and it is what makes the recorded `$ ...` line
+re-pasteable: each argument is quoted as it was received, so a path with a
+space or an embedded JSON body comes back out of the file exactly as it went
+in. Under bash the whole function still runs, but drop to `"$*"` there and
+accept that the header is a paraphrase.
+
+Use it by putting the command after the title, unquoted:
+
+```bash
+cap 01-preflight.txt "Account, region and GPU quota before deploying" \
+  aws sts get-caller-identity --query "[Account,Arn]" --output text
+```
+
+`cap` runs the command directly rather than through a shell, so a pipe or a
+redirection inside it will not work. When you need one — most of the `curl`
+checks pretty-print through `python3 -m json.tool` — hand it a shell on
+purpose:
+
+```bash
+cap 07-smoke-test.txt "A real generation through the public ALB" \
+  zsh -c 'curl -s $BASE_URL/v1/chat -H "content-type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"say hello\"}],\"stream\":false,\"max_tokens\":64}" | python3 -m json.tool'
+```
+
+**Number files in the order things happened, not the order you wish they
+had.** A failed deploy, a bad measurement and the rerun that replaced it are
+all evidence; `10-ROOT-CAUSE-limits-were-off.txt` is the most useful file in
+the 12-13 directory and it exists because a green result was wrong. Keep the
+failures, and head the superseded file so nobody quotes it — the 🔴 box in
+`week-final-deploy/README.md` is the pattern.
+
+**`cap` captures text. Screenshots are manual** — `ui-NN-what-it-shows.png`,
+named for what the picture proves rather than when it was taken.
+
+Write the directory's `README.md` at the end, not the start. It is the index
+that says which files carry the argument and which exist only for the record,
+and that is not knowable until the runs are done.
+
+---
+
 ## 1. Prerequisites — check these before anything else
 
 ```bash
@@ -126,10 +195,48 @@ One command. Both stacks, no arguments, nothing to copy between them:
 cd "app/cdk"
 source "../../../.design/bin/activate"
 cdk deploy --all --require-approval never -c health_grace_s=1800 \
-  -c ops_admins=you@example.com
+  -c ops_admins=you@example.com \
+  -c anon_burst_tokens=120000 -c anon_refill_tps=4000
 ```
 
 Drop the `health_grace_s` override once the model is in S3.
+
+**The two anonymous-bucket overrides are a presentation decision, and they are
+in the command so they cannot be forgotten.** The shipped defaults are 10,000
+tokens at 300 tok/s, and `design/13` argues for those; every number in
+`evidence/` was measured against them. Raise them on any deploy an audience
+touches, for two reasons.
+
+*Anonymous callers are bucketed by IP, and behind CloudFront that is the wrong
+IP.* `limits.py` `billing_identity` takes the LAST entry of `X-Forwarded-For`,
+which is correct against a direct ALB client — every earlier entry is
+client-supplied and forgeable — but a CDN adds a hop, so the chain reaching
+the ALB reads `<viewer>, <cloudfront-pop>` and the last entry is the edge POP.
+One room on one campus network is one POP, so every anonymous viewer shares a
+single bucket. The real fix is the second-to-last entry, trusted only when the
+last one is a CloudFront POP per the managed prefix list; that is not a change
+to make days before a demo.
+
+*A load test someone else wrote can exhaust the bucket before admission
+fills.* Each request is charged `prompt + max_tokens`. `load-test.yml` charges
+about 213 tokens and bottoms the default bucket out at roughly half — which is
+why its measured `rate_limited` count is 0. At `max_tokens=1000` the charge is
+about 1,013, the bucket empties in seconds, and the 429s come back as
+`rate_limited` rather than `at_capacity` — the same status code telling a
+different story than the one the system is being presented for. At 120,000 /
+4,000 a 1,000-token test at 2.5 req/s drains 2,533 tok/s against 4,000 of
+refill and never binds.
+
+Neither override moves a measured number: throughput, μ, TTFT, p99 and the
+admitted/shed split do not depend on the bucket so long as it never binds.
+`/debug/config` will report the raised values, so note the override on any
+screenshot that goes in the report.
+
+**Hand out `$BASE_URL` for load tests and `$EDGE_URL` for browsing.** Artillery
+against the ALB gets the caller's own IP and its own bucket; against CloudFront
+it would share the room's. §11.1 of `design/13` keeps load tests off the CDN
+for a separate reason — connection reuse at the edge would be measured instead
+of admission control — and both reasons point the same way.
 
 **Do not drop `ops_admins`.** It defaults to empty, which means *nobody*, and
 the operations console then answers 404 to everyone including you. That is the
@@ -201,11 +308,22 @@ export CLUSTER=$(get ClusterName)
 export GATEWAY_SERVICE=$(get GatewayServiceName)
 export INFERENCE_SERVICE=$(get InferenceServiceName)
 export DASHBOARD_URL="$(get DashboardUrl)"
+export WORKER_SERVICE=$(get WorkerServiceName)
+export USAGE_QUEUE_URL=$(get UsageQueueUrl)
+export USAGE_DLQ_URL=$(get UsageDlqUrl)
+export USAGE_BUCKET=$(aws cloudformation describe-stacks \
+  --stack-name LlmServingStorageStack \
+  --query "Stacks[0].Outputs[?OutputKey=='UsageBucketName'].OutputValue" \
+  --output text)
 EOF
 source ../../info7375.env
 echo $BASE_URL
 echo $EDGE_URL
 ```
+
+The last four are the analytics tail, and they come from **both** stacks —
+`get` is pinned to `LlmServingStack`, so the lake bucket needs its own call.
+Section 6.5 is the only thing that uses them.
 
 ---
 
@@ -310,6 +428,103 @@ Open the UI at **`$EDGE_URL`** — the CloudFront distribution, over `https://`.
 
 ---
 
+## 6.5 The analytics tail
+
+**Check this deliberately, because nothing will tell you.** The gateway
+publishes each finished request to SNS and does not wait on it: a publish that
+fails is counted into `analytics_dropped` and the answer streams anyway. A
+worker that never started, a queue nobody is draining, and a lake filling
+correctly all look identical from the UI. This is also the newest part of the
+stack — SNS, SQS, the dead-letter queue, the worker service and the usage
+bucket were all added on 2026-12-14 and have run nowhere but LocalStack.
+
+Three ECS services now, not two:
+
+```bash
+aws ecs describe-services --cluster $CLUSTER \
+  --services $GATEWAY_SERVICE $INFERENCE_SERVICE $WORKER_SERVICE \
+  --query 'services[].{name:serviceName,running:runningCount,desired:desiredCount}' \
+  --output table
+```
+
+The worker is Fargate and has no model to load, so it should be running within
+a minute or two — long before the engine. If it is flapping, its logs are
+under the `worker` stream prefix:
+
+```bash
+WRK_LOG_GROUP=$(aws logs describe-log-groups \
+  --log-group-name-prefix LlmServingStack-WorkerLogs \
+  --query 'logGroups[0].logGroupName' --output text)
+aws logs tail "$WRK_LOG_GROUP" --since 15m
+```
+
+Then the gateway's own view of the sink, using the operator token from §6:
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/config \
+  | python3 -c "import json,sys; d=json.load(sys.stdin); print({k: d[k] for k in ('analytics_sink','analytics_dropped')})"
+```
+
+- `analytics_sink` must be **`sns`**. If it reports `log` or `noop`, the topic
+  ARN never reached the container and nothing is being recorded at all —
+  `USAGE_TOPIC_ARN` is the variable to look for.
+- `analytics_dropped` must be **0**. Anything else is a publish the gateway
+  could not make. The counter is per task, so read it again after the load
+  test, when there has been real pressure on it.
+
+Send a few requests — the §6 smoke test is enough — then wait about 30
+seconds. The worker flushes on 200 messages or 10 seconds, whichever comes
+first. Confirm the queue drained rather than filled:
+
+```bash
+aws sqs get-queue-attributes --queue-url $USAGE_QUEUE_URL \
+  --attribute-names ApproximateNumberOfMessagesVisible \
+                    ApproximateNumberOfMessagesNotVisible \
+  --query 'Attributes'
+
+aws sqs get-queue-attributes --queue-url $USAGE_DLQ_URL \
+  --attribute-names ApproximateNumberOfMessagesVisible --query 'Attributes'
+```
+
+Both counts on the live queue settle at **0**, and the dead-letter queue is
+**0** and stays there. A visible count that climbs with every request means
+the worker is receiving nothing. A non-empty DLQ means some message was
+received three times without being deleted — which here would be the worker
+failing on a body rather than the body being malformed, since the gateway is
+the only publisher. `../evidence/local-break/13-sqs-dlq.txt` is what a
+*deliberate* poison message looks like, for comparison.
+
+Finally, read a row back out of the lake. Keys are
+`usage/dt=YYYY-MM-DD/hh=HH/usage-HHMMSS-pid.jsonl`, partitioned in **UTC**, so
+ask for the UTC date and not the local one:
+
+```bash
+aws s3 ls "s3://$USAGE_BUCKET/usage/dt=$(date -u +%F)/" --recursive
+
+LATEST=$(aws s3api list-objects-v2 --bucket $USAGE_BUCKET \
+  --prefix "usage/dt=$(date -u +%F)/" \
+  --query 'reverse(sort_by(Contents,&LastModified))[0].Key' --output text)
+
+aws s3 cp "s3://$USAGE_BUCKET/$LATEST" - | tail -1 | python3 -m json.tool
+```
+
+A row carries `endpoint`, `outcome`, `admission_wait_ms`, `input_tokens`,
+`inflight_at_admission`, `total_ms`, `ttft_ms`, a pseudonymised `owner_hash`,
+and **no prompt text**. `outcome` is `ok` on a served request and the name of
+the gate on a refused one.
+
+**Come back here after the Artillery run.** Refused requests are recorded too,
+which is the whole reason the schema was widened, and a collapse run is the
+only thing that produces them in quantity. The local proof is
+`../evidence/local-break/16-schema-fixes-verified.txt`; nothing yet shows it
+on AWS.
+
+> **If the tail is broken, the demo is not.** Nothing user-facing depends on
+> it and the load test does not touch it. It is worth knowing on a rehearsal
+> rather than on the morning of the 17th, and worth capturing either way.
+
+---
+
 ## 7. Teardown
 
 Between sessions — the serving stack only. This is the one that costs money:
@@ -373,7 +588,197 @@ transient — re-run it. `DELETE_FAILED` is a resumable state.
 | `LlmServingStack` | 20–30 |
 | Engine cold start after the stack is up | 5–8 |
 | Smoke test | 3 |
+| Analytics tail check (§6.5) | 5 |
 
 **Deploy the morning of, not before the session.** `design/13` section 18
 says it twice and it is still the single best piece of advice here: never
 `cdk deploy` live.
+
+---
+
+## 10. The sheet
+
+Everything above explains *why*. This is the flat copy-paste version for a
+morning when there is no time to read. Run it top to bottom; every step
+captures its own evidence file.
+
+### The flags, once
+
+| Flag | What it does | Why it is there |
+|---|---|---|
+| `--all` | deploys `LlmServingStorageStack` then `LlmServingStack` | the storage stack holds the usage bucket, which is newer than the last deploy |
+| `--require-approval never` | skips the IAM / security-group confirmation prompt | the deploy is long and unattended; the changes were reviewed at synth |
+| `-c health_grace_s=1800` | ECS ignores health checks on the inference task for 30 min | the engine pulls a ~15 GB image and ~10 GB of weights before `/health` can answer. Drop it once a run proves the model is cached |
+| `-c ops_admins=<email>` | who may open `/debug/*` and the ops console | defaults to empty, which means **nobody** — every `/debug` route then 404s, including for you |
+| `-c anon_burst_tokens=120000` | anonymous bucket depth, up from 10,000 | a room behind one CloudFront POP shares one bucket, and a load test with a large `max_tokens` can exhaust the default before admission fills |
+| `-c anon_refill_tps=4000` | anonymous refill, up from 300 tok/s | same reason; together they keep every 429 an `at_capacity` rather than a `rate_limited` |
+| `--target http://$ALB_DNS` | points Artillery at the ALB, not CloudFront | the ALB gives each caller their own IP bucket, and §11.1 of `design/13` keeps load tests off the CDN so the numbers measure admission control rather than edge connection reuse |
+
+### A. Shell
+
+```zsh
+export AWS_PROFILE=info7375_project
+export AWS_REGION=us-east-1
+export AWS_DEFAULT_REGION=us-east-1
+
+cd "$(git rev-parse --show-toplevel)/app/cdk"
+source "../../../.design/bin/activate"
+
+export EV="$(git rev-parse --show-toplevel)/evidence/week-final-aws-rerun"
+mkdir -p "$EV"
+
+cap() {
+  local f="$EV/$1" title="$2"; shift 2
+  local -a q; q=( "${(@q-)@}" )
+  { printf '# %s\n# %s\n\n$ %s\n\n' \
+      "$title" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${q[*]}"
+    "$@" 2>&1
+  } | tee "$f"
+}
+```
+
+### B. Preflight — 1 min
+
+```zsh
+cap 01-preflight.txt "Account, region and GPU quota before deploying" \
+  zsh -c 'aws sts get-caller-identity --query "[Account,Arn]" --output text; cdk --version; aws service-quotas get-service-quota --service-code ec2 --quota-code L-DB2E81BA --query "Quota.Value" --output text'
+```
+
+Account must be `558378327459` and the quota `8.0`. The quota is in **vCPUs,
+not instances** — one `g6.xlarge` is 4.
+
+### C. Deploy — 20–30 min
+
+```zsh
+cap 02-cdk-deploy.txt "cdk deploy --all: both stacks, one command, no manual model upload" \
+  cdk deploy --all --require-approval never \
+    -c health_grace_s=1800 \
+    -c ops_admins=you@example.com \
+    -c anon_burst_tokens=120000 -c anon_refill_tps=4000
+```
+
+### D. Outputs — 1 min
+
+```zsh
+cap 03-outputs.txt "Stack outputs, both stacks" \
+  zsh -c 'aws cloudformation describe-stacks --stack-name LlmServingStack --query "Stacks[0].Outputs" --output table; aws cloudformation describe-stacks --stack-name LlmServingStorageStack --query "Stacks[0].Outputs" --output table'
+```
+
+Then load them into the shell — §4 has the `get` helper and the env file.
+Everything below needs `$BASE_URL`, `$EDGE_URL`, `$CLUSTER`, `$ALB_DNS`,
+`$WORKER_SERVICE`, `$USAGE_QUEUE_URL`, `$USAGE_DLQ_URL`, `$USAGE_BUCKET`.
+
+### E. Wait for the engine — 5–8 min
+
+```zsh
+cap 04-services-up.txt "All three ECS services at desired count" \
+  aws ecs describe-services --cluster "$CLUSTER" \
+    --services "$GATEWAY_SERVICE" "$INFERENCE_SERVICE" "$WORKER_SERVICE" \
+    --query 'services[].{name:serviceName,running:runningCount,desired:desiredCount}' \
+    --output table
+```
+
+The gateway and the worker are up in a minute or two. The inference service is
+the one worth watching — §5 has the log-tail command and the `download_seconds`
+line that says the weight sync finished.
+
+### F. The operator account — 1 min
+
+Do this **before anything else touches the box**. `/v1/auth/signup` is open and
+create-never-overwrite, so the first signup on that address owns the console.
+
+```zsh
+TOKEN=$(curl -s -X POST "$BASE_URL/v1/auth/signup" \
+  -H 'content-type: application/json' \
+  -d '{"email":"you@example.com","password":"<choose one>","name":"Your Name"}' \
+  | python3 -c "import json,sys; print(json.load(sys.stdin)['token'])")
+
+cap 05-debug-config.txt "Gateway configuration as deployed" \
+  zsh -c 'curl -s -H "Authorization: Bearer '"$TOKEN"'" $BASE_URL/debug/config | python3 -m json.tool'
+```
+
+Check `redis_backed` true, `redis_degraded` false, `accounts_durable` true,
+`account_store` `dynamodb`, `analytics_sink` `sns`, `analytics_dropped` 0.
+
+### G. Smoke test — 2 min
+
+```zsh
+cap 06-smoke-test.txt "A real generation through the public ALB, no credentials" \
+  zsh -c 'curl -s $BASE_URL/v1/chat -H "content-type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"say hello\"}],\"stream\":false,\"max_tokens\":64}" | python3 -m json.tool'
+```
+
+Then open `$EDGE_URL` in a browser and take `ui-01-landing.png`.
+
+### H. The analytics tail — 5 min
+
+```zsh
+cap 07-analytics-tail.txt "SNS to SQS to the lake: queue drained, DLQ empty" \
+  zsh -c 'aws sqs get-queue-attributes --queue-url $USAGE_QUEUE_URL --attribute-names ApproximateNumberOfMessagesVisible ApproximateNumberOfMessagesNotVisible --query Attributes; aws sqs get-queue-attributes --queue-url $USAGE_DLQ_URL --attribute-names ApproximateNumberOfMessagesVisible --query Attributes'
+
+cap 08-lake-row.txt "One usage row read back out of S3" \
+  zsh -c 'aws s3 ls "s3://$USAGE_BUCKET/usage/dt=$(date -u +%F)/" --recursive; K=$(aws s3api list-objects-v2 --bucket $USAGE_BUCKET --prefix "usage/dt=$(date -u +%F)/" --query "reverse(sort_by(Contents,&LastModified))[0].Key" --output text); aws s3 cp "s3://$USAGE_BUCKET/$K" - | tail -1 | python3 -m json.tool'
+```
+
+Wait ~30 s after §G before running these — the worker flushes on 200 messages
+or 10 seconds, whichever comes first.
+
+### I. Capacity — 10 min
+
+```zsh
+cd ..
+
+cap 09-measure-throughput.txt "Single-slot and 8-way throughput on our own L4" \
+  .venv/bin/python scripts/measure_throughput.py --url "http://$ALB_DNS" --slots 8
+```
+
+This produces **μ**, and every Artillery prediction is calibrated against it.
+If it differs from 1.09 req/s, the headers of both load-test files need
+updating before they are quoted.
+
+### J. Load tests — 15 min
+
+**Not on demo day.** The TA runs Artillery during the presentation; running the
+collapse phase yourself beforehand leaves the system draining for ~35 s. Run
+these on the rehearsal only.
+
+```zsh
+cap 10-artillery-containment.txt "0.4 req/s, below capacity: nothing should be refused" \
+  zsh -c 'curl -s -X POST -H "Authorization: Bearer '"$TOKEN"'" $BASE_URL/debug/counters/reset; artillery run --target http://$ALB_DNS load-test/load-test-containment.yml'
+
+cap 11-artillery-collapse.txt "2.5 req/s, 2.3x capacity: it should refuse and say so" \
+  zsh -c 'curl -s -X POST -H "Authorization: Bearer '"$TOKEN"'" $BASE_URL/debug/counters/reset; artillery run --target http://$ALB_DNS load-test/load-test.yml'
+
+cap 12-slots-after-collapse.txt "Counters after the collapse run" \
+  zsh -c 'curl -s -H "Authorization: Bearer '"$TOKEN"'" $BASE_URL/debug/slots | python3 -m json.tool'
+```
+
+Containment first, and wait out the ~35 s drain between them — poll
+`/debug/slots` until `inflight` is 0. `admitted + shed` must equal the arrival
+count exactly, and `rate_limited` must be **0**; a non-zero `rate_limited`
+means the anonymous bucket bound and the 429s are telling the wrong story.
+
+Then go back to §H and confirm the refused requests reached the lake with
+`outcome` naming the gate. That is the one claim the local evidence cannot
+make for AWS.
+
+### K. Teardown — 10 min
+
+```zsh
+cd cdk
+
+cap 13-teardown.txt "Destroy the serving stack, keep the store" \
+  cdk destroy LlmServingStack --force
+```
+
+**Serving stack only.** The storage stack holds the model weights; destroying
+it adds 20–40 minutes to the next deploy for no benefit.
+
+### Demo day, in order
+
+**A → B → C → D → E → F → G → H**, then stop and leave it running. Skip §I and
+§J — the TA supplies the load. Allow 45 minutes and start no later than 11:00
+for a 12:00 session.
+
+If §C fails, §8 has the three failures that have actually happened. If it
+fails in a way that is not there, you have the previous deploy's evidence
+directory and a slide deck, which is a worse demo but still a presentation.
