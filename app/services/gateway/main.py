@@ -5,7 +5,7 @@ reaches the GPU (pipeline.py owns the chain; the order is the design):
 
   1. OutputBudget   -- cap max_tokens, so DECODE is bounded
   2. InputBudget    -- cap the prompt, so PREFILL is bounded too
-  3. RateLimit      -- a token bucket in Valkey, charged prefill + decode
+  3. RateLimit      -- a token bucket in Redis, charged prefill + decode
                        up front and refunded on settle
   4. InputSafety    -- a Strategy; Noop or a keyword filter
   5. Admission      -- a lease in a sorted set, bounded by
@@ -436,6 +436,18 @@ class KeywordOutputScan(OutputScan):
     __slots__ = ("secret", "tail", "overlap")
 
     def __init__(self, secret: str):
+        # An EMPTY secret is the dangerous input here, not a missing one.
+        # `"" in anything` is True, so a blank secret blocks every answer the
+        # platform produces, with a message accusing the model of leaking --
+        # and the cause is one empty environment variable. os.environ.get
+        # returns "" for a var that is SET and empty, so the default above
+        # does not save you. Nothing in cdk/ or compose sets SAFETY_SECRET,
+        # so this is latent rather than live; it is one line to close.
+        if not secret:
+            raise ValueError(
+                "SAFETY_SECRET is empty. KeywordOutputScan would match every "
+                "answer, because the empty string is a substring of all text. "
+                "Unset it to take the default, or give it a value.")
         self.secret = secret
         self.tail = ""
         self.overlap = max(len(secret) - 1, 0)
@@ -591,17 +603,17 @@ limiter = remote_limits.make_limiter(
 )
 rate_limiter: RateLimiter = make_rate_limiter()
 # Built in lifespan: the Cognito backend fetches JWKS and the dev backend needs
-# the Valkey connection, neither of which should happen at import time.
+# the Redis connection, neither of which should happen at import time.
 verifier: authmod.TokenVerifier = authmod.NoopVerifier()
 search_provider: tools.SearchProvider = tools.make_search_provider()
-# Where usage events go. Built at import like the other strategies; the Valkey
+# Where usage events go. Built at import like the other strategies; the Redis
 # handle is attached in lifespan, because at import there is not one yet.
 analytics_sink: analytics.AnalyticsSink = analytics.NoopSink()
 
 # Replaced in lifespan once the Redis handle exists. Declared here so every
 # reference in this module resolves whether or not startup got that far.
 blob_store: artifact_store.BlobStore = artifact_store.BlobStore()
-# None means the metadata stays in Valkey -- the default. Set ARTIFACT_TABLE
+# None means the metadata stays in Redis -- the default. Set ARTIFACT_TABLE
 # and it moves to DynamoDB, which is what lets the metadata TTL and the S3
 # lifecycle agree on ONE retention number. See meta_store.py.
 metadata_store = meta_store.make_meta_store()
@@ -625,7 +637,7 @@ PIPELINE = pipe.Pipeline([
     pipe.Admission(lambda: limiter, limits.RETRY_AFTER_S, emit_metrics, log),
 ])
 safety: SafetyFilter = make_safety_filter(SAFETY_MODE)
-# The gateway's OWN Valkey handle, for storage. Not the limiter's -- see
+# The gateway's OWN Redis handle, for storage. Not the limiter's -- see
 # limits.make_store for the two bugs that sharing one caused. Built in
 # lifespan; declared here so every reference resolves even if startup did
 # not get that far.
@@ -831,7 +843,7 @@ async def lifespan(app: FastAPI):
         raise
 
     global analytics_sink
-    analytics_sink = analytics.make_sink(analytics.ANALYTICS_MODE, store)
+    analytics_sink = analytics.make_sink(analytics.ANALYTICS_MODE)
 
     global blob_store
     blob_store = artifact_store.make_blob_store(
@@ -842,10 +854,10 @@ async def lifespan(app: FastAPI):
     # above -- make_chat_store() takes no arguments and make_meta_store()
     # only a defaulted one, so the second call could not produce anything
     # different. blob_store and verifier above are a genuinely different
-    # case: they need the Valkey handle, which does not exist until now.
+    # case: they need the Redis handle, which does not exist until now.
     # Two constructions of the same object from the same inputs is just two
     # places to edit, and one of them eventually gets missed.
-    if metadata_store is not None and blob_store.name == "valkey":
+    if metadata_store is not None and blob_store.name == "redis":
         # Durable index in front of non-durable bytes is the mismatch
         # inverted, not fixed: the record would outlive the thing it points
         # at by 29 days. Refuse rather than ship a store that lies.
@@ -1338,6 +1350,7 @@ async def chat(req: ChatRequest, request: Request):
     ctx = pipe.Context(req, request)
     rejection = await PIPELINE.run(ctx)
     if rejection is not None:
+        emit_refusal(req, ctx, request)
         return rejection
 
     stats = new_stats(req, ctx)
@@ -1473,6 +1486,43 @@ def new_stats(req: "ChatRequest", ctx: "pipe.Context") -> dict:
     }
 
 
+def emit_refusal(req: "ChatRequest", ctx: "pipe.Context", request) -> None:
+    """One usage row for a request the chain REFUSED.
+
+    The lake used to hold admitted requests only: main.py returned the
+    rejection before new_stats() existed, so nothing downstream ever saw it.
+    That is survivorship bias in the one dimension this system is about --
+    "what fraction was refused, and why" could not be asked of the lake at
+    all, only of CloudWatch.
+
+    Built from new_stats() rather than a second dict literal, deliberately:
+    two hand-written shapes for the same row drift, and the drift shows up
+    as a column that is null for half the lake.
+
+    `outcome` is the STAGE NAME, so the answer is not merely "refused" but
+    which gate did it -- output_budget, input_budget, rate_limit,
+    input_safety or admission. Those are five different operational stories
+    and they used to be one missing row.
+
+    Never awaited and never allowed to raise: a refusal is the cheap path
+    and must stay cheap. emit() already schedules rather than blocks.
+    """
+    try:
+        stats = new_stats(req, ctx)
+        stats["artifact_owner"] = limits.owner_identity(request)[0]
+        stats["outcome"] = ctx.refused_by or "refused"
+        # For a refusal this IS the headline number: what saying no cost us.
+        stats["total_ms"] = round((time.time() - ctx.arrived) * 1000, 1)
+        analytics_sink.emit(analytics.usage_event(stats, stats["outcome"]))
+    except Exception:
+        # Counted, not merely swallowed. A sink whose failure path leaves
+        # `dropped` at zero is a sink that lies on /debug -- which is the
+        # argument analytics.py makes about its own emit path, and it
+        # applies to the caller that builds the row as much as to the one
+        # that ships it.
+        type(analytics_sink).dropped += 1
+
+
 async def settle(stats: dict) -> None:
     """Hand back everything the chain took.
 
@@ -1529,7 +1579,7 @@ def sse(obj: dict) -> str:
 
 
 # How often a live stream pushes its admission lease forward. A third of the
-# TTL, so two consecutive heartbeats can be lost -- to a Valkey blip or an
+# TTL, so two consecutive heartbeats can be lost -- to a Redis blip or an
 # event loop stalled by a document parse -- before a request that is still
 # generating loses its slot.
 LEASE_HEARTBEAT_S = max(limiter.lease_ttl_s / 3.0, 5.0)
@@ -1842,7 +1892,7 @@ def _artifact_index(owner: str) -> str:
 
 
 def _blob_key(owner: str, artifact_id: str) -> str:
-    """Where the BYTES live, which is not necessarily Valkey.
+    """Where the BYTES live, which is not necessarily Redis.
 
     Owner-scoped like everything else here, so a prefix sweep deletes one
     person's files and nobody else's -- which is what makes "delete my data"
@@ -1878,10 +1928,10 @@ async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
     public = []
     for record in records:
         if "data" in record:
-            # CHANGED. The bytes and the metadata used to go into ONE Valkey
+            # CHANGED. The bytes and the metadata used to go into ONE Redis
             # value. They are split now: metadata (a few KB) stays in the
             # cache, bytes go to the blob store. See artifact_store.py for
-            # the measurement that forced it -- with both in Valkey, an
+            # the measurement that forced it -- with both in Redis, an
             # owner's documents could evict the token bucket and silently
             # hand them a full balance.
             payload = {k: v for k, v in record.items() if k != "data"}
@@ -1922,7 +1972,7 @@ async def store_artifacts(owner: str, records: List[dict]) -> List[dict]:
         else:
             public.append(record)
 
-    # Oldest-first eviction. These live in the SAME Valkey the limiter and the
+    # Oldest-first eviction. These live in the SAME Redis the limiter and the
     # admission leases depend on, so an unbounded pile of documents is not a
     # storage problem, it is a rate-limiting and admission-control outage.
     if metadata_store is not None:
@@ -2409,7 +2459,7 @@ async def _evict_old_files(owner: str, file_id: str) -> None:
     """Keep one owner's uploads bounded. Oldest first.
 
     The same argument store_artifacts makes about generated documents, which
-    uploads were simply never given: these share the Valkey instance that the
+    uploads were simply never given: these share the Redis instance that the
     token bucket and the admission leases depend on, so an unbounded pile is
     not a storage problem, it is an admission-control outage. Best effort --
     a failure here must not fail the upload the user just made."""
@@ -2461,7 +2511,7 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
     original would mean keeping something we can never use. Extract on the way
     in, discard the file, and what is left is exactly what a prompt can carry.
 
-    Valkey with a TTL rather than S3: an attachment is scoped to a conversation
+    Redis with a TTL rather than S3: an attachment is scoped to a conversation
     that will not outlive the session, and a bucket would add a lifecycle
     policy, a permission boundary and a cleanup job to the same effect."""
     if store is None:
@@ -2594,9 +2644,9 @@ async def upload_file(request: Request, file: UploadFile = File(...)):
     # STORE WHAT A PROMPT CAN CARRY, NOT WHAT THE FILE CONTAINED.
     #
     # The context budget was applied at render time, so an 8 MB upload was
-    # kept whole to deliver 14 k characters -- measured at 47 MB of Valkey for
+    # kept whole to deliver 14 k characters -- measured at 47 MB of Redis for
     # five files, a 570x amplification. That matters because this is the SAME
-    # Valkey the token bucket and the admission leases live in: fill it and
+    # Redis the token bucket and the admission leases live in: fill it and
     # _degrade() fires, which fails OPEN. One client's attachments could
     # switch off the admission control this project is about.
     #
@@ -2696,9 +2746,12 @@ async def agent(req: AgentRequest, request: Request):
     # here the agent path is the cheapest prefill in the system: the bucket
     # would price the question and nothing the question dragged in with it.
     # Whatever is not used is handed back below, like unused max_tokens.
-    ctx = pipe.Context(req, request, context_allowance=tools.MAX_CONTEXT_TOKENS)
+    ctx = pipe.Context(req, request,
+                       context_allowance=tools.MAX_CONTEXT_TOKENS,
+                       endpoint="agent")
     rejection = await PIPELINE.run(ctx, stop_before="admission")
     if rejection is not None:
+        emit_refusal(req, ctx, request)
         return rejection
 
     owner, _ = limits.owner_identity(request)
@@ -2723,7 +2776,7 @@ async def agent(req: AgentRequest, request: Request):
         results = []
         files = []
         try:
-            # Attachments first: they are already in Valkey, so they cost a
+            # Attachments first: they are already in Redis, so they cost a
             # read, while search costs a network round trip the user waits on.
             if req.file_ids and store is not None:
                 files = await load_files(owner, req.file_ids)
@@ -2890,6 +2943,18 @@ async def agent(req: AgentRequest, request: Request):
             # -- the status line went out long ago. Same decision, same
             # counters, different transport.
             if await PIPELINE.run(ctx, start_at="admission") is not None:
+                # The outer finally calls settle(), which emits the usage
+                # row -- so without this the lake recorded this shed as
+                # outcome "ok", the default new_stats() sets. A refusal
+                # filed as a success is worse than one filed nowhere.
+                stats["outcome"] = ctx.refused_by or "admission"
+                # The inner try below -- the one whose finally calls
+                # finish_metrics -- has not been entered yet, so without
+                # this the row reached the lake with total_ms null while
+                # the SAME outcome from /v1/chat carried a real number.
+                # "What does a refusal cost" is the question this column
+                # exists for; it cannot be answered with a hole in it.
+                finish_metrics(stats, 429)
                 yield sse({"type": "error", "error": "at_capacity",
                            "retry_after_s": limits.RETRY_AFTER_S,
                            "inflight": ctx.inflight})
@@ -3047,7 +3112,7 @@ async def debug_slots(request: Request):
     # Engine metrics are best-effort; GATEWAY metrics are not. The two halves
     # of this response come from different places and fail independently:
     # running/waiting/KV are scraped from the engine, while inflight, admitted
-    # and shed are ours, in Valkey.
+    # and shed are ours, in Redis.
     #
     # So a missing /metrics must NOT blank the panel. It happens for real --
     # vLLM restarting, or an engine that simply does not publish Prometheus at
@@ -3122,12 +3187,24 @@ async def debug_config(request: Request):
         "served_model_name": SERVED_MODEL_NAME,
         "max_output_tokens": MAX_OUTPUT_TOKENS,
         "max_input_tokens": MAX_INPUT_TOKENS,
+        # The analytics tail is fire-and-forget by design, so a sink that has
+        # stopped delivering looks exactly like a quiet system from every
+        # other page. analytics.AnalyticsSink.dropped has claimed since it
+        # was written that it is "exposed on /debug"; it was not, until here.
+        "analytics_sink": analytics_sink.name,
+        "analytics_dropped": analytics_sink.dropped,
         "rate_limit_enabled": limits.RATE_LIMIT_ENABLED and limiter.backed,
         "admission_enabled": limits.ADMISSION_ENABLED and limiter.backed,
         "max_inflight": limiter.max_inflight,
         "queue_depth_max": limits.QUEUE_DEPTH_MAX,
         "anon_refill_tps": limits.ANON_REFILL_TPS,
         "anon_burst_tokens": limits.ANON_BURST_TOKENS,
+        # Both tiers, not just the anonymous one. The signed-in bucket has
+        # always existed and has always been charged against; only the
+        # anonymous half was ever reported here, so an operator reading this
+        # page could not tell what an account was actually worth.
+        "user_refill_tps": limits.USER_REFILL_TPS,
+        "user_burst_tokens": limits.USER_BURST_TOKENS,
         "auth_mode": AUTH_MODE,
         # The prompt split, as SIZES, never as text. /debug/config is behind
         # require_ops, but the base prompt carries the planted secret and a
@@ -3156,20 +3233,20 @@ async def debug_config(request: Request):
         "expired_leases": getattr(limiter, "expired_leases", 0),
         # ADDED. Where generated files live, and whether losing that store
         # loses the file. This is the one deployment fact that cannot be
-        # inferred from behaviour until it is too late to check: the Valkey
+        # inferred from behaviour until it is too late to check: the Redis
         # path and the S3 path serve identical downloads right up until the
         # node is replaced. Reported, so the answer is checkable rather than
         # assumed.
         "artifact_blob_store": blob_store.name,
         "artifact_meta_store": (
-            metadata_store.name if metadata_store is not None else "valkey"),
+            metadata_store.name if metadata_store is not None else "redis"),
         "artifacts_durable": bool(
             blob_store.durable and metadata_store is not None
             and metadata_store.durable),
         "chat_store": (conversation_store.name
                        if conversation_store is not None else "browser"),
         # ADDED, and the same argument as the two artifact lines above: a
-        # Valkey-backed account store and a DynamoDB-backed one sign people
+        # Redis-backed account store and a DynamoDB-backed one sign people
         # in identically, right up until the cache node is replaced and every
         # account is gone. Nothing in the UI, the logs or the latency says
         # which one is running. `accounts_durable` null means AUTH_MODE keeps

@@ -1,0 +1,99 @@
+THE REVIEW PASS, AND WHAT IT CHANGED -- 2026-12-14T15:55Z
+engine: redis 8.12.2   build: post-review, ANALYTICS_MODE=sns
+
+WHY THIS FILE EXISTS
+  The usage schema was widened earlier today (13-sqs-dlq.txt) and the widening
+  shipped with four defects, all found by reading the diff rather than by a
+  test -- there were no tests for any of it. This records the fixes and the
+  run that proves each one, so none of them rests on an argument.
+
+########## 1. WHAT WAS WRONG
+
+  a) admission_wait_ms meant two different things.
+     /v1/chat runs the admission chain start to finish, so arrival-to-slot is
+     the chain's own cost. /v1/agent runs it in HALVES around the router call
+     and the web search (main.py runs stop_before="admission", searches, then
+     start_at="admission"), so its arrival-to-slot ALSO spans a model round
+     trip and a network call. Both landed in one column with nothing to tell
+     them apart, so any percentile over it described neither.
+
+     The split is deliberate and is the right design -- holding a GPU slot
+     across someone else's latency is what admission control exists to avoid
+     -- so the fix is not to move the stamp. The fix is to label the row.
+
+  b) An /v1/agent request shed MID-STREAM wrote total_ms: null.
+     The shed returns before the inner try whose finally calls finish_metrics,
+     so only the outer settle() ran. The same outcome from /v1/chat carried a
+     real number. "What does a refusal cost" is the question the column exists
+     for, and it had a hole in it on exactly the endpoint users use.
+
+  c) input_tokens was 0, not null, for three of the five refusal stages.
+     ctx.input_charged is set only when RateLimit PASSES, so output_budget,
+     input_budget and rate_limit rows all reported 0 -- indistinguishable from
+     an empty prompt. That is the constant-posing-as-a-measurement this schema
+     was widened to stop.
+
+  d) emit_refusal swallowed its own failures without counting them.
+     `except Exception: pass` dropped the row AND left AnalyticsSink.dropped
+     at zero, so /debug would have reported a healthy pipeline. analytics.py
+     spends a paragraph arguing that exact shape is wrong.
+
+  And one claim that was simply false: AnalyticsSink.dropped has said since it
+  was written that it is "exposed on /debug". It was not, anywhere.
+
+########## 2. THE FIXES
+
+  endpoint          new column, "chat" | "agent", carried on pipe.Context so
+                    emit_refusal gets it for free
+  finish_metrics    now called on the /v1/agent mid-stream shed
+  input_tokens      null when the chain refused before pricing the prompt
+  dropped           incremented when emit_refusal fails, and both the sink
+                    name and the counter added to /debug/config
+  tests             section 36 of tests/test_gateway.py, 13 checks. The suite
+                    goes 272 -> 285.
+
+########## 3. VERIFIED END TO END, FROM THE LAKE
+
+52 rows drained SNS -> SQS -> worker -> S3, read back out of the lake:
+
+  endpoint/outcome        n   mean total_ms   adm_wait   input_tokens  inflight
+  chat / ok              12          ~3019        3.2              3        1
+  chat / admission        6            7.2       null              3       12
+  chat / output_budget    1            0.2       null           null       -1
+  agent / ok              3           6503     1051.0            175      1,2
+  agent / admission       2            5.2       null              5       12
+  agent / rate_limit     28            8.9       null           null       -1
+
+  rows with a null total_ms: 0        <- (b) is fixed
+
+READING IT
+  - agent/ok waits 1051 ms for its slot against chat/ok's 3.2 ms. That is
+    defect (a), now visible instead of averaged away: the gap is the router
+    call plus the search, and the agent path pays it OUTSIDE the slot on
+    purpose. The column is only meaningful GROUPED BY endpoint, and now it
+    can be.
+  - admission refusals carry input_tokens (3 and 5) because they cleared
+    RateLimit; the budget and bucket refusals carry null because nothing ever
+    priced them. (c) is fixed, and the two cases are now distinguishable.
+  - inflight_at_admission is 12 on every admission shed -- exactly
+    max_inflight -- and -1 wherever admission never ran.
+  - no prompt text, no raw owner key, and trace_id is the X-Ray root.
+
+########## 4. THE REST OF THE PASS
+
+  tests/test_gateway.py           PASS 285  FAIL 0   (was 272)
+  cdk synth LlmServingStack       rc 0, unchanged warnings only
+  mermaid, 49 diagrams / 5 files  49 rendered, 0 failed, both themes
+  UI, local, Redis build          clean load and a full streamed turn with
+                                  ZERO console errors or warnings; Stop,
+                                  rate_limited and at_capacity notices all
+                                  render (ui-05, ui-06)
+
+  The ops console reconciles against the load that produced it: admitted 12 +
+  shed 29 = 41, against 40 concurrent curls plus one browser send.
+
+########## 5. STILL NOT DONE
+
+  None of this has run on AWS. The last deploy predates the SNS -> SQS move,
+  the Redis engine switch and every fix above. Re-measure on the deployed
+  stack before quoting any of it.

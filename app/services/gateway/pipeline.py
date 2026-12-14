@@ -68,17 +68,24 @@ class Context:
 
     __slots__ = ("req", "request", "identity", "authenticated", "lease",
                  "reserved", "input_charged", "context_allowance", "inflight",
-                 "arrived")
+                 "arrived", "admitted_at", "refused_by", "endpoint")
 
-    def __init__(self, req, request, context_allowance: int = 0):
+    def __init__(self, req, request, context_allowance: int = 0,
+                 endpoint: str = "chat"):
         self.req = req
         self.request = request
+        # "chat" or "agent". Carried here rather than passed to the analytics
+        # call because emit_refusal is handed a Context and nothing else, and
+        # because every timing below means something different on the two
+        # endpoints -- a lake column that mixes them is a column nobody can
+        # take a percentile of.
+        self.endpoint = endpoint
         # When the request reached the chain, which is the only honest start
         # for a latency metric. TotalMs used to be measured from AFTER
         # PIPELINE.run returned, so everything this chain does -- five Redis
         # round trips for the bucket and the lease, plus the input safety
         # scan -- was invisible to the number the dashboard plots. A degraded
-        # Valkey would have slowed every request while the latency metric
+        # Redis would have slowed every request while the latency metric
         # stayed flat, which is precisely when it most needs to move.
         self.arrived = time.time()
         # Tokens of retrieved material this request is allowed to bolt on
@@ -94,8 +101,36 @@ class Context:
         # What the prompt cost at the bucket. Held separately from `reserved`
         # because it is NOT refundable: the prefill happens whether or not the
         # request goes on to generate anything.
+        # Set only when RateLimit PASSES, so it stays 0 for a request refused
+        # by OutputBudget, InputBudget or the bucket itself. analytics reports
+        # those rows as null rather than 0 -- a prompt nobody priced and an
+        # empty prompt are not the same thing.
         self.input_charged = 0
         self.inflight = -1
+        # When Admission GRANTED the lease, i.e. when this request took a GPU
+        # slot. `arrived` to here means DIFFERENT THINGS on the two endpoints
+        # and the difference is deliberate:
+        #
+        #   /v1/chat   the chain runs start to finish, so this is the chain's
+        #              own cost -- bucket round trips and the safety scan.
+        #   /v1/agent  the chain is split around the router and the web
+        #              search (main.py runs it stop_before="admission", then
+        #              searches, then start_at="admission"), so this ALSO
+        #              spans a model round trip and a network call. That is
+        #              the point: holding a slot across someone else's
+        #              latency is the thing admission control exists to
+        #              avoid. The cost is that the number is not comparable
+        #              across endpoints, which is why the row carries
+        #              `endpoint` and why any percentile must group by it.
+        #
+        # Stays None for a request the chain REFUSED -- it never took a slot
+        # -- so admission_wait_ms is null on every refusal row.
+        self.admitted_at = None
+        # Which stage refused this request, by name, or None if none did.
+        # The chain already knew this and only ever logged it; carrying it
+        # on the context is what lets the usage lake record WHY a request
+        # was refused rather than omit the request entirely.
+        self.refused_by = None
 
 
 class Stage:
@@ -283,6 +318,7 @@ class Admission(Stage):
                 headers={"Retry-After": str(self.retry_after_s)},
             )
         ctx.lease = lease
+        ctx.admitted_at = time.time()
         self.emit(InFlight=inflight)
         await limiter.bump("admitted")
         return None
@@ -331,6 +367,8 @@ class Pipeline:
                 break
             response = await stage.handle(ctx)
             if response is not None:
+                # Recorded BEFORE unwind, which resets what the stages took.
+                ctx.refused_by = stage.name
                 await self.unwind(ctx)
                 return response
         return None

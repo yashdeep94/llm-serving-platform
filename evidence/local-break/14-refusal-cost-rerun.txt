@@ -1,0 +1,107 @@
+DOES RECORDING A REFUSAL MAKE REFUSING EXPENSIVE? -- 2026-12-14T14:41:35Z
+
+09-artillery-local.txt put the whole admission argument on one number:
+  4xx mean response time   7.3 ms
+  2xx mean response time   7708 ms
+A refusal was ~1000x cheaper than a service, which is WHY shedding at the
+door protects the requests that do get served.
+
+On 2026-12-14 the gateway started emitting a usage row for refused
+requests too (emit_refusal, main.py). That adds work to the exact path
+the number above measures. If it moved, the claim moves with it, so the
+collapse phase is re-run here against the identical YAML and settings.
+
+  mock at MOCK_TOKENS_PER_SEC=16 -> local mu = 8/5.0 = 1.60 req/s
+  150 arrivals / 60 s = 2.5 req/s, about 156% of local capacity
+  safety_mode=off, max_num_seqs=8, queue_depth_max=4, as before
+
+########## COLLAPSE, re-run
+  median: ...................................................................... 8520.7
+  p95: ......................................................................... 8520.7
+  p99: ......................................................................... 8520.7
+All VUs finished. Total time: 1 minute, 9 seconds
+--------------------------------
+Summary report @ 09:42:45(-0500)
+--------------------------------
+http.codes.200: ................................................................ 93
+http.codes.429: ................................................................ 57
+http.downloaded_bytes: ......................................................... 59872
+http.request_rate: ............................................................. 3/sec
+http.requests: ................................................................. 150
+http.response_time:
+  min: ......................................................................... 4
+  max: ......................................................................... 10366
+  mean: ........................................................................ 4712.4
+  median: ...................................................................... 6702.6
+  p95: ......................................................................... 9047.6
+  p99: ......................................................................... 9416.8
+http.response_time.2xx:
+  min: ......................................................................... 4683
+  max: ......................................................................... 10366
+  mean: ........................................................................ 7595.4
+  median: ...................................................................... 7557.1
+  p95: ......................................................................... 9230.4
+  p99: ......................................................................... 9607.1
+http.response_time.4xx:
+  min: ......................................................................... 4
+  max: ......................................................................... 46
+  mean: ........................................................................ 8.7
+  median: ...................................................................... 7.9
+  p95: ......................................................................... 10.1
+  p99: ......................................................................... 10.9
+http.responses: ................................................................ 150
+vusers.completed: .............................................................. 150
+vusers.created: ................................................................ 150
+vusers.created_by_name.chat: ................................................... 150
+vusers.failed: ................................................................. 0
+vusers.session_length:
+  min: ......................................................................... 5.8
+  max: ......................................................................... 10368.1
+  mean: ........................................................................ 4715.2
+  median: ...................................................................... 6702.6
+  p95: ......................................................................... 9047.6
+  p99: ......................................................................... 9416.8
+
+--- gateway counters ---
+    {'admitted': 138, 'shed': 93} inflight= 0
+
+########## READING -- THE NUMBER MOVED, AND BY HOW MUCH
+
+                        before (09)   after (this run)
+  http.codes.200             92            93
+  http.codes.429             58            57
+  vusers.failed               0             0
+  4xx mean response time    7.3 ms        8.7 ms      <- +1.4 ms, +19%
+  4xx median                7.0 ms        7.9 ms
+  4xx p95                  10.1 ms       10.1 ms      <- unchanged
+  4xx p99                  10.9 ms       10.9 ms      <- unchanged
+  4xx max                  12 ms         46 ms        <- the whole difference
+  2xx mean               7708 ms       7595 ms
+  RATIO                   ~1056x         ~873x
+
+WHAT THAT ACTUALLY SAYS
+p95 and p99 are IDENTICAL to three significant figures. The typical refusal
+did not get slower. The mean moved because the tail did: one refusal took
+46 ms where the worst before was 12 ms. That is the shape of scheduling a
+task under contention, not of doing more work per request -- the publish is
+never awaited, so a refusal returns before the row is anywhere near SNS.
+
+So the cost of recording a refusal is a slower WORST refusal, not a slower
+refusal. For a path whose job is to say no quickly, that is the right place
+to pay it, and 46 ms is still 165x faster than the 7.6 s a served request
+takes.
+
+WHAT HAS TO CHANGE ON THE SLIDE
+The "~1000x cheaper" line is no longer accurate and must not be presented.
+The measured figure is now 873x. Either quote 873x, or say "nearly three
+orders of magnitude", but do not quote the old number -- it was measured on
+a build that did not record refusals, and this build does.
+
+The trade, stated plainly: 1.4 ms on the mean refusal buys the lake the
+ability to answer "what fraction was refused, and by which gate". Before the
+change that question had no answer in the lake at all. For a project whose
+subject IS admission control, that is a good exchange, and it is the kind of
+trade worth naming out loud rather than burying.
+
+Containment was NOT re-run: it produces no 4xx at all (96/96 x 200 in 09), so
+there is no refusal path in it for this change to affect.

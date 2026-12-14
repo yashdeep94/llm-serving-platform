@@ -574,7 +574,7 @@ async def run():
     # ------------------------------------------------------------------
     print("\n=== 20. uploads cannot exhaust the limiter's own storage ===")
     # An upload used to be stored whole -- 8 MB kept to deliver 14k characters
-    # of prompt context. These live in the SAME Valkey as the token bucket and
+    # of prompt context. These live in the SAME Redis as the token bucket and
     # the admission leases, and that store fails OPEN, so one client's
     # attachments could switch off the admission control this project is
     # about. The artifact path already made this argument; uploads escaped it.
@@ -683,7 +683,7 @@ async def run():
     print("\n=== 23. the artifact stores pick themselves by configuration ===")
     # Two Simple Factories decide at startup where bytes and metadata live.
     # The DEFAULT is the dangerous case: an unconfigured deployment must land
-    # on Valkey, not on a half-built S3 client that fails on first upload.
+    # on Redis, not on a half-built S3 client that fails on first upload.
     #
     # Both factories read module-level constants, not os.environ, because the
     # config is resolved once at import. The test patches the constants for
@@ -695,8 +695,8 @@ async def run():
     try:
         AS.ARTIFACT_BUCKET, MS.ARTIFACT_TABLE = "", ""
         blobs = AS.make_blob_store(main.limiter.redis, 86400)
-        check("no ARTIFACT_BUCKET -> bytes stay in Valkey",
-              blobs.name == "valkey" and not blobs.durable)
+        check("no ARTIFACT_BUCKET -> bytes stay in Redis",
+              blobs.name == "redis" and not blobs.durable)
         check("no ARTIFACT_TABLE -> no metadata store at all",
               MS.make_meta_store() is None)
 
@@ -706,7 +706,7 @@ async def run():
             # boto3 is an optional dependency here: the suite is meant to run
             # with nothing installed but the gateway's own requirements. What
             # matters when it is missing is that a deployment configured for
-            # durability REFUSES rather than quietly serving the Valkey store
+            # durability REFUSES rather than quietly serving the Redis store
             # and losing files -- a silent downgrade is the worst outcome.
             for label, factory in (
                     ("blob", lambda: AS.make_blob_store(main.limiter.redis, 86400)),
@@ -728,7 +728,7 @@ async def run():
             meta = MS.make_meta_store(retention_days=30)
             check("ARTIFACT_TABLE -> a durable DynamoDB metadata store",
                   isinstance(meta, MS.DynamoMetaStore) and meta.durable)
-            # The bug this guards: a 24h Valkey TTL silently disagreeing with
+            # The bug this guards: a 24h Redis TTL silently disagreeing with
             # a 30-day S3 lifecycle, so the index expired while the bytes
             # stayed and went on paying rent. Both now come from one knob.
             check("metadata TTL follows the retention knob, not a hardcoded day",
@@ -955,7 +955,7 @@ async def run():
     print("\n=== 27. latency is measured from ARRIVAL, not after admission ===")
     # TotalMs used to start after PIPELINE.run returned, so the chain's own
     # cost -- five Redis round trips plus the input safety scan -- was
-    # invisible to the metric. A degraded Valkey would slow every request
+    # invisible to the metric. A degraded Redis would slow every request
     # while the dashboard stayed flat, which is when it most needs to move.
     import pipeline as pipe
     from starlette.requests import Request as SRequest
@@ -983,7 +983,7 @@ async def run():
     saved_meta, saved_blob = main.metadata_store, main.blob_store
     main.metadata_store = None
     import artifact_store
-    main.blob_store = artifact_store.ValkeyBlobStore(fr, 3600)
+    main.blob_store = artifact_store.RedisBlobStore(fr, 3600)
     try:
         owner = "anon:deleter"
         stored = await main.store_artifacts(owner, [{
@@ -1335,7 +1335,7 @@ async def run():
 
     # ------------------------------------------------------------------
     print("\n=== 33. accounts are durable: both stores obey one contract ===")
-    # Accounts moved off Valkey and onto DynamoDB, because the deployed cache
+    # Accounts moved off Redis and onto DynamoDB, because the deployed cache
     # is a single unreplicated node with no snapshots -- losing it must cost a
     # reset, never someone's account. Two implementations now answer the same
     # two calls, so this runs the SAME checks against both. If they ever drift,
@@ -1428,7 +1428,7 @@ async def run():
               A.DevVerifier(ddb, "s").account_store() == ("dynamodb", True))
         check("and reports an at-risk one as not durable",
               A.DevVerifier(US.RedisUserStore(fr), "s").account_store()
-              == ("valkey", False))
+              == ("redis", False))
         # null, not False: "no accounts exist" is a different fact from
         # "accounts exist and could be lost", and an operator must not read
         # the first as the second.
@@ -1440,10 +1440,10 @@ async def run():
         saved_table = US.USER_TABLE
         try:
             US.USER_TABLE = "SomeTable"
-            check("a configured table wins over Valkey",
+            check("a configured table wins over Redis",
                   type(US.make_user_store(fr)).__name__ == "DynamoUserStore")
             US.USER_TABLE = ""
-            check("with no table it falls back to Valkey",
+            check("with no table it falls back to Redis",
                   type(US.make_user_store(fr)).__name__ == "RedisUserStore")
             check("with neither it returns None rather than guessing",
                   US.make_user_store(None) is None)
@@ -1483,7 +1483,7 @@ async def run():
     check("an empty REDIS_URL is still the no-limiter path",
           limits.Limiter("", 38, 90.0).backed is False)
     check("a real URL still constructs",
-          limits.Limiter("redis://valkey:6379", 38, 90.0).backed is True)
+          limits.Limiter("redis://redis:6379", 38, 90.0).backed is True)
     # backed means CONFIGURED; verified means a PING was answered. The two
     # differing is the signature of an endpoint that never resolved.
     unreachable = limits.Limiter("redis://127.0.0.1:1", 38, 90.0)
@@ -1502,8 +1502,8 @@ async def run():
 
     check("a store that cannot mint capabilities says so, rather than guessing",
           AS.BlobStore().presign_get("k", 60) is None)
-    check("the valkey store cannot either",
-          AS.ValkeyBlobStore(None, 60).presign_get("k", 60) is None)
+    check("the redis store cannot either",
+          AS.RedisBlobStore(None, 60).presign_get("k", 60) is None)
 
     # The client sends ONE of the two, never both: a URL makes the body a few
     # hundred bytes whatever the file weighs.
@@ -1577,6 +1577,89 @@ async def run():
     data, err = _bc.fetch_bytes(_FakeHttpx([], status=403), "https://x")
     check("an expired capability is an error the user can be told about",
           data is None and "403" in (err or ""))
+
+    # ------------------------------------------------------------------
+    print("\n=== 36. the lake records refusals, and says which gate ===")
+    # Until 2026-12-14 the lake held admitted requests only: main.py returned
+    # the rejection before new_stats() existed, so "what fraction was refused,
+    # and why" could not be asked of it at all. That is survivorship bias in
+    # the one dimension this system is about, and none of the fix was covered
+    # by a test until this section.
+    import analytics
+    import pipeline as pipe2
+    from starlette.requests import Request as SRequest2
+
+    def _ctx(endpoint="chat", path="/v1/chat"):
+        scope = {"type": "http", "method": "POST", "path": path,
+                 "headers": [(b"x-forwarded-for", b"9.9.9.9")],
+                 "client": ("9.9.9.9", 1), "query_string": b""}
+        return pipe2.Context(
+            main.ChatRequest(messages=[main.Message(
+                role="user", content="zqxjgroundtruthsecret")]),
+            SRequest2(scope), endpoint=endpoint)
+
+    c36 = _ctx()
+    check("a fresh context has refused nobody and taken no slot",
+          c36.refused_by is None and c36.admitted_at is None)
+
+    # The row a refusal produces, built the way emit_refusal builds it.
+    c36.refused_by = "output_budget"
+    st36 = main.new_stats(c36.req, c36)
+    st36["outcome"] = c36.refused_by
+    st36["total_ms"] = 0.1
+    row = analytics.usage_event(st36, st36["outcome"])
+    check("outcome is the STAGE NAME, not a flat 'refused'",
+          row["outcome"] == "output_budget")
+    check("admission_wait_ms is null on a refusal -- it never took a slot",
+          row["admission_wait_ms"] is None)
+    check("inflight_at_admission is -1, not 0, when admission never ran",
+          row["inflight_at_admission"] == -1)
+    # A 0 here would be indistinguishable from an empty prompt, which is the
+    # constant-posing-as-a-measurement the schema was widened to stop.
+    check("input_tokens is NULL when the chain refused before pricing it",
+          row["input_tokens"] is None)
+
+    # ...and the same row for a request that got through the bucket.
+    c37 = _ctx()
+    c37.input_charged = 1234
+    c37.inflight = 7
+    c37.admitted_at = c37.arrived + 0.012
+    st37 = main.new_stats(c37.req, c37)
+    main.finish_metrics(st37, 200)
+    row2 = analytics.usage_event(st37, "ok")
+    check("input_tokens carries the bucket's own charge, not an estimate",
+          row2["input_tokens"] == 1234)
+    check("admission_wait_ms is the arrival-to-slot gap (%.1f ms)"
+          % (row2["admission_wait_ms"] or -1),
+          11.0 <= (row2["admission_wait_ms"] or 0) <= 13.0)
+    check("inflight_at_admission reports concurrency as this request saw it",
+          row2["inflight_at_admission"] == 7)
+
+    # endpoint exists because admission_wait_ms means two different things:
+    # /v1/agent runs the chain in halves around the web search, so its
+    # arrival-to-slot gap spans a network round trip that /v1/chat never pays.
+    # A percentile over the mix describes neither.
+    check("a chat row is labelled 'chat'", row2["endpoint"] == "chat")
+    check("an agent row is labelled 'agent'",
+          analytics.usage_event(main.new_stats(_ctx("agent", "/v1/agent").req,
+                                               _ctx("agent", "/v1/agent")),
+                                "ok")["endpoint"] == "agent")
+
+    # The privacy promise: the lake is the least guarded place a row ends up.
+    check("no prompt text reaches the lake",
+          "zqxjgroundtruthsecret" not in json.dumps(row2))
+    check("the owner is pseudonymised, never raw",
+          row2["owner_hash"] != st37.get("artifact_owner"))
+
+    # Context.__slots__ means a typo in a new field is an AttributeError at
+    # the assignment rather than a column that is silently always null.
+    try:
+        c36.admited_at = 1          # noqa -- deliberate typo
+        slotted = False
+    except AttributeError:
+        slotted = True
+    check("__slots__ turns a misspelled field into an error, not a null column",
+          slotted)
 
     await gw.aclose()
     await main.client.aclose()
