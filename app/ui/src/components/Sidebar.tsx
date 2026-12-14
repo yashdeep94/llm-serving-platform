@@ -183,7 +183,19 @@ export function Sidebar({
           onOpen={onOpenArtifact}
           onDeleted={onArtifactDeleted}
         />
-        <QuotaMeter refreshKey={quotaKey} syncOn={syncOn} />
+        {/* The honest statement about storage. It lived inside QuotaMeter
+            for a while, which put it below that component's early return --
+            so whenever rate limiting was off, or /v1/quota was slow or
+            failed, the app silently stopped saying where conversations are
+            kept. It is unconditional here. (Before that it sat in this
+            file's `sessions.length === 0` branch, which Chat.tsx guarantees
+            is never reached, so it had never once been shown.) */}
+        <p className="mb-2 px-3 text-[11.5px] leading-snug text-ink-faint">
+          {syncOn
+            ? "Conversations are saved to your account."
+            : "Conversations are stored on this device."}
+        </p>
+        <QuotaMeter refreshKey={quotaKey} />
         {/* The account row sits BELOW the budget meter on purpose: the meter is
             the thing that makes signing in worth doing, so it should be read
             first. An account prompt with no stated benefit is just friction. */}

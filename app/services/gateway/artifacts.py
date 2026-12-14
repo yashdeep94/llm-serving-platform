@@ -47,7 +47,7 @@ import uuid
 import zipfile
 from typing import List, Optional, Tuple
 
-# A single artifact may not exceed this. Generated files live in Valkey
+# A single artifact may not exceed this. Generated files live in Redis
 # alongside the rate limiter's own state, so an unbounded document is an
 # unbounded write into the dependency that every request needs.
 MAX_ARTIFACT_BYTES = int(os.environ.get("MAX_ARTIFACT_BYTES", str(2 * 1024 * 1024)))
@@ -470,7 +470,11 @@ class PptxBuilder(Builder):
                     l for l in block["text"].splitlines() if l.strip()
                 )
             elif kind == "table" and block["rows"]:
-                flush(current, bullets)
+                # only flush real bullets: the table slide below already
+                # carries `current` as its title, so flushing an empty list
+                # here would put a blank slide of the same name in front of it
+                if bullets:
+                    flush(current, bullets)
                 bullets = []
                 rows = block["rows"]
                 width = max(len(r) for r in rows)
@@ -874,6 +878,7 @@ def salvage(text: str, messages: List[dict]) -> List[dict]:
                    "sh": {"bash", "sh", "shell"}, "yaml": {"yaml", "yml"},
                    "ts": {"typescript", "ts"}, "js": {"javascript", "js"},
                    "docx": {"markdown", "md", ""}, "pdf": {"markdown", "md", ""},
+                   "pptx": {"markdown", "md", ""},
                    "html": {"html"}, "csv": {"csv", ""}, "xlsx": {"csv", ""},
                    "json": {"json"}, "svg": {"svg", "xml", "html"},
                    "sql": {"sql"}, "tf": {"hcl", "terraform", "tf"}}

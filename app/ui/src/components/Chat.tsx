@@ -94,9 +94,6 @@ function displayName(user: { name?: string; email?: string } | null): string {
   return /^[a-z]{2,20}$/i.test(local) ? local : "";
 }
 
-/** The three-dot wait indicator. Pure decoration would be a nice-to-have;
- *  this is the only thing on screen between pressing send and the first
- *  token, so it is the entire answer to "did that work?". */
 /** How often the conversation store may be written during a stream. Low
  *  enough that losing the gap costs a sentence, high enough that the write is
  *  nowhere near the token path. */
@@ -110,6 +107,9 @@ const ACTION =
   "flex items-center gap-1.5 rounded px-1.5 py-1 text-[12px] text-ink-faint " +
   "touch-visible opacity-0 transition hover:text-ink focus-visible:opacity-100 group-hover:opacity-100";
 
+/** The three-dot wait indicator. Pure decoration would be a nice-to-have;
+ *  this is the only thing on screen between pressing send and the first
+ *  token, so it is the entire answer to "did that work?". */
 function Dots() {
   return (
     <span aria-hidden="true" className="inline-flex items-center">
@@ -707,6 +707,17 @@ export function Chat() {
   // Session actions
   // ---------------------------------------------------------------------
   const newChat = useCallback(() => {
+    // Already on an empty chat: clear the composer state and stop. Without
+    // this, clicking New chat three times -- which is what someone does when
+    // handed an app they have not seen before -- leaves three identical
+    // "New chat" rows in the sidebar, and saveSessions persists them across
+    // a reload. They are excluded from server sync but not from the list.
+    if (active && active.messages.length === 0) {
+      setSidebarOpen(false);
+      setAttachments([]);
+      setOpenArtifact(null);
+      return;
+    }
     const s = emptySession();
     setSessions((prev) => [s, ...prev]);
     setActiveId(s.id);
@@ -721,7 +732,7 @@ export function Chat() {
     //
     // Same reasoning as the attachments line above, one object later.
     setOpenArtifact(null);
-  }, []);
+  }, [active]);
 
   const deleteChat = useCallback(
     (id: string) => {
@@ -734,7 +745,18 @@ export function Chat() {
       const next = sessions.filter((s) => s.id !== id);
       const list = next.length ? next : [emptySession()];
       setSessions(list);
-      if (id === activeId) setActiveId(list[0].id);
+      if (id === activeId) {
+        setActiveId(list[0].id);
+        // Deleting the active chat lands the user in a different one, which
+        // is a chat switch by another name -- so it has to drop the same
+        // three pieces of per-conversation state that newChat and onSelect
+        // drop. Left alone, "Editing <file>" stayed pinned above the
+        // composer and the next message went out as a revision of a file
+        // belonging to the conversation just deleted.
+        setAttachments([]);
+        setOpenArtifact(null);
+        setEditing(null);
+      }
       // Locally first, server after. A delete must feel instant and must
       // work offline; chats.remove writes a tombstone so a request that
       // never lands cannot resurrect the conversation on the next pull.
@@ -928,13 +950,22 @@ export function Chat() {
                   {greeting()}
                   {who ? `, ${who}` : ""}
                 </h2>
-                {/* The model name used to be here ("Running Qwen3-14B on a
-                    single GPU"). Which model is serving is an operator's
-                    fact, not a reader's: it cannot be acted on, it dates the
-                    screen the day the model changes, and it is the first
-                    thing anyone saw. MODEL_LABEL still reaches the client on
-                    /v1/capabilities -- the operations console is where it
-                    belongs. */}
+                {/* The model name was removed from here once, because a
+                    hardcoded "Qwen3-14B" dated the screen the day the model
+                    changed and it was the first thing anyone read. Both
+                    objections were about the HARDCODING, and /v1/capabilities
+                    answers that: this reads MODEL_LABEL from the server, so a
+                    model swap moves it. It is back because the first screen
+                    otherwise never says what this is -- a visitor sees a
+                    greeting and four chips and cannot tell a self-hosted
+                    model from a hosted API. Subdued, one line, below the
+                    greeting, and absent entirely until the answer arrives
+                    rather than flashing a placeholder. */}
+                {caps?.model ? (
+                  <p className="mt-2 text-[0.8125rem] text-ink-soft">
+                    Running {caps.model} on a single GPU.
+                  </p>
+                ) : null}
                 <ul className="mt-5 flex flex-wrap gap-2 sm:mt-6">
                   {SUGGESTIONS.map((s, i) => (
                     <li key={s}>

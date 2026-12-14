@@ -19,7 +19,7 @@ renders it and starts the next one.
 
 NOT A COMMAND, and the word is avoided deliberately. There is no invocable
 object here -- this module is a regex, a validator and three pure functions.
-design/08_course-mapping.md section "what is not in the code" already had to
+design/08_course-mapping.md's opening banner already had to
 retract exactly this claim once ("admission is a lease, not a Command"), and
 re-introducing it in a new file is the most expensive kind of wrong comment
 in a course graded on pattern fidelity. A missing pattern name costs less

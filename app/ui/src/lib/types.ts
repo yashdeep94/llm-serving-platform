@@ -140,6 +140,8 @@ export interface GatewayConfig {
   max_num_seqs?: number;
   anon_refill_tps?: number;
   anon_burst_tokens?: number;
+  user_refill_tps?: number;
+  user_burst_tokens?: number;
   rate_limit_enabled?: boolean;
   admission_enabled?: boolean;
   redis_backed?: boolean;

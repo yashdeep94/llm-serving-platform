@@ -237,17 +237,33 @@ export function Ops() {
   const queueFrac = snap?.waiting != null ? snap.waiting / ceiling : 0;
   const noEngineMetrics = snap != null && !snap.engine_metrics;
 
-  // Reached by typing the URL on a deployment that does not expose
-  // operations. Say that plainly rather than render a dashboard of dashes:
-  // the panel is off on purpose, and an operator needs to know which knob.
+  // Still asking. Without this the layout below renders for one round trip
+  // with em-dashes everywhere and a GREEN "live" pill -- a dashboard of
+  // fabricated health -- before flipping to the refusal. Say nothing until
+  // there is something to say.
+  if (available === null) {
+    return (
+      <div className="ops flex min-h-full items-center justify-center bg-slate px-6 text-slate-ink">
+        <p className="text-[13px] text-slate-soft">Checking access…</p>
+      </div>
+    );
+  }
+
+  // Reached by typing the URL, or by arriving without a valid operator
+  // token. Say that plainly rather than render a dashboard of dashes.
   if (available === false) {
     return (
       <div className="ops flex min-h-full items-center justify-center bg-slate px-6 text-slate-ink">
         <div className="max-w-sm text-center">
           <h1 className="text-[15px] font-medium">Operations is not available</h1>
+          {/* This used to name EXPOSE_DEBUG, which is hardcoded on in the
+              deployed stack -- so it was never the real reason and it spelled
+              an internal env var out to a stranger. On this deployment the
+              answer is always one of the two below. */}
           <p className="mt-2 text-[13px] leading-relaxed text-slate-soft">
-            This deployment does not publish its capacity metrics. They are
-            enabled with EXPOSE_DEBUG on the gateway.
+            The operations console is limited to operators. Sign in on the
+            chat page with an operator account, or check that your session
+            has not expired.
           </p>
           <a
             href="/"
@@ -386,6 +402,8 @@ export function Ops() {
                 ["max_inflight", config.max_inflight],
                 ["anon_refill_tps", config.anon_refill_tps],
                 ["anon_burst_tokens", config.anon_burst_tokens],
+                ["user_refill_tps", config.user_refill_tps],
+                ["user_burst_tokens", config.user_burst_tokens],
                 ["inference_read_timeout_s", config.inference_read_timeout_s],
                 ["safety_mode", config.safety_mode],
               ].map(([k, v]) => (

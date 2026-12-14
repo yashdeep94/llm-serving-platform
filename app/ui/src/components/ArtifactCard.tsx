@@ -6,6 +6,7 @@ import {
   Image,
   Package,
 } from "lucide-react";
+import { useState } from "react";
 import { downloadArtifact } from "../lib/download";
 import type { Artifact } from "../lib/types";
 
@@ -42,6 +43,7 @@ export function ArtifactCard({
 }) {
   const Icon = ICONS[artifact.kind] ?? FileText;
   const ext = artifact.name.split(".").pop()?.toUpperCase() ?? "FILE";
+  const [gone, setGone] = useState(false);
 
   return (
     <div
@@ -62,15 +64,27 @@ export function ArtifactCard({
             {artifact.name}
           </span>
           <span className="block text-[11.5px] text-ink-faint">
-            {ext} · {formatBytes(artifact.bytes)}
+            {gone
+              ? "No longer available — files are kept for a day"
+              : `${ext} · ${formatBytes(artifact.bytes)}`}
           </span>
         </span>
       </button>
       <button
         type="button"
-        onClick={() => void downloadArtifact(artifact.artifact_id, artifact.name)}
+        // A failed download used to be completely silent here: `void` does
+        // not catch, so the arrow did nothing and the console took the
+        // rejection. One line of state turns it into something the reader
+        // can see and act on.
+        onClick={() => {
+          void downloadArtifact(artifact.artifact_id, artifact.name).then(
+            (ok) => {
+              if (!ok) setGone(true);
+            },
+          );
+        }}
         aria-label={`Download ${artifact.name}`}
-        title="Download"
+        title={gone ? "No longer available" : "Download"}
         // Full-size on touch, like every other icon-only control in the app.
         className="flex size-10 shrink-0 items-center justify-center rounded-lg
                    text-ink-faint transition hover:bg-rule/50 hover:text-ink

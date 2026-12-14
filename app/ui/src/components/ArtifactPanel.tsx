@@ -141,7 +141,17 @@ export function ArtifactPanel({
         {!failed && (
           <button
             type="button"
-            onClick={() => void downloadArtifact(artifact.artifact_id, artifact.name)}
+            // A download that 404s now says so, by falling into exactly the
+            // state a failed PREVIEW already produces: the button hides and
+            // the body explains. Previously this was `void`-ed, so a failure
+            // was silent on screen and an uncaught rejection in the console.
+            onClick={() => {
+              void downloadArtifact(artifact.artifact_id, artifact.name).then(
+                (ok) => {
+                  if (!ok) setFailed(true);
+                },
+              );
+            }}
             className="flex shrink-0 items-center gap-1.5 rounded-lg bg-ink px-3 py-2.5
                        text-[12px] text-paper transition hover:opacity-90
                        lg:px-2.5 lg:py-1.5"

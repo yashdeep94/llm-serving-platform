@@ -21,8 +21,10 @@ src/components/   Chat        the whole conversation surface and its state
                   AuthDialog, Notice, QuotaMeter, Sidebar
 src/lib/          stream.ts   the SSE client
                   sessions.ts conversation persistence
+                  chats.ts    multi-conversation storage
                   auth.ts     the one place a token becomes a header
-                  ops.ts, clipboard.ts, types.ts
+                  capabilities.ts, clipboard.ts, download.ts,
+                  overlay.ts, types.ts
 src/index.css     design tokens, typography, motion
 ```
 

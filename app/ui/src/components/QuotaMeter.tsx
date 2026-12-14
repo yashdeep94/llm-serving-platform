@@ -26,17 +26,7 @@ interface Quota {
  * If limiting is off, this renders NOTHING. A meter showing a budget that is
  * not being enforced is worse than no meter.
  */
-export function QuotaMeter({
-  refreshKey,
-  syncOn,
-}: {
-  refreshKey: number;
-  /** Whether conversations are actually reaching the account. Passed in
-   *  rather than inferred here: it depends on BOTH a verified sign-in and a
-   *  deployment that has somewhere to put them, and this component can see
-   *  neither. Guessing would make the line below a promise we cannot keep. */
-  syncOn: boolean;
-}) {
+export function QuotaMeter({ refreshKey }: { refreshKey: number }) {
   const [quota, setQuota] = useState<Quota | null>(null);
 
   useEffect(() => {
@@ -75,15 +65,6 @@ export function QuotaMeter({
 
   return (
     <div className="pad-safe-bottom-sm px-3 pt-2">
-      {/* Where the honest statement about storage actually lives now. It used
-          to sit in Sidebar's `sessions.length === 0` branch, which Chat.tsx
-          guarantees is never reached -- so the app claimed cross-device sync
-          in the sign-in dialog and never once said the true thing. */}
-      <p className="mb-2 text-[11.5px] leading-snug text-ink-faint">
-        {syncOn
-          ? "Conversations are saved to your account."
-          : "Conversations are stored on this device."}
-      </p>
       <div className="mb-1.5 flex items-baseline justify-between">
         <span className="text-[11.5px] text-ink-faint">Token budget</span>
         <span className={`tabular text-[11.5px] ${label}`}>

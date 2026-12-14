@@ -117,11 +117,11 @@ export function Notice({
   const { heading, body, tone } = copyFor(failure, left);
 
   if (failure.kind === "stopped") {
-    return (
-      <p className="mt-1 text-[13px] text-ink-faint">
-        Stopped. The model released its slot.
-      </p>
-    );
+    // "The model released its slot" was operator vocabulary on a reader's
+    // screen -- a sequence slot is a vLLM concept, and the person who just
+    // pressed Stop already knows it stopped. The throughput point it was
+    // making is a good one; it belongs in the operations console, not here.
+    return <p className="mt-1 text-[13px] text-ink-faint">Stopped.</p>;
   }
 
   const border =

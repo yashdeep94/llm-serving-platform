@@ -18,9 +18,20 @@ import { authHeader } from "./auth";
  * The list and the preview were already sending the header. These two were
  * the only places that weren't.
  */
-export async function downloadArtifact(id: string, name: string): Promise<void> {
-  const res = await fetch(`/v1/artifacts/${id}`, { headers: authHeader() });
-  if (!res.ok) throw new Error(`download failed: ${res.status}`);
+/** Resolves false when the file could not be fetched, rather than throwing.
+ *  Both call sites invoked this as `void downloadArtifact(...)`, and `void`
+ *  does not catch -- so a failed download produced nothing on screen and an
+ *  uncaught rejection in the console, on the loudest button in the panel.
+ *  Returning a boolean lets the caller say so with the same inline message
+ *  it already shows when the PREVIEW fails. */
+export async function downloadArtifact(id: string, name: string): Promise<boolean> {
+  let res: Response;
+  try {
+    res = await fetch(`/v1/artifacts/${id}`, { headers: authHeader() });
+  } catch {
+    return false;
+  }
+  if (!res.ok) return false;
   const blob = await res.blob();
 
   // createObjectURL rather than a data: URL -- a 2 MB document base64-encodes
@@ -35,4 +46,5 @@ export async function downloadArtifact(id: string, name: string): Promise<void> 
   // Revoking immediately can cancel the download in some browsers; one turn
   // of the event loop is enough for the click to have been consumed.
   setTimeout(() => URL.revokeObjectURL(url), 0);
+  return true;
 }
