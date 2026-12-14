@@ -1,0 +1,15 @@
+LOCAL BREAK TESTS — 2026-12-14T01:39:57Z
+config: max_num_seqs=8 queue_depth_max=4 max_inflight=12 anon=300tps/10000burst safety=off
+
+=== 1. baseline chat ===
+http=200 time=1.575901s
+{"text":"Short answer: it depends on where the bottleneck actually is.\n\n| Layer | Typical limit |\n|---|---|\n| Gateway | connections |\n| Inference | KV cache |\n| Network | bandwidth |\n\nIn practice the KV cache ","blocked":false,"output_tokens":40,"thinking_tokens":0,"ttft_ms":426.8,"total_ms"
+
+=== 2. output budget: max_tokens=99999 (expect 400 max_tokens_too_large) ===
+{"error":"max_tokens_too_large","reason":"max_tokens exceeds the per-request output budget","limit":2048}
+http=400
+
+=== 3. oversized input, ~40k words (expect 413) ===
+request body bytes:    80083
+{"error":"input_too_large","reason":"the conversation exceeds the per-request input budget","limit":4096,"estimated":20002}
+http=413

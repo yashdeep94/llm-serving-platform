@@ -274,7 +274,7 @@ yet adopted** — the final shape waits on the TA/professor confirmations (`00_d
 |---|---|
 | **The g6.xlarge + vLLM GPU benchmark run** | Highest cost per unit of value in the plan. The $0.22 is irrelevant; the cost is the **G-instance quota (defaults to 0 vCPUs, approval time unknown, eight days left)** plus GPU AMI, drivers, a different model format and a vLLM container. Replace with `llama-bench` on CPU plus **clearly-cited** published L4 figures. The slide survives intact, and *"we did not run it because the quota approval was a deadline risk we chose not to take"* is itself a competent engineering answer |
 | **D23's second model, as deployed infrastructure** | Two `llama-server` processes **share the same 4 vCPUs and the same memory bandwidth** — the 0.8B lane only hits ~35 tok/s when the 2B lane is *idle*, which is not the condition the downshift exists for. **X9's brevity lane** delivers the measured 1.98x with no second download, no second process and no thread-split nobody has sized. *(Reviewer's reasoning, not a measurement — if we keep D23, `llama-bench` both lanes running simultaneously first.)* |
-| **The SNS→SQS event tail and its consumer Lambdas** | Several hours of CDK and three more things to break, for an Observer/Command mapping that item 11 above demonstrates **visibly, on stage**, in two hours. Keep one EMF log line as the ledger |
+| **The SNS→SQS event tail and its consumer Lambdas** | Several hours of CDK and three more things to break, for an Observer/Command mapping that item 11 above demonstrates **visibly, on stage**, in two hours. Keep one EMF log line as the ledger. **↻ Revisited — the tail shipped, without SNS or SQS.** The cheap half of this call was right and the conclusion was not: a Redis stream with a consumer group gives at-least-once, replay and parallel consumers for one `XADD` on the producer and one small Fargate task on the other end — no new managed service, no Lambdas. `AnalyticsWorker` drains it to a partitioned S3 lake. SNS→SQS remains unbuilt, and is now a swap of one component rather than a feature that does not exist. **↻ Revisited again (2026-12-14) — it is SNS→SQS after all, and the swap cost what it was claimed to cost.** The stream was right about price and wrong about one failure: a row the worker can never parse has only two endings on a stream — ack it and lose it, or retry it forever — and `MAXLEN` shed the *oldest* events, which is the history a lake exists to keep. SQS redrives a poison message to a dead-letter queue after three receives and holds 14 days. `SnsSink` replaced the producer, receive/delete replaced `XREADGROUP`/`XACK`, and still no Lambdas |
 | **WAF** | Its rate-based rule evaluates over a **five-minute window** — it cannot act inside a fifteen-minute test, and it cannot see *tokens*, the unit we rate-limit on. **Cut it and name the window as the reason;** that rejection scores better than the component would |
 | **The shared state tier**, if the gateway stays at one task | With `desiredCount: 1`, an in-process dict is **correct** — X2's argument, stated as a deliberate choice. Removes a service, a VPC endpoint and an IAM policy from `stack.py`. *(It comes back if X10 is built, and that dependency is the slide.)* |
 | **ALB Target Optimizer** | Unverified on Fargate, control port immutable after creation, and it **forces round robin** — costing `least_outstanding_requests`. A strong rejection slide and a terrible thing to find broken on the 16th |
@@ -371,7 +371,7 @@ In a folder whose stated purpose is to have exactly one:
 
 | Says | Which system | Includes |
 |---|---|---|
-| `00_design-catalogue.md`, `README.md`, this file §4b | **D3 + D23** | …and **Redis/Valkey**, per D3's own definition |
+| `00_design-catalogue.md`, `README.md`, this file §4b | **D3 + D23** | …and **Redis/Redis**, per D3's own definition |
 | `11_combinations.md` §5 | **X1** — *"⭐ This is the answer"* | DynamoDB, **"$0 idle, no ElastiCache, no second store"** |
 | this file §4 | neither | **deletes conversation storage from scope** — *"no sidebar, no history, no regenerate"* |
 
@@ -443,7 +443,7 @@ still in two days. **Research breadth and build scope are separate decisions and
 ### 🚨 The one new action item, and it outranks most of §3c
 
 **Raise the ALB idle timeout before the graded run.** The 60 s default will turn long CPU
-generations into **504s that get read as instability in the load test**. `scaling-and-observability.md`
+generations into **504s that get read as instability in the load test**. `research/scaling-and-observability.md`
 already prescribes `idle_timeout 120` — but that **silently doubles the budget the entire
 `safe max_tokens` table in `04_decisions.md` §2 derives from.** Pick one, re-derive the table, and
 say on the slide that the value was changed deliberately. **Leaving these two inconsistent is how

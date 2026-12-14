@@ -1,0 +1,28 @@
+ARTIFACT REGRESSION — the two PowerPoint bugs — 2026-12-14T01:50:37Z
+Run against the CURRENT code, i.e. after the fixes.
+
+=== BUG 1: salvage() picks the wrong fence for .pptx ===
+The model skipped the ```file protocol. salvage() falls back to the fence
+whose language matches the requested format, else the LONGEST fence.
+  requested_ext        : .pptx
+  salvage picked       : '# Request path'
+  is it the diagram?   : no
+  is it the outline?   : yes
+
+=== BUG 2: a heading followed by a table emits a blank slide ===
+  slides built         : 2
+    slide 1: title='Numbers'              EMPTY <-- the bug
+    slide 2: title='Capacity'             TABLE
+
+--- BUG 2 in detail: the blank slide, before and after ---
+Slide 1 is the cover and is meant to be empty. The defect was an EXTRA
+empty slide carrying the SAME title as the table slide that follows it.
+
+AFTER the fix:
+   slide 1  title='Numbers'      cover
+   slide 2  title='Capacity'     TABLE
+
+BEFORE the fix (same input, old flush):
+   slide 1  title='Numbers'      cover
+   slide 2  title='Capacity'     bullets
+   slide 3  title='Capacity'     TABLE

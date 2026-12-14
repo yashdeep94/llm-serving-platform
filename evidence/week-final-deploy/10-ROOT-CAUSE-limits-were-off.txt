@@ -9,7 +9,7 @@ $ aws ecs describe-task-definition ... --query "...environment[?name==`REDIS_URL
 $ aws cloudformation describe-stacks --stack-name LlmServingStack  (CacheEndpoint output)
   redis://llm-ca-knaw274abrib.g2rrfd.0001.use1.cache.amazonaws.com:6379
 
-Both come from the SAME expression in stack.py:981. The synthesised template
+Both come from the SAME expression in stack.py:1357. The synthesised template
 is byte-identical for the two:
   {"Fn::Join": ["", ["redis://", {"Fn::GetAtt": ["Cache","RedisEndpoint.Address"]},
                      ":",        {"Fn::GetAtt": ["Cache","RedisEndpoint.Port"]}]]}

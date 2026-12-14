@@ -493,8 +493,9 @@ EOF
 source info7375.env
 ```
 
-Five stack outputs: `PublicAlbDns`, `ClusterName`, `GatewayServiceName`, `InferenceServiceName`,
-`DashboardUrl`.
+Nine stack outputs: `PublicAlbDns`, `PublicAlbUrl`, **`EdgeUrl`** (the CloudFront address — this
+is the one to open on the day), `ClusterName`, `GatewayServiceName`, `InferenceServiceName`,
+`CacheEndpoint`, `SpaBucketName`, `DashboardUrl`. The storage stack adds five more.
 
 Smoke tests:
 

@@ -22,8 +22,8 @@ A complete design is **one choice from each row**. Nothing else is a design.
 | **E** | **Ingress** | E1 **ALB** · E2 ALB+CloudFront · E3 API Gateway REST · E4 API GW HTTP · E5 Lambda Function URL · E6 API GW WebSocket |
 | **F** | **Auth / gate** | F1 none (spoofable header) · F2 API key in the gateway · F3 Cognito · F4 WAF only · F5 WAF+Cognito |
 | **G** | **Admission** | G1 none · G2 **bounded queue + 429** · G3 token bucket · G4 **both** · G5 queue with position + ETA |
-| **H** | **Cache** | H1 none · H2 **in-process dict** · H3 Valkey exact · H4 Valkey + semantic · H5 CloudFront edge |
-| **I** | **State** | I1 **stateless** · I2 DynamoDB · I3 Aurora Serverless v2 (min 0) · I4 RDS Postgres · I5 Valkey only |
+| **H** | **Cache** | H1 none · H2 **in-process dict** · H3 Redis exact · H4 Redis + semantic · H5 CloudFront edge |
+| **I** | **State** | I1 **stateless** · I2 DynamoDB · I3 Aurora Serverless v2 (min 0) · I4 RDS Postgres · I5 Redis only |
 | **J** | **Async tail** | J1 none · J2 **SNS→SQS** · J3 EventBridge · J4 Kinesis |
 | **K** | **UI** | K1 llama-server's own page · K2 Open WebUI · K3 **our SPA from the gateway** · K4 our SPA on S3+CloudFront |
 | **L** | **Scaling signal** | L1 fixed count · L2 CPU target tracking · L3 **queue-depth custom metric** · L4 scale to zero |
@@ -78,8 +78,8 @@ Each row: swap one axis, hold everything else.
 | **C3 → C2** (2B → 1B) | $0 | **~2x tok/s**, 300 safe tokens vs 165 | − | answer quality the peer vote sees |
 | **C3 → C6** (add a 1B fast lane) | **$0** *(RAM only)* | **graceful downshift under load** | + one code path | nothing. **The best value swap on this table** |
 | **C3 → C4** (Q4_K_M → Q3_K_S) | $0 | ❌ **smaller and slower** — *corrected* | + quality | **Do not take this swap.** Q3_K has **no repack path** on CPU, so it falls off llama.cpp's accelerated kernels; and on this model the tied embedding is forced to Q6_K regardless, so the file shrinks only 18%. `research/model-and-quantization.md` §3 |
-| **H3 → H2** (Valkey → dict) | −$0.0084 | **faster** (no hop) | **+ big** | ✅ the token budget: **N tasks = N× quota per user.** No care in the Python fixes it — the state must leave the process |
-| **H3 → I2** (Valkey → the DynamoDB table) | **−$6.13/mo if left alive** | +ms per hop | **− lower** | ✅ nothing. **One table does cache + budget + history + stream buffer + metering**, $0 idle, free gateway endpoint, and it is durable — ElastiCache Serverless docs say **"Durability: Not supported"** |
+| **H3 → H2** (Redis → dict) | −$0.0084 | **faster** (no hop) | **+ big** | ✅ the token budget: **N tasks = N× quota per user.** No care in the Python fixes it — the state must leave the process |
+| **H3 → I2** (Redis → the DynamoDB table) | **−$6.13/mo if left alive** | +ms per hop | **− lower** | ✅ nothing. **One table does cache + budget + history + stream buffer + metering**, $0 idle, free gateway endpoint, and it is durable — ElastiCache Serverless docs say **"Durability: Not supported"** |
 | **H3 → H1** (no cache) | −$0.0084 | − | − | the honest-metrics story: no hit-rate to report next to Artillery's replayed payloads |
 | **I1 → I2** (add DynamoDB) | **$0.010 for the demo** | − | small | ✅ nothing. **Unlocks sidebar, history, resumable streams and metering** — the whole state tier for a cent |
 | **I1 → I3** (Aurora SLv2 min 0) | storage only idle | − | **+ ~15s resume** | a 15-second stall on the first query after idle, inside a live demo |
@@ -117,7 +117,7 @@ flowchart TD
   Q5 -->|sustained| X5["A2 EC2 CPU<br/><i>cheaper when always on</i>"]
   Q5 -->|"bursty / demo"| B["<b>A1 Fargate CPU + llama.cpp</b>"]
   B --> Q6{"More than one<br/>gateway task?"}
-  Q6 -->|yes| H3["H3 shared Valkey"]
+  Q6 -->|yes| H3["H3 shared Redis"]
   Q6 -->|no| H2["H2 in-process dict<br/><i>until it isn't</i>"]
   style B fill:#1e3a5f,color:#fff
   style X3 fill:#5a2d5a,color:#fff
@@ -178,7 +178,7 @@ combinations nobody had named. **X6, X7 and X8 are the ones that matter.**
 > `vusers.failed` stays 0, `errors.*` is empty, exit code 0. **So X6's strongest argument is
 > weaker than it first looked.** It only flips to failures if the TA's scenario uses `capture`/
 > `match` (strict by default) or the opt-in `expect` plugin with `statusCode: 200` (which exits
-> 21). See `../05_what-to-build.md` §3c.
+> 21). See `05_what-to-build.md` §3c.
 >
 > **X6 still stands on its other merits** — it is a better product, it turns queue wait into a
 > *measured distribution* in `TargetResponseTime`'s tail rather than an absence, and it makes the

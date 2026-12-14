@@ -238,7 +238,7 @@ the TAs' Artillery run is already saturating the first one.**
 >
 > A generation-based probe **cannot pass when all slots are busy**, which is the *defined state*
 > during the Artillery run: llama-server has no rejection path, so the probe simply **queues**
-> behind the load. Against `scaling-and-observability.md`'s `timeout 5` / `interval 10` /
+> behind the load. Against `research/scaling-and-observability.md`'s `timeout 5` / `interval 10` /
 > `unhealthyThresholdCount 5`, the target deregisters **~50 s into saturation** → no healthy
 > targets → every client gets 503 → ECS restarts the task → another 60–240 s model load.
 > **Mid-demo, unrecoverable.**

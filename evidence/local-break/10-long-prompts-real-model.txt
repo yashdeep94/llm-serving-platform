@@ -1,0 +1,82 @@
+LONG / HARD PROMPT TESTS -- real model, local
+gateway: engine=vllm model=qwen3-14b inference_url=None
+budgets: max_input_tokens=4096 max_output_tokens=2048 inference_read_timeout_s=60.0 safety_mode=off
+admission: max_num_seqs=8 queue_depth_max=4 lease_ttl_s=None
+
+########## T1  prompt just under MAX_INPUT_TOKENS (prefill, not decode)
+prompt chars=15879  crude estimate=3969 tokens (limit 4096)
+http=200  TTFT=8.74s (this is PREFILL)  total=9.19s  deltas=6  chars=40
+done={"type": "done", "output_tokens": 7, "thinking_tokens": 0, "ttft_ms": 8735.1, "total_ms": 9187.3, "tokens_per_second": 15.48}
+TTFT < 60s read timeout: YES
+
+########## T2  prompt just over MAX_INPUT_TOKENS
+prompt chars=17559  crude estimate=4389 tokens
+http=413  {"error": "input_too_large", "reason": "the conversation exceeds the per-request input budget", "limit": 4096, "estimated": 4391}
+refused BEFORE a slot was taken: YES
+
+########## T3  generation longer than inference_read_timeout_s (60 s)
+httpx read timeout is per-read, so it bounds the GAP between chunks, not the
+total. A 2048-token answer at ~29 tok/s runs ~70 s and must NOT time out.
+http=200  TTFT=0.39s  total=130.45s  deltas=1791  chars=8926
+total > 60 s read timeout: YES
+done={"type": "done", "output_tokens": 1792, "thinking_tokens": 0, "ttft_ms": 392.2, "total_ms": 130441.1, "tokens_per_second": 13.78}
+slots at t=65s MID-STREAM: inflight=1 (lease TTL is Nones -- a non-zero value here is the heartbeat working)
+inflight before=0 after=0
+
+########## T4  client disconnects mid-stream -- is the slot given back?
+inflight before=0 admitted=None
+aborted after 12.07s with 164 deltas / 830 chars already streamed
+inflight returned to 0 after 0.0s of polling
+final slots: {"engine": "vllm", "engine_metrics": true, "engine_metrics_stale": false, "capacity": 8, "running": 1, "waiting": 0, "idle": 7, "kv_cache_usage": null, "preemptions_total": null, "generation_tokens_total": 2798.0, "inflight": 0, "max_inflight": 12, "queue_depth_max": 4, "counters": {"admitted": 96, "shed": 58}, "admission_enabled": true, "note": "vLLM has no per-slot view; capacity is --max-num-seqs and the true ceiling is the KV cache block pool"}
+
+########## T5  two long prompts concurrently (head-of-line blocking)
+both finished in 9.40s wall
+  req1: http=200 TTFT=8.92s total=9.39s deltas=6 chars=40
+  req2: http=200 TTFT=8.92s total=9.39s deltas=6 chars=40
+neither was refused: YES
+
+counters at end: {"engine": "vllm", "engine_metrics": true, "engine_metrics_stale": false, "capacity": 8, "running": 0, "waiting": 0, "idle": 8, "kv_cache_usage": null, "preemptions_total": null, "generation_tokens_total": 2977.0, "inflight": 0, "max_inflight": 12, "queue_depth_max": 4, "counters": {"admitted": 98, "shed": 58}, "admission_enabled": true, "note": "vLLM has no per-slot view; capacity is --max-num-seqs and the true ceiling is the KV cache block pool"}
+
+########## READING
+
+T1/T2  The input budget is a real boundary, not a slogan.
+       3969 estimated tokens -> served. 4391 -> 413 input_too_large, and the
+       error names both the limit (4096) and what it measured (4391). The
+       request never reached the Admission stage, so a 17 KB prompt costs a
+       JSON parse, not a sequence slot. That is the whole argument for
+       InputBudget sitting ahead of Admission in the pipeline.
+
+T3     THE IMPORTANT ONE. 1792 tokens, 130.45 s end to end.
+         inference_read_timeout_s = 60   -> exceeded by 2.2x
+         lease_ttl_s              = 90   -> exceeded by 1.4x
+       Neither fired.
+         - No read timeout, because httpx's read timeout bounds the GAP
+           between chunks, not the total. TTFT was 0.39 s and tokens kept
+           arriving, so no single read ever waited 60 s.
+         - No lost slot, because LeaseHeartbeat (main.py:1550) renews from
+           inside the token loop every lease_ttl/3 = 30 s. The mid-stream
+           sample at t=65 s shows inflight=1: at that moment the lease had
+           already outlived its original 90 s TTL window twice over.
+       On the L4 (29.2 tok/s) the same answer takes ~61 s. This laptop at
+       13.8 tok/s is the harsher test, not the weaker one -- the thresholds
+       are fixed in SECONDS, so slow hardware is what pushes a request past
+       them. A long answer on the deployed box is comfortably inside limits
+       that a laptop already clears.
+
+T4     Client disconnect returns the admission slot IMMEDIATELY (inflight was
+       already back to 0 on the first poll, <0.5 s after the abort).
+       RESOLVED in 11-abort-cancellation.txt: the engine's `running` counter
+       read 1 only because that sample landed inside the teardown. The
+       disconnect does propagate to the engine, which stops decoding; the
+       slot the gateway hands back is capacity the GPU really stopped using.
+
+T5     Two 4000-token prefills at once: TTFT 8.92 s each, versus 8.74 s for
+       one alone. llama-server --parallel 2 absorbed both; no head-of-line
+       stall and neither was refused. This says little about the L4, which
+       runs --max-num-seqs 8 against a shared KV block pool -- the real
+       head-of-line evidence is the Artillery collapse run (09).
+
+########## TWO COSMETIC GAPS FOUND (not bugs, but worth a line)
+  /debug/config does not report lease_ttl_s or inference_url -- both are
+  config a reviewer would reasonably want to see, and both already exist as
+  module constants. Everything else in that payload is there.

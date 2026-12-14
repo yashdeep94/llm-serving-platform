@@ -32,7 +32,7 @@ flowchart LR
     USER["<b>Browser</b><br/>chat UI · ops console"]
     EDGE["<b>Public load balancer</b>"]
     GW["<b>Gateway tier</b><br/>admission · limits · safety<br/>also serves the SPA"]
-    STATE[("<b>Valkey</b><br/>limiter and<br/>admission state")]
+    STATE[("<b>Redis</b><br/>limiter and<br/>admission state")]
     STORE[("<b>Object + table storage</b><br/>artifacts · conversations")]
     IEDGE["<b>Internal load balancer</b>"]
     ENGINE["<b>Inference tier</b><br/>vLLM · one GPU"]
@@ -72,7 +72,7 @@ flowchart TB
     SPA["React SPA"] -->|"HTTPS · SSE"| CF["CloudFront<br/>*.cloudfront.net · managed cert"]
     CF -->|"default behaviour<br/>cached"| SPAB[("S3 · built SPA")]
     CF -->|"/v1/* · /debug/* · /health<br/>no cache · Authorization forwarded<br/>compress off, so SSE is not buffered"| ALB["Application Load Balancer"]
-    LOAD["Artillery<br/>stream: false"] -->|"direct — buffered replies<br/>run to 56.3 s"| ALB
+    LOAD["Artillery<br/>stream: false"] -->|"direct — buffered replies<br/>run to 30.6 s"| ALB
     ALB --> PIPE
 
     subgraph gw["Gateway · FastAPI · 2+ tasks"]
@@ -82,12 +82,12 @@ flowchart TB
         PIPE --> GEN
     end
 
-    PIPE -->|"bucket · leases"| VALKEY[("Valkey")]
+    PIPE -->|"bucket · leases"| REDIS[("Redis")]
     PIPE -->|"verify JWT · AUTH_MODE=dev"| COGNITO["Dev verifier · DynamoDB-backed<br/>CognitoVerifier exists but<br/>no user pool is provisioned"]
     GEN <-->|"always streamed"| ENGINE["vLLM<br/>Qwen3-14B-AWQ<br/>one L4 GPU"]
     GEN <-->|"only when a file<br/>was asked for"| BUILD["Builder · AWS Lambda<br/>docx · xlsx<br/>pptx · pdf"]
     GEN -->|"only when the<br/>model asks"| WEB["Web search"]
-    GEN -->|"store + index"| VALKEY
+    GEN -->|"store + index"| REDIS
 
     style ENGINE fill:#2d4a22,color:#fff
     style gw fill:#eef2fb,color:#1f2328
@@ -96,17 +96,36 @@ flowchart TB
 **Read it top to bottom: that is the order a request happens in.** The
 pipeline runs before the generator because every stage in it can refuse, and
 refusing before the GPU is touched is the whole point. Only two hops are on
-*every* request — the engine, and Valkey for the bucket. The builder and the
+*every* request — the engine, and Redis for the bucket. The builder and the
 web search are conditional, which is why extracting the builder cost idle
 chat 0.4 ms and extracting the limiter would have cost 29 ms.
 
 ### 2. Off the request path — nothing here can make a user wait
 
+> All of this is **in the stack and exercised locally, not yet on AWS** — it postdates the last
+> deploy, and no file in `evidence/week-final-deploy/` touches it; the DLQ proof
+> (`evidence/local-break/13-sqs-dlq.txt`) is LocalStack. The gateway runs `ANALYTICS_MODE=sns` (`stack.py`), publishing to an
+> **SNS topic** that fans out to an **SQS queue with a dead-letter queue**; the worker is its own
+> Fargate service (`AnalyticsWorker`) that long-polls the queue; and the lake is its own bucket —
+> `info7375-usage-<account>-<region>`, separate from the artifact bucket because artifacts are
+> meant to expire and usage history is meant to survive. Locally the identical images run against
+> localstack under `docker compose --profile events up`; the endpoint URLs are the only lines
+> that differ between a laptop and AWS.
+>
+> **This replaced a Redis stream on 2026-12-14.** The stream was reasonable while the cache was
+> already in the stack, and wrong for three specific reasons: the replication group has no
+> snapshots, so a teardown took the backlog; the stream was capped at `MAXLEN` and dropped the
+> *oldest* entries first, which is the history a lake exists to keep; and a message that could
+> never be parsed had nowhere to go. `design/13` §5 has the full comparison, including the line
+> past which the trade reverses.
+
 ```mermaid
 flowchart TB
-    GW["Gateway"] -.->|"XADD · fire and forget"| STREAM[("Valkey<br/>events:usage")]
-    STREAM -.->|"XREADGROUP"| WORK["Analytics worker<br/>consumer group<br/>XACK after flush"]
-    WORK -.-> LAKE[("S3 · usage lake<br/>dt=… / hh=…")]
+    GW["Gateway"] -.->|"Publish · fire and forget<br/>never awaited"| TOPIC(["SNS · usage topic"])
+    TOPIC -.->|"raw message delivery"| QUEUE[("SQS · usage queue<br/>14-day retention")]
+    QUEUE -.->|"long poll · 20 s"| WORK["Analytics worker<br/>deletes only after flush"]
+    QUEUE -.->|"after 3 failed receives"| DLQ[("SQS · dead letter")]
+    WORK -.->|"whole-object PUT<br/>ack only after it lands"| LAKE[("S3 · usage lake<br/>dt=… / hh=…")]
 
     WEIGHTS[("S3 · model weights")] -.->|"loaded once at start"| ENGINE["vLLM engine"]
     ENGINE -.->|"/metrics · polled"| GW
@@ -114,7 +133,8 @@ flowchart TB
     BUILD["Builder · Lambda"] -.-> CW
 
     style LAKE fill:#1e3a2a,color:#fff
-    style STREAM fill:#4a3728,color:#fff
+    style QUEUE fill:#4a3728,color:#fff
+    style DLQ fill:#3a1e1e,color:#fff
 ```
 
 **Every arrow here is dotted, and that is the claim being made.** An analytics
@@ -150,7 +170,7 @@ flowchart TB
             GW["<b>Gateway tasks</b> ×2<br/>ECS <b>Fargate</b> · no public IP<br/>autoscales 2–4 on CPU"]
             IALB["Internal ALB · scheme: internal<br/>:8080 → inference<br/>:8090 → builder (lambda target)"]
             INF["<b>Inference task</b> ×1<br/>ECS on <b>EC2</b> · vLLM · one L4<br/>ASG ×1, mixed instances:<br/>g6.xlarge → g5.xlarge → g6e.xlarge<br/>pinned: min 0 / max 1 / desired 1<br/>no public IP"]
-            CACHE[("<b>ElastiCache Valkey</b><br/>replication group: primary + 1 replica<br/>Multi-AZ, automatic failover<br/>buckets + admission leases")]
+            CACHE[("<b>ElastiCache for Redis</b><br/>replication group: primary + 1 replica<br/>Multi-AZ, automatic failover<br/>buckets + admission leases<br/><i>Redis locally too, since 2026-12-14</i>")]
         end
 
         S3EP(["S3 gateway endpoint<br/>a route, not an ENI"])
@@ -187,22 +207,27 @@ flowchart TB
 | | where | reachable from the internet? |
 |---|---|---|
 | Public ALB | public subnet | **yes, inbound** — `:80` open, and deliberately: the graded load test POSTs over `:80` unredirected |
-| ⚠️ **`:443`** | **does not exist** | the stack synthesizes **two** listeners, `:80` on the public ALB and `:8080` on the internal one. There is no certificate and no HTTPS listener, so the token in `Authorization` and every prompt crosses the internet in clear text. `design/13` §2 draws `:443 HTTPS ← ACM cert`; that is the intent, not the stack. It needs a domain and an ACM certificate, which is why it has not been done |
+| ⚠️ **`:443`** | **not on the ALB** | the stack synthesizes **three** listeners: `:80` on the public ALB, and `:8080` and `:8090` on the internal one. There is no certificate on the ALB itself, so the CloudFront→ALB hop crosses the AWS backbone in cleartext, and anything sent to the ALB address **directly** — which is exactly what the graded load test does — is cleartext on the internet. Browser traffic is not: CloudFront terminates HTTPS at the edge on its own managed certificate and proxies `/v1/*`, `/debug/*` and `/health` (`stack.py:1834-1864` for the API behaviour, `1873-1915` for the distribution and the `/v1/*`, `/debug/*`, `/health` paths). A `:443` listener with an ACM certificate was the original intent; CloudFront is what shipped instead, because it needs no domain |
 | NAT gateway | public subnet | outbound only |
 | Gateway tasks | private subnet | no. No public IP, no inbound route; only the ALB's security group may reach `:8000` |
 | Internal ALB | private subnet | no. `internet_facing=False`, and `open=False` on the listener — only the gateway's security group may reach `:8080` |
 | Inference task | private subnet | no. Only the internal ALB's security group may reach `:8080` |
-| ElastiCache Valkey | private subnet | no. Only the gateway's security group may reach `:6379` |
+| ElastiCache for Redis | private subnet | no. Only the gateway's security group may reach `:6379` |
 
-The synthesized template has exactly **four** security-group ingress rules,
+The synthesized template has exactly **five** security-group ingress rules,
 and every one of them names another security group rather than a CIDR:
 
 ```
 GatewaySg      :8000  <- PublicAlb SG      "Load balancer to target"
 InternalAlbSg  :8080  <- GatewaySg         "Gateway to internal ALB"
+InternalAlbSg  :8090  <- GatewaySg         "Gateway to builder, same ALB"
 InferenceSg    :8080  <- InternalAlb SG    "Load balancer to target"
 CacheSg        :6379  <- GatewaySg         "Gateway to ElastiCache"
 ```
+
+The analytics worker had a sixth rule here until 2026-12-14. It no longer
+reaches the cache at all: its transport is SQS, so it needs the internet
+gateway path to AWS APIs and nothing inside the VPC.
 
 A chain, not a mesh: each tier accepts traffic only from the one in front of
 it, and the GPU is three hops from anything addressable. The only rule in the
@@ -276,7 +301,11 @@ not "serverless is cheaper": it is *a small constant tax per request to escape
 a large constant tax per hour*, and that trade only pays because this
 particular service is idle most of the time.
 
-**Cold start is 656.75 ms**, measured twice thirteen milliseconds apart. It is
+**One cold start measured 656.75 ms** (`evidence/week-final-deploy/20-lambda-builder-verified.txt`,
+the single `Init Duration` in that run). The larger sample disagrees with it and is the one to
+quote: `22-burst-cold.txt` caught **eight** cold starts at 368/376/383/393/421/429/443/449 ms,
+**median 421 ms**. *(Corrected 2026-12-14: this line claimed 656.75 was "measured twice thirteen
+milliseconds apart"; there is only one such sample in `evidence/`.)* It is
 survivable here for a reason specific to this system rather than a general
 one: it lands on a turn that has already waited ~7 s for the model, and only
 on the first file after the function goes idle. On a latency-sensitive path it
@@ -315,9 +344,9 @@ ALB URL serves the whole application if the distribution ever misbehaves.
 **Load tests keep hitting the ALB directly, and that is not laziness.**
 CloudFront's origin response timeout is time-to-first-byte, configurable to
 120 s before a support case (the default is 30 s, and it is set to 120 here). The SPA streams (`stream: true`), so a human request
-produces its first byte in ~57 ms and never approaches it. Artillery sends
-`stream: false`, so the gateway buffers the whole generation — measured at
-56.3 s under the collapse run. Routing that through the edge would add a
+produces its first byte in 46 ms (138 ms at 8-way) and never approaches it. Artillery sends
+`stream: false`, so the gateway buffers the whole generation — a maximum of
+30.6 s in the collapse rerun. Routing that through the edge would add a
 failure mode to the graded measurement and make the numbers incomparable with
 every earlier run.
 
@@ -340,7 +369,7 @@ flowchart TD
     IB -->|no| R413["413 input_too_large"]
     IB -->|yes| RL
 
-    RL{"③ RateLimit<br/>token bucket in Valkey"}
+    RL{"③ RateLimit<br/>token bucket in Redis"}
     RL -->|"costs more than<br/>the bucket holds"| R413b["413 request_too_large"]
     RL -->|"temporarily empty"| R429["429 rate_limited<br/>with retry_after_s"]
     RL -->|"reserve prompt + max_tokens"| SAFE
@@ -393,7 +422,7 @@ sequenceDiagram
     autonumber
     participant U as Browser
     participant G as Gateway
-    participant V as Valkey
+    participant V as Redis
     participant R as Router<br/>(the model, 32 tokens)
     participant S as Search provider
     participant E as vLLM engine
@@ -455,7 +484,7 @@ legitimately *contain* one — a ` ```mermaid ` diagram is the usual case.
 ## State
 
 The gateway holds nothing in process memory that matters. Everything that
-outlives a request is in Valkey or, for generated files, in S3 and DynamoDB —
+outlives a request is in Redis or, for generated files, in S3 and DynamoDB —
 so more than one gateway task can run.
 
 This was a diagram. It is a table now, because seven labelled boxes with no
@@ -470,11 +499,10 @@ column that actually matters, which is what happens when the key goes away.
 | `artifact:<owner>:<id>` | generated file bytes, base64 in JSON | 24 h | *Default build only.* The download 404s. Up to ~2.7 MB per value, which is why these are the keys that cause the eviction above. Moved out — see below. |
 | `artifacts:<owner>` | sorted index, oldest dropped past 40 | yes | *Default build only.* The sidebar list empties while the blobs stay, costing memory nobody can reach. Moved out — see below. |
 | `auth:dev:secret` | string, claimed with `SETNX` | **none** | **Every signed-in user is silently signed out.** The next task to start mints a fresh secret, every outstanding JWT fails to verify, and an unverifiable token is treated as anonymous *by design* — so nothing logs an error. |
-| `events:usage` | stream, read by the worker's consumer group | none | Analytics rows are lost. Nobody waiting on a request finds out, which is the intended trade. |
 
 Conversations are not in that table at all, and that is the point of them:
 they live in the browser, and for a signed-in caller on a deployment with a
-table, in DynamoDB under `CHAT#<id>` beside the artifacts. Losing Valkey
+table, in DynamoDB under `CHAT#<id>` beside the artifacts. Losing Redis
 costs a user nothing of their chat history either way.
 
 Two things worth saying out loud from that last column. **Only two of the
@@ -483,12 +511,12 @@ TTL and the worst failure — `auth:dev:secret` — lives in a store whose own
 documentation says durability is not supported.**
 
 That row used to be an argument, not an observation: accounts themselves were
-in Valkey too, so losing the node lost the accounts. They have since moved —
+in Redis too, so losing the node lost the accounts. They have since moved —
 see below — which changes what this row costs. Losing `auth:dev:secret` now
 signs everyone out and nothing more, because the account they signed up with
 is still there to sign back into. A session, not data.
 
-### Generated files moved out of Valkey
+### Generated files moved out of Redis
 
 The last two rows are the ones that got fixed, and the reasoning generalises,
 so it is worth writing down rather than just changing the table.
@@ -504,7 +532,7 @@ They are now two things with two lifetimes that agree:
 
 | | bytes | metadata |
 |---|---|---|
-| default build | `artifact:<owner>:<id>` in Valkey, 24 h | `artifacts:<owner>` sorted set, 24 h |
+| default build | `artifact:<owner>:<id>` in Redis, 24 h | `artifacts:<owner>` sorted set, 24 h |
 | `ARTIFACT_BUCKET` / `ARTIFACT_TABLE` set | S3, `artifacts/<owner>/<id>`, 30-day lifecycle rule | DynamoDB, `pk=OWNER#<owner>` `sk=ART#<id>`, `ttl = created_at + 30 d` |
 
 Both are chosen by a Simple Factory at startup (`artifact_store.py`,
@@ -515,14 +543,14 @@ an index pointing at blobs that were never uploaded is worse than neither.
 
 Three measurements, all on the local stack:
 
-- **One generation costs Valkey 485 KB** on the default path and **0 on the
+- **One generation costs Redis 485 KB** on the default path and **0 on the
   durable path.** 73 KB of real files become 485 KB once base64 and JSON are
   paid for. At the 8 MB ceiling used in the eviction demo, sixteen documents
   are enough to push the rate-limit bucket out — which is exactly how that
   demo was provoked.
 - **`FLUSHALL` plus a restart: the default stack went 4 artifacts → 0, the
   durable stack stayed at 4,** and all four still downloaded byte-for-byte
-  with Valkey empty. That is the whole claim, and it is the first time Valkey
+  with Redis empty. That is the whole claim, and it is the first time Redis
   being a cache has been true rather than assumed.
 - The sidebar list went from **41 serial round trips** (a `ZREVRANGE` and a
   `GET` per id, on the event loop serving the SSE streams) to **one Query**.
@@ -532,7 +560,7 @@ What this does *not* fix: a missing object now returns **503, not 404**. A
 that. The distinction only exists because the metadata survives independently
 of the bytes, which is itself a consequence of the split.
 
-### Accounts moved out of Valkey too
+### Accounts moved out of Redis too
 
 Same reasoning, one step further, and the generalisation is the point: the
 question is never *"is this hot?"* but *"what does losing it cost?"*
@@ -546,12 +574,12 @@ true, and nothing said so.
 
 | | where | key |
 |---|---|---|
-| before | Valkey hash | `user:<email>` |
+| before | Redis hash | `user:<email>` |
 | now | DynamoDB | `pk = USER#<email>`, `sk = ACCOUNT`, record as one JSON `doc` |
 
 Three things that are better rather than merely different:
 
-- **The create is atomic.** Valkey needed `HSETNX` for the "do not overwrite"
+- **The create is atomic.** Redis needed `HSETNX` for the "do not overwrite"
   guarantee and then a second `HSET` for the rest of the record — a crash in
   between left an account holding only its `sub`. DynamoDB does it in one
   conditional write, `attribute_not_exists(pk)`. Two simultaneous signups for
@@ -561,8 +589,8 @@ Three things that are better rather than merely different:
   leaving it off is what makes an account permanent. One stray `ttl` here
   would delete every account thirty days after signup, silently. A test
   asserts its absence.
-- **The cache went back to being a cache**, which is what lets the single
-  unreplicated node stay the right answer instead of becoming a liability.
+- **The cache went back to being a cache.** That is what keeps losing a node
+  survivable: nothing in it is the only copy of anything.
 
 Accounts share the artifact table by default — one table, two item collections
 (`USER#` and `OWNER#`). That is not a shortcut: the deployed stack has exactly
@@ -610,7 +638,7 @@ visitor open the app and find eight files they had never generated.
 **The signing key is shared, not per process.** The dev verifier used to mint
 its secret at startup, so with two gateway tasks a token issued by one was
 rejected by the other and the user was silently signed out on every other
-request. It is now claimed in Valkey with `SETNX`: whichever task starts first
+request. It is now claimed in Redis with `SETNX`: whichever task starts first
 sets it, the rest read it. This is the change that made `gateway_count: 2`
 safe, and it is why that default moved.
 
@@ -619,7 +647,7 @@ GPU capacity forever — the lease falls out of the sorted set when its score
 passes. Without that, one crash would permanently reduce the capacity of the
 system.
 
-**The limiter fails open.** If Valkey is unreachable the gateway serves
+**The limiter fails open.** If Redis is unreachable the gateway serves
 requests rather than refusing them, and logs that it is degraded. That is a
 deliberate trade: an outage of the thing that *counts* requests should not
 become an outage of the thing that *serves* them.
@@ -689,13 +717,13 @@ app/
     pipeline.py       the stage chain and its context
     limits.py         token bucket (Lua), admission leases, the two identities
     artifacts.py      file generation — the gate, the parsers, the builders
-    artifact_store.py where the BYTES go — Valkey or S3
-    meta_store.py     where the INDEX goes — Valkey or DynamoDB
-    user_store.py     where ACCOUNTS go — DynamoDB, or Valkey for local dev
+    artifact_store.py where the BYTES go — Redis or S3
+    meta_store.py     where the INDEX goes — Redis or DynamoDB
+    user_store.py     where ACCOUNTS go — DynamoDB, or Redis for local dev
     chat_store.py     conversations, for signed-in callers only
     tools.py          web search, the search router, upload text extraction
     auth.py           dev and Cognito token verification
-    analytics.py      usage events — Noop / Log / Stream sinks
+    analytics.py      usage events — Noop / Log / Sns sinks
     tracing.py        X-Amzn-Trace-Id through contextvars
     remote_builder.py talks to the builder service; fails CLOSED
     remote_limits.py  talks to a limiter service; fails OPEN
@@ -703,7 +731,7 @@ app/
                       (the safety scanner is a class in main.py)
   services/builder/   the extracted document builder — stateless
   services/limiter/   the extracted limiter — the experiment that said "no"
-  services/worker/    Redis Streams consumer group → partitioned lake
+  services/worker/    SQS consumer → partitioned lake in S3
   ui/src/
     components/       Chat, Composer, Answer, Diagram, ArtifactPanel, Ops
     lib/              SSE client, session storage, chat sync, auth, types
@@ -741,8 +769,8 @@ These are load-bearing, not decoration:
   objects in a sequence, the seam is just an index. Unknown stage names raise
   rather than silently running the whole chain.
 - **Strategy** — artifact builders, search providers, safety scanners, token
-  verifiers, the analytics sinks (`NoopSink`, `LogSink`, `StreamSink`), and
-  the two artifact stores (`ValkeyBlobStore`/`S3BlobStore`,
+  verifiers, the analytics sinks (`NoopSink`, `LogSink`, `SnsSink`), and
+  the two artifact stores (`RedisBlobStore`/`S3BlobStore`,
   `DynamoMetaStore`) and the chat store. Each is swapped by configuration.
 - **Simple Factory** — `artifacts.make_builder`, `tools.make_search_provider`,
   `auth.make_verifier`, `main.make_safety_filter`, `main.make_rate_limiter`,
@@ -791,6 +819,9 @@ These are load-bearing, not decoration:
   cheap. Measured with `docker pause`, which is exactly a hung process:
   requests 1–3 took **22.4 s each** (the 20 s timeout plus generation), then
   the breaker tripped and requests 4–5 took **2.37 s** — the healthy time,
+  *(⚠️ these two figures were never captured to a file: unlike the stopped-builder
+  pair below, they are not in `evidence/`. Re-run `docker pause` and record it,
+  or drop the digits — `evidence/README.md` promises every number traces to a file)*,
   meaning the builder call cost nothing at all. After the window a single
   trial request went through, succeeded, and closed the breaker. A stopped
   builder, by contrast, refuses the connection in under a millisecond: 6.97 s
@@ -808,7 +839,7 @@ These are load-bearing, not decoration:
   call themselves Strategy in their own docstrings while this file called them
   Remote Proxy; they now agree, and on this name. Strategy varies the
   *algorithm* behind an interface, and nothing about the algorithm varies here
-  — it is the same Lua against the same Valkey, the same python-docx either
+  — it is the same Lua against the same Redis, the same python-docx either
   side of the hop. What varies is the address. Each stands in for a
   local object, duck-typing the interface the caller already used, so
   `collect_artifacts` is one `if` away from either shape and the bake-off could

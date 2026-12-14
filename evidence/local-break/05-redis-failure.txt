@@ -1,0 +1,19 @@
+REDIS FAILURE — fail open or fail closed? — 2026-12-14T01:44:55Z
+The docs claim: mid-flight Redis loss FAILS OPEN (availability over enforcement),
+but an unreachable Redis at STARTUP fails closed (a deploy that would serve with
+limits silently off is a broken deploy). Testing both.
+
+--- 1. healthy baseline ---
+  redis_backed=True redis_verified=True degraded=False
+
+--- 2. pause valkey mid-flight, then send traffic ---
+  valkey paused
+  request 1: http=200
+  request 2: http=200
+  request 3: http=200
+  degraded=True degraded_ops=9
+
+--- 3. unpause and confirm recovery ---
+  valkey unpaused
+  request after recovery: http=200
+  degraded=False degraded_ops=9

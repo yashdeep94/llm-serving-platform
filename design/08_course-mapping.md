@@ -90,7 +90,7 @@ These are the entries worth defending out loud, because each shows judgement rat
 | **stateless services behind a dumb balancer** | broken on purpose by prefix-affine routing, **with a measured threshold and a documented degradation** to least-loaded (`research/serving-mechanics` §5, `archive/04_design-axes` §3) |
 | **self-contained JWTs for share links** | **cannot be revoked**; share tokens must be revocable rows (`07_the-hard-parts` §4) |
 | **p99 end-to-end latency as the SLO** | meaningless when duration is a function of output length — **TTFT and queue wait** instead |
-| **CDN in front of the API** | responses are per-user, streamed and never repeated; caching them is a privacy bug, not an optimisation |
+| **CDN *caching* of the API** | ↻ CloudFront *does* front `/v1/*`, `/debug/*` and `/health` (`stack.py:1883-1891`) — for TLS and so the SPA and API share an origin. It is configured `CachingDisabled`, because responses are per-user, streamed and never repeated; caching them would be a privacy bug, not an optimisation. The rejection was of the caching, not the CDN |
 | **full microservices** | the context assembler is on the TTFT path; fanning it out pays the tax exactly where the user feels it (`archive/03_architecture-style` §1) |
 | **logging request bodies on error** | the request body is the user's private conversation (`06_security` §2) |
 | **eventually consistent quota** | exploitable during the lag window; quota is decremented synchronously (`07_the-hard-parts` §5) |

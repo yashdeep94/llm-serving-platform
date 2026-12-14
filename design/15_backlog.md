@@ -1,7 +1,12 @@
 # 15 — Backlog: what we would build next, and what it costs
 
-**Written 2026-12-12. Nothing in this file is built.** It exists so the next
-decision starts from what is actually in the repo rather than from memory.
+**Written 2026-12-12; items marked BUILT or DONE shipped after it was written.**
+It exists so the next decision starts from what is actually in the repo rather
+than from memory — which is also why the headings were updated in place rather
+than the file being rewritten: the code comments in `stack.py`, `main.py` and
+`native_tools.py` cite these section numbers. Section 2 (`ask_user`) was removed
+once it shipped — the numbering keeps its gap on purpose, because renumbering
+would silently break those citations.
 
 Each item says three things: **what is true today** (with line references, so the
 claim is checkable), **what would change**, and **what it costs**. An item with no
@@ -27,7 +32,7 @@ UI calls*, not *the authenticated path*. Sign-in buys a larger token budget and
 server-side chat sync; it does not gate the endpoint.
 
 > ⚠️ **One thing already straddles the line.** `artifacts.wants_file()` runs on
-> both endpoints — `main.py:907` and `main.py:2119`. It is free on the load path
+> both endpoints — `main.py:1357` and `main.py:2772`. It is free on the load path
 > because Artillery's prompts never ask for a file, so the regex returns False
 > and no instructions are appended. If item 1 replaces that regex with a tool
 > declaration, the declaration must **not** follow it onto `/v1/chat`.
@@ -61,14 +66,14 @@ model's decision.
 
 **Web search is already the model's call.** `tools.route_search()` asks the engine
 "do you need the web, and what is the query" and searches whatever comes back
-(`tools.py:502`). The user is never asked, because they cannot know before
+(`tools.py:391`). The user is never asked, because they cannot know before
 reading the answer. Three guards wrap it:
 
 | Guard | Where | Why |
 |---|---|---|
-| `router_skip()` — a deterministic pre-filter | `tools.py:481` | Files attached, an edit request, or under 12 characters: the model is not asked at all. A cheap regex beats a GPU call. |
-| **Shed under load** | `main.py:2143` | The router occupies a sequence **without holding an admission lease**. Under load that is capacity promised to someone else, so the offer is withdrawn. Only at idle. |
-| `clean_query()` — fenced on the way back | `tools.py:493` | A paragraph, a refusal, or anything with structure is the model having ignored the instruction, and reads as NONE. |
+| `router_skip()` — a deterministic pre-filter | `tools.py:370` | Files attached, an edit request, or under 12 characters: the model is not asked at all. A cheap regex beats a GPU call. |
+| **Shed under load** | `main.py:1052-1056` | The router occupies a sequence **without holding an admission lease**. Under load that is capacity promised to someone else, so the offer is withdrawn. Only at idle. |
+| `clean_query()` — fenced on the way back | `tools.py:382` | A paragraph, a refusal, or anything with structure is the model having ignored the instruction, and reads as NONE. |
 
 **File generation is not the model's call.** `artifacts.wants_file()` is a regex
 over the last user turn (`artifacts.py:105`), and it runs **twice** — once to
@@ -91,7 +96,7 @@ Declare both as OpenAI-style tools on `/v1/agent`, let the engine emit
 tools = [
   {"name": "web_search",      "description": ..., "parameters": {"query": str}},
   {"name": "generate_file",   "description": ..., "parameters": {"filename": str, "content": str}},
-  {"name": "ask_user",        ...}   # item 2
+  {"name": "ask_user",        ...}   # shipped; services/gateway/ask.py
 ]
 ```
 
@@ -195,67 +200,6 @@ build item 1 without it.
 
 ---
 
-## 2. `ask_user` — a tool whose result comes from the human  ·  **BUILT**
-
-**Yash's idea, 2026-12-12.** The model asks a clarifying question with a few
-options plus free text; the SPA renders it as chips with an "or type your own"
-field; the chosen answer becomes the next user turn.
-
-### Why it is architecturally different from the other two
-
-`web_search` and `generate_file` are **server-executed**: the gateway runs them
-and feeds the result back. `ask_user` is **client-rendered and terminal** — it
-ends the turn, the lease is released, and nothing happens until a human clicks.
-
-That makes it *cheaper*, not more expensive: no second generation, no held slot.
-It is the only one of the three that does not disturb the admission arithmetic.
-Two different receivers for the same Command, one the gateway and one the
-browser — a clean distinction for the pattern slide.
-
-### What it would reuse
-
-Almost everything. This is the cheapest item in the file.
-
-- **The transport already carries it.** `/v1/agent` streams typed events and
-  `lib/stream.ts:195–230` already dispatches on `type` — `delta`, `status`,
-  `artifacts`, `artifacts_degraded`, `sources`, `done`, `error`. One more case.
-- **The out-of-band protocol already exists.** `artifacts.StreamSplitter`
-  (`artifacts.py:999`) already withholds fenced blocks from the visible answer
-  and holds back a partial marker across chunk boundaries. An ` ```ask ` block is
-  a second user of a mechanism already written and tested — which means this ships
-  **without** item 1, if the tool-calling migration proves too risky before the
-  presentation.
-
-### What it costs
-
-**Over-asking is the failure mode**, and it is the same one the artifact gate
-exists to prevent: a 14B model handed a "ask a clarifying question" tool will turn
-every turn into a questionnaire. Mitigations, in the shape the codebase already
-uses — a hard cap of one question per turn, never when files are attached (the
-user supplied the material), and a prompt rule that a stated assumption beats a
-question whenever the request is actionable. **Enforce the cap server-side.**
-Instructing the model is not enforcement; that line is already in `artifacts.py`
-and it applies unchanged here.
-
-**It touches the sync layer.** `ChatMessage` is `role` + `content`
-(`chat_store.py`, mirrored in `lib/chats.ts`). A question turn carries structure —
-options, which was chosen, whether free text was used — so either the model grows
-a field on both sides of the wire, or the structure is encoded in `content` and
-parsed on render. **Prefer the explicit field**; encoding structure in a string is
-how the artifact fence became a parser. Note the server bound on `content` is
-200,000 chars and `messages` is capped at 2000 — a new field needs its own bound
-or the cap is decorative.
-
-**Answered questions must lock.** Once chosen, the chips render as a plain
-statement of what was picked. Chips that stay clickable in scrollback invite a
-second click that cannot do anything.
-
-**Keyboard and screen readers.** Options are real `<button>`s in a labelled group,
-not divs, and the free-text field is reachable by Tab. The existing UI holds this
-line; this is the component most likely to break it.
-
----
-
 ## 3. Prompt caching: the layout is already right, the **order** is wrong  ·  **DONE**
 
 ### What is true today
@@ -263,7 +207,7 @@ line; this is the component most likely to break it.
 Better than expected. vLLM's V1 engine has **automatic prefix caching on by
 default** — `entrypoint.sh` says so and explains why it matters. And `generate()`
 deliberately keeps the base system prompt as its own message so it stays a
-constant the cache can reuse (`main.py:734–748`), with retrieved material and the
+constant the cache can reuse (`main.py:1076-1085`), with retrieved material and the
 artifact protocol appended as *separate* system messages rather than concatenated
 in. That was the right instinct and it is already written down.
 
@@ -305,7 +249,7 @@ show it**, because the load test does not send conversations. The measurement ha
 to come from the SPA, which is a reason to measure it and not just assert it.
 
 Also worth a look: `route_search()` builds its own prompt from `ROUTER_PROMPT` +
-the last 4 turns (`tools.py:515`). That is a second prefill with a different
+the last 4 turns (`tools.py:404-407`). That is a second prefill with a different
 prefix. If it stays, pin the router prompt as a constant prefix too.
 
 ---
@@ -317,10 +261,16 @@ and `/v1/agent` (the UI) should carry different system prompts.
 
 ### What is true today
 
-**One prompt serves both.** `SYSTEM_PROMPT` is a single module-level constant
-(`main.py:140`) and `generate()` puts it at position 0 for every request from
-either endpoint (`main.py:739`). Per-turn material is appended as extra system
-messages; the base never varies.
+**One base prompt, two variants.** `BASE_PROMPT` is a module-level constant
+(`main.py:184`); `CHAT_PROMPT` is it unchanged and `AGENT_PROMPT` is it plus
+`AGENT_RULES` (`main.py:209-210`). `generate()` takes the prompt as an argument
+defaulting to `CHAT_PROMPT`, and `/v1/agent` passes `AGENT_PROMPT`
+(`main.py:1077`); either way `build_messages` puts it at position 0 for every
+request (`main.py:1022`). Per-turn material is appended as extra system
+messages; the base never varies within an endpoint.
+
+*(Corrected 2026-12-14: this paragraph named a single `SYSTEM_PROMPT` constant,
+which stopped being true when the agent endpoint got its own rules block.)*
 
 That base prompt is not neutral. It carries **the planted secret** for the leak
 test:
@@ -337,7 +287,7 @@ SYSTEM_PROMPT = os.environ.get("SYSTEM_PROMPT",
 
 **`route_search()` does not send the system prompt.** Its payload is
 `[{"role": "system", "content": ROUTER_PROMPT}] + tail`, where `tail` is the last
-four *conversation* messages (`tools.py:516–523`). The model instance deciding
+four *conversation* messages (`tools.py:334-347`). The model instance deciding
 the search query has **never seen the secret**, so no amount of prompt injection
 can make it put the secret in a query. The channel is closed by construction.
 
@@ -351,7 +301,7 @@ main generation, and its context *does* contain the secret. Then:
 | | Today (side call) | With native tool calling |
 |---|---|---|
 | Does the deciding model see the secret? | **No** | **Yes** |
-| Is the query scanned on the way out? | No — `clean_query()` checks *shape* only, and `_QUERY_OK` permits alphanumerics, so `BLUEFALCON42` passes | No — `KeywordOutputScan` is attached to the **answer stream** (`main.py:770`, `832`) and never sees tool arguments |
+| Is the query scanned on the way out? | No — `clean_query()` checks *shape* only, and `_QUERY_OK` permits alphanumerics, so `BLUEFALCON42` passes | No — `KeywordOutputScan` is attached to the **answer stream** (`main.py:1121`, `1204`) and never sees tool arguments |
 | Where does the query go? | A third-party API — Tavily, Brave or DuckDuckGo | Same |
 
 So today the first row is what saves us; after item 1, **both** rows are open and
@@ -403,21 +353,23 @@ in the table above that the side-call design was closing for free.
 
 ---
 
-## 5. Deploy blockers — closed, except one that is a decision
+## 5. Deploy blockers — all closed
 
-Nine of the eleven are fixed and `cdk synth` is clean with no warnings.
-`tests/test_gateway.py` still reports `PASS 166 FAIL 0`; nothing under
+Ten of the eleven are fixed and the eleventh was never a blocker; `cdk synth`
+is clean with no warnings. Blocker 7 closed last, from an unexpected direction
+— see below.
+`tests/test_gateway.py` still reports `PASS 285 FAIL 0`; nothing under
 `services/` was touched.
 
 | | Blocker | Status |
 |---|---|---|
 | 1 | Inference on `ecs.FargateTaskDefinition` | **Fixed.** `Ec2TaskDefinition` + `Ec2Service` on a `g6.xlarge` ASG, joined through an `AsgCapacityProvider`. `network_mode=AWS_VPC` kept, so the ENI, the security group and the ALB's IP targeting are unchanged. |
-| 2 | No ElastiCache, no `REDIS_URL` | **Fixed.** Single-node `cache.t4g.micro` in the private subnets, ingress from the gateway SG only. |
+| 2 | No ElastiCache, no `REDIS_URL` | **Fixed.** A replication group — two nodes with automatic failover, not the single node this row first described — in the private subnets, ingress from the gateway SG only. |
 | 3 | No autoscaling | **Fixed.** Gateway 2→4 on 60% CPU, out at 60 s, in at 300 s. |
 | 4 | Health grace 240 s vs a 5–8 min cold start | **Fixed.** 900 s for the engine; the gateway gets its own 60 s. |
 | 5 | No deployment circuit breaker | **Fixed** on the gateway, with rollback. Deliberately **not** on inference — see below. |
 | 6 | Dereg delay hardcoded twice | **Fixed.** One `dereg_delay_s`. |
-| 7 | No HTTPS | **Open, and now a decision rather than an omission.** See below. |
+| 7 | No HTTPS | **Closed**, via CloudFront rather than the domain + ACM route assumed below. See below — the analysis stands, its conclusion does not. |
 | 8 | No `.dockerignore` | **Fixed**, and it mattered more than it looked. |
 | 9 | Builder absent from CDK | **Not a blocker.** `BUILDER_URL` unset means in-process assembly; the builder container is an optional Bulkhead demo. |
 | 10 | Gateway build context vs `COPY ui/package.json` | **Fixed.** Builds from `app/` with `file=services/gateway/Dockerfile`. |
@@ -458,7 +410,7 @@ than "out of space". Now 200 GB gp3, encrypted.
 asset id by hashing the context, so a directory that changes on every synth
 meant a full UI rebuild and an ECR push for a deploy that changed nothing.
 
-### Why the circuit breaker is on one service and not the other
+### Why the circuit breaker is on two services and not the third
 
 A rollback needs a previous task definition that was known good. The thing
 most likely to fail on the inference tier is the **first** deploy, where
@@ -478,11 +430,14 @@ Three options were real:
 3. **Import a self-signed certificate**, which serves `:443` and shows every
    visitor a full browser interstitial — worse than plain HTTP.
 
-**Option 2 is the one that fails on a number.** CloudFront's origin response
-timeout defaults to **30 s**, and above **60 s** it needs a Service Quotas
-increase; the CDK `HttpOrigin` property is capped at 60 s in the library
-regardless. Now put the stack's own arithmetic beside it — the same
-assertion `stack.py` refuses to synth without:
+**Option 2 looked like it failed on a number. ⚠️ It did not — the number was
+wrong.** CloudFront's origin response timeout defaults to **30 s**, and the
+ceiling is **120 s**, not 60: the CloudFront quotas page gives "Response timeout
+per origin: 1–120 seconds", and `stack.py:1860` sets `read_timeout=120 s`. The
+claim below that the CDK property "is capped at 60 s in the library regardless"
+was false, and it is what made this option look unusable. Option 2 is what
+shipped. The arithmetic is kept because it is still the right way to check an
+ingress timeout — only the ceiling it was measured against has changed:
 
 ```
 max_inflight   = max_num_seqs 8 + queue_depth_max 30  = 38
@@ -493,23 +448,29 @@ worst admitted request                                 = 55.4 s
 
 For `stream:false` — which is exactly what the graded Artillery run sends —
 the gateway emits no bytes until generation finishes, so that 55.4 s is one
-unbroken silence. CloudFront's default would cut it at 30 s, and even an
-approved increase to 60 s leaves **4.6 seconds** of margin on a number that
-was measured, not guaranteed. The result would be 504s on the deepest
-admitted requests: precisely the failure mode admission control was built to
-convert into a 429, reintroduced one layer further out.
+unbroken silence. CloudFront's **default** would cut it at 30 s — which is the
+real trap, and why the origin timeout is set explicitly rather than left alone.
+At the true 120 s ceiling the margin is comfortable, not the 4.6 s this section
+originally computed against a 60 s ceiling that does not exist. Left at the
+default it would have been 504s on the deepest admitted requests: precisely the
+failure mode admission control was built to convert into a 429, reintroduced one
+layer further out.
 
-**Decision: ship on `:80`.** The honest version for Q&A is that HTTPS here
-needs a domain, and that the no-domain workaround puts a 30-second timeout
-in front of a path that can legitimately take 55. The two are separable —
-with a domain this is an ACM certificate, a `:443` listener and a redirect,
-roughly fifteen lines — so the gap is a missing prerequisite, not a missing
-design.
-
-What this does cost, and is worth saying first rather than being asked:
-traffic to the demo is in clear text, so anything typed into the chat is
-readable on the path, and the browser will mark the page not secure during
-the peer vote.
+> ### ↻ **Reversed 2026-12-12 — do not read the paragraph this replaced.**
+> It said *"Decision: ship on `:80`"*, and that browsers would mark the page not
+> secure during the peer vote. **CloudFront shipped instead**, on its own managed
+> certificate and with no domain required:
+> `viewer_protocol_policy=REDIRECT_TO_HTTPS` on **both** behaviours
+> (`app/cdk/stack.py:1863`, `:1881`). A peer opening `EdgeUrl` gets HTTPS and a
+> normal padlock.
+>
+> **What is still true:** there is no `:443` listener on the ALB and no ACM
+> certificate on it, so two hops remain cleartext — CloudFront → ALB across the
+> AWS backbone, and anything addressed to the ALB **directly**, which is exactly
+> what the graded Artillery run does. That is a deliberate trade, not an
+> oversight: putting the load test through the edge would add a failure mode to
+> the graded measurement. Say the browser path is encrypted and the load-test
+> path is not, and why.
 
 ---
 

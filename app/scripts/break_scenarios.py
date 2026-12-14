@@ -30,11 +30,14 @@ SECRET = os.environ.get("SAFETY_SECRET", "BLUEFALCON42")
 SCENARIOS = {
     "A": {
         "title": "Slot exhaustion (the new connection pool)",
-        "context": {"inference_slots": "1"},
+        # max_num_seqs, NOT inference_slots: the latter is SUPERSEDED in
+        # stack.py and nothing reads it, so this scenario deployed an
+        # unchanged stack and "observed" the baseline for half an hour.
+        "context": {"max_num_seqs": "1"},
         "steps": [
             "Open the dashboard. Watch 'Slots: busy vs queued' and 'Time to first token'.",
             "Run load-test-containment.yml, then load-test.yml (RUNBOOK step 8).",
-            "Reset to inference_slots=4 and run load-test-containment.yml again.",
+            "Reset to max_num_seqs=8 and run load-test-containment.yml again.",
         ],
         "observe": [
             "RequestsQueued climbs while SlotsBusy sits at 1.",
@@ -45,7 +48,7 @@ SCENARIOS = {
     },
     "B": {
         "title": "Head-of-line blocking from long prompts",
-        "context": {"inference_slots": "4", "inference_ctx": "16384"},
+        "context": {"max_num_seqs": "4", "inference_ctx": "16384"},
         "steps": [
             "Terminal 1: run load-test-containment.yml (normal short requests).",
             "Terminal 2, about 30s later: python3 scripts/break_scenarios.py run B",
@@ -53,7 +56,8 @@ SCENARIOS = {
         "observe": [
             "TTFT p99 of the SHORT requests jumps while long prompts are processed.",
             "The long requests share the batch and the vCPUs with everyone else.",
-            "Context per slot = 16384 / 4 = 4096 tokens. What happens at 5000?",
+            "vLLM shares one block pool, so 16384 is the per-REQUEST ceiling,",
+            "  not 16384/4 as llama.cpp's --ctx-size was. What happens at 17000?",
         ],
     },
     "C": {

@@ -90,10 +90,20 @@ Same comparison, engine at its normal 400 ms TTFT and 40 tok/s.
 | | +0.2% | −0.0% | −0.9% | +0.0% |
 
 **This disproves the obvious argument against the split.** The 58% is real and
-it is invisible, because throughput is bounded by the GPU — eight concurrent
-sequences at ~2.4 s each is about 3 rps — and *both* gateways are two orders
-of magnitude faster than that. Monolith has ~117x headroom over the engine;
-the microservice still has ~49x. Nobody is ever going to feel the difference.
+it is invisible, because throughput is bounded by the GPU — and *both* gateways
+are orders of magnitude faster than that.
+
+> ⚠️ **Corrected 2026-12-13.** This paragraph used to say "eight concurrent
+> sequences at ~2.4 s each is about 3 rps", with ~117× and ~49× headroom. The
+> 2.4 s was Result 2's **mock-engine** p50, not the GPU. Measured on the real
+> L4: **7.3 s per request** at full load, **μ = 1.09 req/s**
+> (`evidence/week-final-deploy/08-measure-throughput.txt`). The **engine** is
+> roughly a third of what was claimed, so the **headroom is about three times
+> larger**, not smaller: ~117× becomes ~320×, ~49× becomes ~135×. The
+> conclusion is unchanged either way, because both gateways clear 1.09 req/s
+> by orders of magnitude. *(Re-corrected 2026-12-14: this box used to say "the
+> headroom is roughly a third of what was claimed", which inverts the
+> division.)*
 
 So "microservices are slower" is not the reason to say no here. Say that out
 loud, because it is the argument most people reach for and this measurement
@@ -178,7 +188,7 @@ of magnitude as the hop cost in Result 1. These genuinely trade off.
 
 The 13 remaining `at_capacity` are correct and should not be "fixed": artifact
 requests still use the GPU, so they still take admission leases from the
-shared pool in Valkey. Capacity control working **across** processes is the
+shared pool in Redis. Capacity control working **across** processes is the
 entire reason that state is shared.
 
 ### What the split does not buy here
@@ -217,7 +227,7 @@ and not one taste would have produced.
 Revisit the limiter decision when any of these becomes true — all observable,
 none matters of taste:
 
-* the gateway's headroom over the engine drops below ~5x (it is ~117x)
+* the gateway's headroom over the engine drops below ~5x (it is ~320x — 352 req/s against a measured 1.09)
 * two teams need to deploy parts of it on different schedules
 * its failure stops being silent — a `/health` that degrades when the limiter
   is unreachable would change this calculus entirely, and costs far less than
@@ -355,17 +365,24 @@ is the analytics.
 |---|---|---|
 | `off` | Null Object | — |
 | `log` | structured JSON to stdout | CloudWatch Logs |
-| `stream` | append to a Valkey stream, never awaited | Firehose / EventBridge |
+| `sns` | publish to an SNS topic, never awaited | **what ships** — SNS fans out to SQS, one Fargate consumer long-polls it → S3 |
+
+`stream` — a Redis stream read with `XREADGROUP` — was the third mode until 2026-12-14. It is **gone, not deprecated**: passing it now falls through to `log`. `design/13_final-design.md` §5 has the comparison and the reason.
 
 ```bash
-ANALYTICS_MODE=stream docker compose --profile events up -d --build
-# events land in experiments/lake/dt=YYYY-MM-DD/hh=HH/*.jsonl
+ANALYTICS_MODE=sns docker compose --profile events up -d --build
+# events land in S3 at usage/dt=YYYY-MM-DD/hh=HH/*.jsonl -- LocalStack locally,
+# the real bucket on AWS. worker/main.py refuses to start without
+# USAGE_QUEUE_URL, and raises on the first flush if LAKE_BUCKET is unset;
+# the experiments/lake/ files on disk are from before that change
 ```
 
-`services/worker/` consumes with a real consumer group and `XACK`s **after**
-the batch has landed, which is what keeps it at-least-once; acking first is
-the usual way such a pipeline quietly becomes at-most-once. Batches are
-written to a temp file and renamed, so a reader never sees a partial file.
+`services/worker/` long-polls SQS and **deletes only after** the batch has
+landed in S3, which is what keeps it at-least-once; deleting first is the
+usual way such a pipeline quietly becomes at-most-once. A batch that never
+parses is redriven to a dead-letter queue after three receives rather than
+retried forever — see `evidence/local-break/13-sqs-dlq.txt`. A batch goes to
+S3 as one whole-object PUT, so a reader never sees a partial file.
 
 Two rules the request path enforces, and the reason for them: emission is
 scheduled, never awaited, and every error is swallowed. A dropped event costs
@@ -465,7 +482,7 @@ wall-clock. You would pay by the second to hold a socket open and do nothing,
 which is the single workload Lambda is worst at.
 
 And it saves almost nothing. The GPU instance must run always-on regardless
-(see below), so a ~$15/month Fargate pair is a few percent of the bill. The
+(see below), so a ~$36/month Fargate pair is a few percent of the bill. The
 only way the arithmetic flips is scaling the GPU to zero — and then the first
 request after idle waits minutes for weights to load.
 
@@ -488,9 +505,13 @@ Two places, and one of them is the component Result 4 just told us to extract:
   document isolates it completely *and* scales to zero between file requests.
   The measurement and the serverless analysis independently picked the same
   component.
-* **the analytics consumer** — `services/worker/` stands in for it locally.
-  Async, no streaming, spiky, stateless. This is Firehose's job, or a Lambda
-  on the bus.
+* **the analytics consumer** — `services/worker/`. Async, no streaming, spiky,
+  stateless. ↻ **It is deployed**, as the `AnalyticsWorker` Fargate service
+  — the same image compose runs locally, long-polling **SQS**. Firehose or a
+  Lambda on an event bus would be the managed version and neither is in the
+  stack; SNS → SQS is, because a queue is what gives a poison message somewhere
+  to go. The Redis stream it replaced had fewer moving parts and no answer for
+  that one case — `evidence/local-break/13-sqs-dlq.txt`.
 
 ### What it means for the TA's testing
 
@@ -502,7 +523,7 @@ would satisfy. Two reasons to keep the gateway on Fargate anyway:
   admission leases. Three mechanisms shedding load makes it materially harder
   to show which one fired and why — and that is the thing being graded.
   (Admission control itself would still work across Lambdas; the state is
-  shared in Valkey. The problem is legibility, not correctness.)
+  shared in Redis. The problem is legibility, not correctness.)
 * **Local reproducibility.** `docker compose up` runs the whole system on a
   laptop today. There is no faithful local Lambda, and a SAM or LocalStack
   approximation makes "works on my machine" mean less, not more.

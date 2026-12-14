@@ -1,0 +1,32 @@
+ADMISSION + TOKEN BUCKET UNDER LOAD — 2026-12-14T01:40:11Z
+max_inflight = max_num_seqs 8 + queue_depth_max 4 = 12
+
+--- containment: 0.5 req/s for 20s, well under capacity (expect all 200) ---
+Counter({(200, None): 10})
+
+--- collapse: 8 req/s for 20s, far over capacity (expect 429s, no 504s) ---
+Counter({(429, 'at_capacity'): 92, (200, None): 66})
+
+--- counters after ---
+--- /debug/slots after the collapse run ---
+{
+    "engine": "vllm",
+    "engine_metrics": true,
+    "engine_metrics_stale": false,
+    "capacity": 8,
+    "running": 0,
+    "waiting": 0,
+    "idle": 8,
+    "kv_cache_usage": 0.0,
+    "preemptions_total": 0.0,
+    "generation_tokens_total": 5795.0,
+    "inflight": 0,
+    "max_inflight": 12,
+    "queue_depth_max": 4,
+    "counters": {
+        "admitted": 81,
+        "shed": 92
+    },
+    "admission_enabled": true,
+    "note": "vLLM has no per-slot view; capacity is --max-num-seqs and the true ceiling is the KV cache block pool"
+}

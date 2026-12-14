@@ -1,7 +1,5 @@
 # 01 — The Real Brief (Week 12 announcement, 2026-12-08)
 
-Supersedes `archive/01_brief-and-open-questions.md`.
-
 > 📖 **For the detailed read with diagrams, see `12_given-material-and-requirements.md`** — the
 > architecture, the request path, every knob, the Break scenarios and the graded requirements,
 > all in one file. This file stays the short version of the announcement itself.

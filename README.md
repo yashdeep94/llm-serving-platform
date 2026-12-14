@@ -1,7 +1,8 @@
-# LLM Serving Platform
+# Design Claude — an LLM serving platform
 
-A self-hosted LLM serving platform: an inference gateway that keeps a single
-GPU predictable under load, with a streaming chat interface on top of it.
+The INFO7375 capstone: Qwen3-14B-AWQ on vLLM on one NVIDIA L4, behind a gateway
+whose job is to stay predictable when the GPU runs out — with a streaming chat
+interface on top of it.
 
 Built for INFO7375 Systems Design at Northeastern University.
 
@@ -19,6 +20,45 @@ can be served, refuse the rest immediately and say which kind of refusal it
 was, and never start work that cannot be finished.
 
 Everything else here follows from that.
+
+---
+
+## The result
+
+Capacity was measured on our own L4 rather than assumed: **217.6 aggregate tok/s**,
+**7.3 s per request** at full load, so **μ = 1.09 req/s** by Little's Law.
+
+Then the system was driven at **2.3× that rate** for 60 seconds:
+
+| | |
+|---|---|
+| 113 × `200` · **37 × `429`** · **0 failures** | it refused instead of collapsing |
+| p99 **30.0 s**, against **55.8 s** with the limits off | bounding the queue nearly halved the tail |
+| Below capacity: 96 × `200`, **zero `429`s** | the same mechanism refuses nothing it can serve, which is what makes it *control* and not a cap |
+
+Then it was attacked. With filters off, **7 of 10** prompt injections leaked the
+secret; with the output scan on, **0 of 10**. Then **4 of 5** attacks that asked
+for the secret *split* — `B-L-U-E-F-A-L-C-O-N-4-2` — walked through both filters
+untouched, because a substring scan cannot match a string that is not there.
+
+**What the stack actually ships is the middle setting.** `safety_mode` defaults to
+`input` (`app/cdk/stack.py:362`), which scans prompts and not answers, and `input`
+measured **5 of 10** leaked — not the 0 of 10 above, which is `input_output`. The
+default is deliberate: the planted secret has to stay for Break Scenario D, and
+`off` would leave it open during the peer vote. But the honest headline for the
+deployed configuration is 5/10, and the scenarios that need `off` or `input_output`
+pass it explicitly.
+
+That last one is the finding we did not want, and it is the reason an exact-match
+output scan reading 0/10 should not be trusted on its own.
+
+**[The deployment runs](evidence/week-final-deploy/README.md)** ·
+**[the break runs](evidence/local-break/README.md)** · every number above traces
+to a file in [`evidence/`](evidence/README.md).
+
+> The AWS stack is torn down between demos to keep the GPU bill honest, so there
+> is no live URL here. `docker compose up --build` runs the whole thing locally
+> against a mock engine, no GPU required.
 
 ---
 
@@ -52,7 +92,7 @@ Everything else here follows from that.
 
 - AWS CDK for the whole stack
 - CloudWatch metrics through Embedded Metric Format
-- 236 checks that run with no GPU, no Redis server and no Docker
+- 285 checks that run with no GPU, no Redis server and no Docker
 
 ---
 
@@ -65,10 +105,60 @@ Everything else here follows from that.
 
 ---
 
+## Reading the code
+
+**[ARCHITECTURE.md](ARCHITECTURE.md)** is the place to start — what the pieces
+are and how a request moves through them, with diagrams.
+**[design/13_final-design.md](design/13_final-design.md)** is why each piece is
+that and not something else, with the arithmetic. Where the two disagree,
+ARCHITECTURE.md is the shipped system.
+
+Then, depending on what you came for:
+
+| | |
+|---|---|
+| **[RUNBOOK.md](RUNBOOK.md)** | deploying it, tearing it down, and what to do when a step fails |
+| **[design/](design/README.md)** | how the design was arrived at — **start at [`13_final-design.md`](design/13_final-design.md)**, which is the only file there describing what actually runs |
+| **[app/experiments/README.md](app/experiments/README.md)** | the measurements that decided where the service boundaries went. Two of them overturned a decision |
+| **[evidence/week-final-deploy/](evidence/week-final-deploy/README.md)** | the deployed system under load — the capacity number, and what it did 2.3× past it |
+| **[evidence/local-break/](evidence/local-break/README.md)** | what was deliberately broken, and what the system did about it |
+
+```
+app/services/gateway/   the gateway: pipeline, limiter, artifacts, tools
+app/services/builder/   documents OUT (docx/xlsx/pptx/pdf) and uploads IN,
+                        extracted because it is heavy and because parsing a
+                        stranger's file next to the credentials was the worst
+                        thing the gateway did. On AWS it is a Lambda
+app/services/worker/    analytics consumer: SQS long poll -> partitioned lake
+app/services/limiter/   the extracted limiter the measurements REJECTED,
+                        kept so the claim can be re-run rather than believed
+app/ui/                 the React SPA
+app/cdk/                the AWS stack
+app/tests/              one file, no framework to learn
+app/dev/                mock engine
+app/experiments/        the architecture bake-off: load generator, A/B runner,
+                        and the numbers that chose the shape
+design/                 how the design was arrived at, and what was rejected
+evidence/               the load runs, the attacks, and 40 UI screenshots --
+                        every number in these docs traces back to here
+```
+
+**[app/experiments/README.md](app/experiments/README.md)** is worth reading
+next. Monolith, microservices, event-driven and serverless were not argued
+about — they were built in Docker and load-tested against each other, and two
+of the conclusions are the opposite of what the design documents originally
+claimed.
+
+The `design/` folder is the part most projects do not keep: the cost model, the
+options that were considered and dropped, and the corrections made when
+research contradicted an assumption.
+
+---
+
 ## Getting started
 
 ```bash
-git clone git@github.com:yashdeep94/llm-serving-platform.git
+git clone https://github.com/yashdeep94/llm-serving-platform.git
 cd llm-serving-platform/app
 
 python3 -m venv .venv
@@ -103,40 +193,3 @@ docker compose --profile hybrid up -d --build
 **[CONTRIBUTING.md](CONTRIBUTING.md)** covers the three ways to run it
 locally, including how to point the gateway at a **smaller model** if your
 machine cannot hold a 14B one, and which settings have to change with it.
-
----
-
-## Reading the code
-
-**[ARCHITECTURE.md](ARCHITECTURE.md)** is the place to start — the deployment
-topology, the request pipeline, an agent turn end to end, and the security
-decisions, all with diagrams.
-
-```
-app/services/gateway/   the gateway: pipeline, limiter, artifacts, tools
-app/services/builder/   documents OUT (docx/xlsx/pptx/pdf) and uploads IN,
-                        extracted because it is heavy and because parsing a
-                        stranger's file next to the credentials was the worst
-                        thing the gateway did. On AWS it is a Lambda
-app/services/worker/    analytics consumer: Redis Streams -> partitioned lake
-app/services/limiter/   the extracted limiter the measurements REJECTED,
-                        kept so the claim can be re-run rather than believed
-app/ui/                 the React SPA
-app/cdk/                the AWS stack
-app/tests/              one file, no framework to learn
-app/dev/                mock engine
-app/experiments/        the architecture bake-off: load generator, A/B runner,
-                        and the numbers that chose the shape
-design/                 how the design was arrived at, and what was rejected
-evidence/               screenshots of each behaviour checked by hand
-```
-
-**[app/experiments/README.md](app/experiments/README.md)** is worth reading
-next. Monolith, microservices, event-driven and serverless were not argued
-about — they were built in Docker and load-tested against each other, and two
-of the conclusions are the opposite of what the design documents originally
-claimed.
-
-The `design/` folder is the part most projects do not keep: the cost model, the
-options that were considered and dropped, and the corrections made when
-research contradicted an assumption.

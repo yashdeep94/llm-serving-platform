@@ -30,7 +30,7 @@ and it exercises the part of this project that the grade is actually about.
 
 - **Python 3.11+** (3.14 is what it is developed against)
 - **Node 20+**
-- **Docker** — for Valkey, and for setup A
+- **Docker** — for Redis, and for setup A
 
 | | Get them with |
 |---|---|
@@ -85,7 +85,7 @@ so if they pass your environment is sound:
 PYTHONPATH=services/gateway .venv/bin/python tests/test_gateway.py
 ```
 
-236 checks. The limiter's Lua runs for real against fakeredis, and a fake engine
+285 checks. The limiter's Lua runs for real against fakeredis, and a fake engine
 is mounted over an ASGI transport. It exits non-zero on failure, so it can gate
 a deploy.
 
@@ -101,7 +101,7 @@ docker compose up --build
 Then open <http://localhost:8000> for the chat and <http://localhost:8000/ops>
 for the operator console.
 
-That brings up Valkey, the mock engine, the gateway and the built SPA. The mock
+That brings up Redis, the mock engine, the gateway and the built SPA. The mock
 streams at a set tokens per second and **queues beyond `--max-num-seqs`**,
 which is what gives admission control something real to push against.
 
@@ -122,11 +122,11 @@ them, not by arguing. They are all still here, so any claim in
 
 | profile | what comes up | port | why it exists |
 |---|---|---|---|
-| *(none)* | valkey, mock engine, gateway | 8000 | the monolith baseline |
+| *(none)* | redis, mock engine, gateway | 8000 | the monolith baseline |
 | `hybrid` | the above + `builder` + `gateway-hybrid` | 8020 | **the shipped production shape** |
 | `micro` | the above + `limiter` + `gateway-micro` | 8010 | the full split, which the measurements rejected |
 | `events` | + `worker` | — | the async analytics tail |
-| `durable` | + `localstack` + `provision` + `gateway-durable` | 8030 | artifacts in S3 and DynamoDB instead of Valkey |
+| `durable` | + `localstack` + `provision` + `gateway-durable` | 8030 | artifacts in S3 and DynamoDB instead of Redis |
 | `bench` | the load generator | — | runs *inside* the Docker network |
 
 > **`hybrid` is the shipped shape, but not the shipped *hosting*.** On AWS the
@@ -159,12 +159,13 @@ docker compose --profile durable up -d --build
 docker compose --profile durable run --rm provision
 ```
 
-`provision` is idempotent. It creates the bucket with a 30-day lifecycle rule
-on `artifacts/`, creates the table, and enables TTL on `ttl` — the same three
-things the CDK expects to already exist in AWS. To see that the split is real:
+`provision` is idempotent. It creates the artifact bucket with a 30-day
+lifecycle rule on `artifacts/`, the usage lake bucket, the table with TTL
+enabled on `ttl`, and the SNS→SQS bus with its dead-letter queue — mirroring
+what `cdk/stack.py` expects to already exist in AWS. To see that the split is real:
 
 ```bash
-docker exec app-valkey-1 valkey-cli FLUSHALL
+docker exec app-redis-1 redis-cli FLUSHALL
 ```
 
 The artifacts on `:8000` are gone; the ones on `:8030` are still there and
@@ -274,8 +275,8 @@ blocks before writing any answer.
 macOS and Linux:
 
 ```bash
-docker rm -f capstone-valkey 2>/dev/null
-docker run -d --name capstone-valkey -p 6379:6379 valkey/valkey:8-alpine
+docker rm -f capstone-redis 2>/dev/null
+docker run -d --name capstone-redis -p 6379:6379 redis:8-alpine
 
 cd app && npm --prefix ui run build
 
@@ -295,8 +296,8 @@ Windows PowerShell — same thing, but the variables have to be set before the
 command rather than on it:
 
 ```powershell
-docker rm -f capstone-valkey
-docker run -d --name capstone-valkey -p 6379:6379 valkey/valkey:8-alpine
+docker rm -f capstone-redis
+docker run -d --name capstone-redis -p 6379:6379 redis:8-alpine
 
 cd app
 npm --prefix ui run build
@@ -449,7 +450,7 @@ Everything has a working default; these are the ones you will actually touch.
 | `MAX_NUM_SEQS` | `32` | admission cap; set it to the engine's own value |
 | `QUEUE_DEPTH_MAX` | `30` | how many may wait before shedding starts |
 | `ANON_BURST_TOKENS` | `10000` | anonymous bucket size — must cover one maximal request |
-| `REDIS_URL` | *(empty)* | Valkey; empty means the limiter is disabled |
+| `REDIS_URL` | *(empty)* | Redis; empty means the limiter is disabled |
 | `AUTH_MODE` | `off` | `off`, `dev` or `cognito` |
 | `OPS_ADMINS` | *(empty)* | emails allowed to open `/debug` and the ops console |
 | `EXPOSE_DEBUG` | `true` | whether this deployment has an ops console at all |
@@ -470,9 +471,11 @@ reach it.
 model name. On setup B that is whatever you passed to `--alias`; check it with
 `curl -s localhost:8081/v1/models`.
 
-**Every request returns `429 rate_limited` with a full bucket** —
-`ANON_BURST_TOKENS` is smaller than one maximal request. It must be at least
-`MAX_INPUT_TOKENS + MAX_OUTPUT_TOKENS`.
+**The gateway refuses to start, naming a burst floor** — `ANON_BURST_TOKENS`
+or `USER_BURST_TOKENS` is smaller than one maximal request. It must be at least
+`MAX_INPUT_TOKENS + MAX_CONTEXT_TOKENS + MAX_OUTPUT_TOKENS`, which is **9,644**
+at the defaults (4096 + 3500 + 2048). `check_burst_floor` asserts this at
+startup rather than letting every request 429 against a full bucket.
 
 **The chat loads but answers never arrive** — the gateway cannot reach the
 engine. `curl $INFERENCE_URL/v1/models` from the same shell.

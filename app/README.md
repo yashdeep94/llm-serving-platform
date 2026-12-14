@@ -9,10 +9,16 @@ For getting it running, read **[../CONTRIBUTING.md](../CONTRIBUTING.md)**.
 ```
 services/gateway/        FastAPI gateway — main, pipeline, limits, artifacts, tools, auth
 services/inference/      vLLM server image and entrypoint
+services/builder/        documents out, uploads in. On AWS this is a Lambda
+services/worker/         analytics consumer: SQS long poll -> partitioned JSONL in S3
+services/limiter/        the extracted limiter the measurements REJECTED, kept
+                         so the claim can be re-run rather than believed
 services/model_fetcher/  init container, S3 -> task volume
-ui/                      React SPA, built and served by the gateway
+ui/                      React SPA. Ships from S3 via CloudFront; the gateway
+                         still carries it as a fallback
+experiments/             the architecture bake-off that chose the boundaries
 cdk/                     app.py and stack.py — SPEC values, overridable with -c
-tests/test_gateway.py    236 checks; no GPU, no Redis server, no Docker
+tests/test_gateway.py    285 checks; no GPU, no Redis server, no Docker
 dev/                     mock engine and load generator, development only
 scripts/                 seed the model to S3, measure throughput, break scenarios
 load-test/               Artillery definitions for the graded load test
@@ -50,7 +56,7 @@ The substantive differences:
 |---|---|---|
 | Engine | llama.cpp on CPU, Fargate | vLLM on an NVIDIA L4, Qwen3-14B-AWQ |
 | Concurrency model | fixed decode slots (`--parallel`) | continuous batching with an admission cap (`--max-num-seqs`) |
-| Rate limiting | a hook that allowed everything | token bucket in Lua on Valkey, reserving and refunding |
+| Rate limiting | a hook that allowed everything | token bucket in Lua on Redis, reserving and refunding |
 | Admission control | none — every request accepted | expiring leases, shedding with `retry_after_s` |
 | Request handling | two hooks | a stage chain that unwinds and refunds on rejection |
 | Client | `curl` and Artillery | a React SPA with streaming, files, search and an ops console |

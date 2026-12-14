@@ -21,7 +21,7 @@ Every costing in one place. Previously scattered across four files.
 | **S3 gateway endpoint** | **free** |
 | **DynamoDB gateway endpoint** | **free** — AWS: *"no additional charge for using gateway endpoints."* S3 and DynamoDB are the only two |
 | ECR interface endpoint | ~$0.01 / hr **per AZ** |
-| ElastiCache Serverless **Valkey** | $0.084/GB-hr, **100 MB minimum** |
+| ElastiCache Serverless **Redis** | $0.084/GB-hr, **100 MB minimum** |
 | ElastiCache Redis OSS / Memcached | **1 GB minimum ≈ $91/mo — avoid** |
 | DynamoDB on-demand | $0.625/M writes, $0.125/M reads, **no floor** |
 | WAF | $5/ACL/mo + $1/rule/mo *(prorated hourly)* + $0.60/M requests |
@@ -40,7 +40,7 @@ Every costing in one place. Previously scattered across four files.
 | Gateway task, 0.5 vCPU / 1 GiB | $0.0247 |
 | ALB × 2 | $0.0450 |
 | NAT gateway | $0.0450 |
-| ElastiCache Serverless Valkey (min) | $0.0084 — **$6.13/mo if left alive** |
+| ElastiCache Serverless Redis (min) | $0.0084 — **$6.13/mo if left alive** |
 | **DynamoDB, one table, all five state jobs** | **$0.010 for the demo, ~$0 idle** |
 | DynamoDB as the stream buffer too | +$0.225 for the demo |
 | EFS One Zone holding the GGUF weights | **~$0.24/month** |
@@ -92,6 +92,30 @@ single extra vCPU.
 | D10 GPU g6.xlarge + ALB + NAT | $0.8723 | $0.436 |
 | D10 GPU g5.xlarge + ALB + NAT | $1.0735 | $0.537 |
 
+> ### ⚠️ GAP, 2026-12-14 — `$0.95/hr` is asserted but never itemised
+>
+> `design/13` §1 and §14 both quote **~$0.95/hr all-in**, and the `$1.21 per 1M output tokens`
+> below divides by it. **No itemisation of $0.95 exists in this repo.** The nearest itemised
+> figure is **D10 = $0.8723**, which covers only the g6.xlarge, two ALBs and the NAT gateway.
+>
+> What the shipped stack adds on top of D10, with the knob that sets each:
+>
+> | Missing from D10 | Knob | $/hr |
+> |---|---|---|
+> | Gateway Fargate tasks × 2 | `gateway_count: 2` | 2 × $0.0247 = **$0.0494** (§2) |
+> | Analytics worker, 0.25 vCPU / 0.5 GiB | `worker_cpu/memory/count` | ~half a gateway task ≈ **$0.012** |
+> | ElastiCache replication group, 2 × `cache.t4g.micro` | `cache_node_type`, `cache_replicas: 1` | **not priced here** — §2 lists Serverless, not node-based |
+> | 200 GB gp3 root volume on the GPU instance | `inference_root_volume_gb: 200` | **not priced here** |
+> | CloudFront, Lambda, SNS, SQS, DynamoDB, S3, NAT data | — | small, but non-zero |
+>
+> The first two alone put it over **$0.93**, so **$0.95 is a floor, not an all-in**. The two
+> unpriced rows have to come off the AWS calculator before the number is quotable; until then
+> say *"about a dollar an hour, and here is what I have not priced"*, which is a better answer
+> than a round figure with no derivation behind it.
+>
+> **This file is also still a CPU-era document** — Fargate inference tasks, llama.cpp, EFS, GGUF.
+> §2's component table does not cost the system that shipped.
+
 > ### Finding 2 — features can be free
 > **D3 on Graviton is cheaper than the plain class stack** while adding a token-bucket limiter,
 > admission control, an exact cache and WAF. **Graviton's 20% more than pays for all of it.**
@@ -115,11 +139,14 @@ Assumptions: CPU 4 vCPU / 2B Q4 ≈ **11.2 tok/s** aggregate across 4 shared slo
 > ### ❌ Correction, 2026-12-12 — the 2,000 tok/s this rests on is not what an L4 delivers
 >
 > Every figure in this section assumes **~2,000 tok/s** for a 2B model on a g6.xlarge. The model we
-> are actually presenting is **Qwen3-14B-AWQ**, and §8 of `design/13_final-design.md` puts its
-> aggregate at **~166 tok/s at 8-way** — about 12× lower.
+> are actually presenting is **Qwen3-14B-AWQ**, **measured at 217.6 tok/s at 8-way** on our own L4
+> (`evidence/week-final-deploy/08-measure-throughput.txt`) — about 9× lower than the assumption.
 >
-> Recomputed on that basis: $0.95/hr ÷ (166 × 3600) = **~$1.59 per 1M output tokens**, against
-> $0.35/hr ÷ (31 × 3600) = **~$3.14** for the CPU baseline. **The honest ratio is ~2×, not 44×.**
+> Recomputed on that basis: $0.95/hr ÷ (217.6 × 3600) = **~$1.21 per 1M output tokens**, against
+> $0.35/hr ÷ (31 × 3600) = **~$3.14** for the CPU baseline. **The honest ratio is ~2.6×, not 44×.**
+>
+> *(This box said ~166 tok/s → ~$1.59 → ~2× until 2026-12-13. 166 was a third-party prediction;
+> 217.6 is the measurement that replaced it.)*
 >
 > **Do not quote 44× in the presentation.** The qualitative findings here — that utilisation
 > cancels in the per-token ratio, and that the real difference is granularity rather than
@@ -150,7 +177,7 @@ Assumptions: CPU 4 vCPU / 2B Q4 ≈ **11.2 tok/s** aggregate across 4 shared slo
 | **Graviton / ARM64** | **take** — ~20% off, and llama.cpp runs well on ARM. Stack hardcodes `X86_64` + `LINUX_AMD64`; one-line change. **Benchmark before claiming it.** |
 | **S3 gateway endpoint** | **take** — free, and the model fetch is the biggest transfer |
 | **WAF rate-based rules** | **take** — ~half a cent for the demo, and it rejects **before the ALB target**, so blocked traffic costs no gateway CPU and no slot |
-| **ElastiCache Serverless Valkey** | **take** — ~$0.004 for the demo. *Valkey specifically*: Redis OSS has a 1 GB floor, ~20x worse |
+| **ElastiCache Serverless Redis** | **take** — ~$0.004 for the demo. *Redis specifically*: Redis OSS has a 1 GB floor, ~20x worse |
 | **ECR interface endpoints instead of NAT** | **inverted — but only on the hourly rate.** At 2 AZs, 3 endpoints cost $0.06/hr vs NAT's $0.045/hr. ⚠ *NAT also charges **$0.045/GB processed** (row above), and image pulls are ~1.5 GB across both tasks per deploy = **+$0.068**, which flips the comparison for a demo involving more than one deploy.* So: endpoints lose on a long idle run, win on a deploy-heavy day. **The famous optimisation does not apply at our size *for the reason usually given*** — which is still the interesting finding |
 | **ECS Service Connect** (kill the internal ALB) | **rejected** — **fixed 15-second timeout**; our generations run 5-30 s |
 | **SOCI lazy loading** | **rejected** — accelerates the *image pull*, not the **1.3 GB model load** that dominates our cold start |

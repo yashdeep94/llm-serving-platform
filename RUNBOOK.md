@@ -15,7 +15,7 @@ Two stacks, on purpose, with different lifetimes.
 
 | Stack | Holds | Lifetime |
 |---|---|---|
-| `LlmServingStorageStack` | artifact S3 bucket, artifact DynamoDB table | Deploy once per cycle. Costs cents. |
+| `LlmServingStorageStack` | three S3 buckets (artifacts, models, usage) and the artifact DynamoDB table | Deploy once per cycle. Costs cents. |
 | `LlmServingStack` | VPC, ALBs, ECS cluster, GPU ASG, gateway, ElastiCache, dashboard | **Torn down after every session.** Rents a GPU by the hour. |
 
 They are deliberately **not** linked by a CDK dependency. The serving stack
@@ -87,7 +87,7 @@ different failure — the region is full — which is why the ASG spans two AZs.
 vLLM loads a HuggingFace **directory**, not a single file, and the bucket for
 it is created by `LlmServingStorageStack` (`names.py` derives the name from
 the account and region). If the prefix is empty, the `ModelFetcher` init
-container pulls the weights from HuggingFace — `model_repo` in `cdk.json`,
+container pulls the weights from HuggingFace — `model_repo` in `stack.py`'s `DEFAULTS` (`:152`; `cdk.json` carries only `model_prefix`),
 default `Qwen/Qwen3-14B-AWQ` — and uploads them to S3, so every cold start
 after the first is the ordinary fast path.
 
@@ -97,7 +97,7 @@ So step 2 is now step 0: there isn't one. The costs of letting it seed:
   roughly **45¢, once per bucket**
 - it adds a ~10 GB download *and* a ~10 GB upload to the first task start.
   `health_grace_s` defaults to **900 s**, which was sized for the S3 path
-  alone (`design/13` §13, measured at 5–8 min). **Pass
+  alone (`design/13` §4, measured at 5–8 min). **Pass
   `-c health_grace_s=1800` on the first deploy**, or ECS may start honouring
   health checks mid-download, kill the task, and start another that takes
   just as long.
@@ -136,7 +136,7 @@ the operations console then answers 404 to everyone including you. That is the
 Protection Proxy behaving correctly — it returns 404 rather than 403 so a
 prober cannot confirm the console exists — but it also means a forgotten flag
 and a disabled console are indistinguishable from the outside. Set it to the
-address you will sign in with at §7; the comparison is lowercased, and several
+address you will sign in with at §6; the comparison is lowercased, and several
 addresses are comma-separated.
 
 **Why there is nothing to paste.** The two stacks derive all three store
@@ -152,7 +152,7 @@ Overrides, when a store already exists under another name:
 cdk deploy --all -c artifact_bucket=NAME -c artifact_table=NAME -c model_bucket=NAME
 ```
 
-`-c artifact_bucket=none` opts out and falls back to Valkey, which is a
+`-c artifact_bucket=none` opts out and falls back to Redis, which is a
 laptop answer — see §6 on `artifacts_durable`.
 
 Tearing down:
@@ -176,8 +176,9 @@ database-per-service to separate. `-c user_table=NAME` splits them —
 Opt out with `-c artifact_bucket=none` and the gateway still starts, writing
 uploaded bytes into ElastiCache, where evicting a key refills the token
 bucket it shares space with. That is the laptop answer. Synth **refuses**
-`auth_mode=dev` with no table at all, because accounts would land on one
-`cache.t4g.micro` with no replica and no snapshots. For a load-test-only
+`auth_mode=dev` with no table at all, because accounts would land on the
+ElastiCache replication group, which has a replica but **no snapshots** — it
+survives a node failure, not a teardown. For a load-test-only
 deploy that needs no accounts, `-c auth_mode=off`.
 
 **Expect 20–30 minutes.** ElastiCache alone is ~10, and the GPU instance then
@@ -279,7 +280,7 @@ is not in `ops_admins` gets a token that works for chat and still 404s on
   as `artifact_blob_store` and `artifact_meta_store`; on AWS both should name
   the S3/DynamoDB backends rather than the in-memory fallbacks.
 - `accounts_durable` is **true** and `account_store` is **`dynamodb`**. If it
-  says `valkey`, accounts are in the cache node — they sign in identically
+  says `redis`, accounts are in the cache node — they sign in identically
   right up until that node is replaced, and then they are gone. `null` for
   `accounts_durable` means `AUTH_MODE` keeps no accounts at all, which is a
   different fact from "accounts exist and are at risk".
@@ -315,7 +316,7 @@ Between sessions — the serving stack only. This is the one that costs money:
 the GPU instance, the NAT gateway and the two ALBs.
 
 ```bash
-cd "app/cdk" && source .venv/bin/activate
+cd "app/cdk" && source "../../../.design/bin/activate"
 cdk destroy LlmServingStack
 ```
 
@@ -354,7 +355,7 @@ transient — re-run it. `DELETE_FAILED` is a resumable state.
 | Deploy hangs on the inference service for ~3 h | `VcpuLimitExceeded` — quota | check ASG activity history (section 1) |
 | `ValueError: Set model_prefix...` at synth | `cdk.json` not edited | section 3 |
 | Fetcher exits non-zero, `no_objects_found` | prefix wrong or upload incomplete | `aws s3 ls` the prefix |
-| Engine task starts then dies immediately | no GPU visible | confirm the AMI is the GPU flavour and `gpu_count` is set |
+| Engine task starts then dies immediately | no GPU visible | confirm the AMI is the GPU flavour and `inference_gpu_count` is set |
 | Task never places, no error | instance root disk full on image pull | `inference_root_volume_gb` |
 | `/debug/config` shows redis disconnected | SG or cache still creating | ElastiCache takes ~10 min; check the gateway SG ingress rule |
 | Gateway 401s at random | shared secret not shared | same cause: no Redis |

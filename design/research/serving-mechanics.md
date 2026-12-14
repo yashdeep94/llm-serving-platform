@@ -1,11 +1,17 @@
 # Research — How LLM Serving Actually Works
 
-> ## ⚠ CORRECTION (2026-12-09) — read before the rest of this file
+> ## ⚠ CORRECTION, THEN UN-CORRECTION — read before the rest of this file
 >
-> This file was written assuming **vLLM / SGLang**. The course chose **llama.cpp `llama-server`**,
-> and the model below is **wrong for that runtime**.
+> Written assuming **vLLM / SGLang**. On 2026-12-09 that was marked wrong, because the design at
+> the time was **llama.cpp `llama-server` on CPU**. On 2026-12-11 the design moved to a **GPU and
+> vLLM**, which is what shipped — so **the body of this file is correct for the deployed system
+> again**, and the correction below no longer applies to it.
 >
-> | This file says | llama.cpp actually does |
+> The table is kept because llama.cpp is still what runs **locally** (`CONTRIBUTING.md` §B), and
+> the two runtimes genuinely differ. Read it as the contrast between local and deployed, not as a
+> correction to the body:
+>
+> | This file says — and vLLM does | llama.cpp (local only) does instead |
 > |---|---|
 > | a request occupies **KV blocks**, not a slot | **one request holds one slot for its whole generation** — `--parallel N` sets the slot count |
 > | PagedAttention, non-contiguous blocks, preemption | `--ctx-size` is **split evenly across slots**; no paging, no preemption |
@@ -120,5 +126,5 @@ Several of the above come from blogs and vendor-adjacent guides rather than prim
 mechanism (continuous batching + paged KV + preemption) is consistent across the original
 PagedAttention paper and a 2026 survey. **Specific figures — block size, the 85% spill threshold,
 hit-rate rules of thumb — are leads, not facts.** Check vLLM/SGLang docs before any of them goes in
-a report. See `industry-reference.md` for the source list and the same discipline applied to the
+a report. The same discipline is applied to the
 application layer.

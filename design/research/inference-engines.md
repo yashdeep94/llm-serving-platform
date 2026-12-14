@@ -13,7 +13,7 @@ engine source trees, official docs, vendor papers, GitHub APIs. Every claim belo
 > **The headline, stated up front:** on 4 vCPU the engine choice is **not** the lever. The engine
 > changes aggregate throughput by tens of percent. The three things that change it by multiples are
 > **the hardware ISA path** (i8mm/MMLA present or not, ~2x), **output token budget** (linear), and
-> **CPU vs GPU** (~40x per token). We keep llama.cpp and spend the slide on the other three.
+> **CPU vs GPU** (~40x per token). We kept llama.cpp *for the CPU design*, and spend the slide on the other three. ⚠️ The project then moved to a GPU on 2026-12-11 and ships **vLLM** — the fourth factor above is the one that decided it.
 
 ---
 

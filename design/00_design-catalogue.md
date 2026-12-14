@@ -120,7 +120,7 @@ flowchart LR
     CL["Artillery / client"] --> WAF["WAF<br/>rate-based rule, per IP"]
     WAF --> ALB["public ALB"]
     ALB --> GW["<b>Gateway</b><br/>① token bucket, per user<br/>② admission control, bounded<br/>③ output budget<br/>④ safety filter"]
-    GW --> R[("Redis / Valkey<br/>exact cache + limiter state")]
+    GW --> R[("Redis / Redis<br/>exact cache + limiter state")]
     R -->|hit, 0 slots| GW
     GW -->|miss| IALB["internal ALB"]
     IALB --> INF["Inference · Graviton<br/>llama-server"]
@@ -752,7 +752,7 @@ models) inside the existing inference task, and a Strategy in the gateway.
 > oversubscribe it, and nobody has sized the `-t` split.
 > **(3) The quoted lane speeds are single-slot figures relabelled as 2-slot figures**, and they
 > additionally assume the other model is idle — which is not the condition the downshift exists
-> for. See `../05_what-to-build.md` §3d for the recommendation to replace this with **X9's
+> for. See `05_what-to-build.md` §3d for the recommendation to replace this with **X9's
 > brevity lane**.
 
 **UI:** model picker, plus *"switched to fast model — high load"*. Both are honest and both demo well.

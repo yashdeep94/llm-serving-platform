@@ -1,0 +1,83 @@
+DOES A CLIENT DISCONNECT CANCEL THE UPSTREAM GENERATION?
+
+Why it matters: the gateway frees the admission lease the instant the
+client goes away (main.py:1683). If the ENGINE keeps generating, the
+freed slot is a lie -- a client could open N streams, drop them all,
+and hold the GPU while the gateway believes it is idle. That is an
+over-admission vector, and exactly the kind of thing a load test that
+only counts HTTP codes would never surface.
+
+baseline: engine tokens_predicted=2977 requests_processing=0 | gateway inflight=0 running=0
+
+starting a 2048-token request, aborting the client at t=10s ...
+client gone after 10.02s having received 133 deltas
+at abort:  engine tokens_predicted=2977 (+0) requests_processing=1 | gateway inflight=0
+
+now watching the ENGINE for 60s. If the upstream was cancelled,
+tokens_predicted stops climbing and requests_processing drops to 0.
+If it was not, it climbs toward ~2048 for another ~2 minutes.
+
+   t     engine_tokens   delta   processing   gw_inflight
+  +  3s          3112     135            0             0
+  +  6s          3112       0            0             0
+  +  9s          3112       0            0             0
+  + 12s          3112       0            0             0
+  + 15s          3112       0            0             0
+  + 18s          3112       0            0             0
+  + 21s          3112       0            0             0
+  + 24s          3112       0            0             0
+  + 27s          3112       0            0             0
+  + 30s          3112       0            0             0
+  + 33s          3112       0            0             0
+  + 36s          3112       0            0             0
+  + 39s          3112       0            0             0
+  + 42s          3112       0            0             0
+  + 45s          3112       0            0             0
+  + 48s          3112       0            0             0
+  + 51s          3112       0            0             0
+  + 54s          3112       0            0             0
+  + 57s          3112       0            0             0
+  + 60s          3112       0            0             0
+
+tokens generated AFTER the client left: 135
+engine went idle 6s after the abort
+VERDICT: partial -- the engine kept working briefly after the
+disconnect, then stopped. See the per-sample deltas above for
+how long the tail actually was.
+
+########## CORRECTED READING -- the script's own verdict line is wrong
+
+The harness called this "partial". It is not. The 135 tokens are not a tail
+of work done for an absent client; they are the aborted request's FINAL
+TALLY, and llama.cpp is where the confusion comes from:
+
+  llamacpp:tokens_predicted_total increments once, when a request COMPLETES.
+  It does not tick per token.
+
+That is why the sample taken at the instant of the abort read +0 (the request
+had not been accounted yet) and the next sample 3 s later read +135 all at
+once. 135 generated vs 133 deltas the client had already received: the engine
+produced two tokens more than the client saw, then stopped. requests_processing
+was already 0 at that same +3 s sample, and tokens_predicted never moved again
+across the following 57 s.
+
+  Client aborted at           t = 10.02 s, 133 deltas received
+  Engine total for that req   135 tokens
+  Engine idle by              t = 13 s
+  Tokens for an absent client ~2
+
+VERDICT: the disconnect propagates end to end. Closing the client closes the
+SSE generator, Starlette runs the finally at main.py:1683, that releases the
+lease, AND the httpx stream context exits, which drops the upstream
+connection; llama-server sees the dropped connection and stops decoding.
+
+So the freed admission slot is HONEST -- the capacity the gateway hands back
+is capacity the GPU has actually stopped spending. The over-admission vector
+this test was written to look for does not exist: a client cannot hold the
+engine by opening streams and walking away, because walking away is exactly
+what stops them.
+
+This also retires the open question left by T4 in 10-long-prompts-real-model.txt,
+where a single `running=1` sample taken mid-teardown made it look as though the
+engine might be lagging the lease. It was not lagging; the sample landed inside
+the teardown.
