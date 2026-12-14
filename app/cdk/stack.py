@@ -83,6 +83,26 @@ DEFAULTS = {
     # Tried IN ORDER until one has capacity. See the ASG for why this is a
     # list rather than a string.
     "inference_instance_fallbacks": "g5.xlarge,g6e.xlarge",
+    "vpc_max_azs": "4",               # SPEC: how many Availability Zones the
+                                      # VPC spans, and therefore how many the
+                                      # GPU ASG may launch into. RAISED from 2
+                                      # on 2026-12-14, after a deploy spent 40
+                                      # minutes unable to place the inference
+                                      # task: g6.xlarge AND g5.xlarge were both
+                                      # out of capacity in us-east-1a and
+                                      # us-east-1b, the only two zones a
+                                      # max_azs=2 VPC has. EC2 named 1c, 1d and
+                                      # 1f as having capacity for both -- so
+                                      # the binding constraint was the zone
+                                      # list, not the instance type, and no
+                                      # amount of instance fallback could
+                                      # reach it. Evidence:
+                                      # evidence/week-final-aws-rerun/07 and 10.
+                                      # NOT 6: that adds us-east-1e, an older
+                                      # zone that offers few newer instance
+                                      # families, so the ASG would spend retry
+                                      # cycles in a zone that has never had a
+                                      # GPU to give it.
     "inference_instance_type": "g6.xlarge",  # SPEC: 1x NVIDIA L4 (24 GB), 4
                                       # vCPU, 16 GiB. design/13 PREDICTED
                                       # ~166 tok/s at 8-way on this card from
@@ -824,7 +844,14 @@ class LlmServingStack(Stack):
         #   public  x2  -- the internet-facing ALB, the NAT, the IGW
         #   private x2  -- BOTH ECS services and the internal ALB
         # Nothing has a public IP; everything outbound leaves through the NAT.
-        vpc = ec2.Vpc(self, "Vpc", max_azs=2, nat_gateways=1)
+        # max_azs is a knob because capacity is not uniform across zones and
+        # this stack has already been held hostage by that once -- see the
+        # DEFAULTS entry. nat_gateways stays at 1: the extra zones exist to
+        # give the ASG somewhere to land, not to survive a zone outage, and a
+        # NAT per zone would triple a standing cost for resilience this
+        # deployment does not claim.
+        vpc = ec2.Vpc(self, "Vpc", max_azs=ctx_int("vpc_max_azs"),
+                      nat_gateways=1)
 
         # S3 reached WITHOUT leaving the VPC.
         #
@@ -2084,11 +2111,21 @@ class LlmServingStack(Stack):
             ),
             cw.GraphWidget(
                 # Lambda against mu, which is the whole argument of the load
-                # tests. mu = 1.09 req/s measured. The collapse test drives
-                # 2.5 req/s (2.3x capacity) and the containment test 0.40
-                # req/s (37%). Without arrival rate on the dashboard the
-                # rejection counters above have no denominator.
-                title="Arrival rate: requests/s reaching the ALB (mu = 1.09)",
+                # tests. RE-MEASURED 2026-12-14 on the g5.xlarge (A10G) that
+                # replaced the L4: mu = 1.96 req/s, twice, 1.5% apart
+                # (evidence/week-final-aws-rerun/23 and 25). The arrival
+                # counts moved with it -- the collapse test drives 4.5 req/s
+                # (2.3x capacity) and the containment test 0.725 req/s (37%),
+                # holding the same ratios against the new ceiling.
+                #
+                # The title carried 1.09 until then, which is the figure a TA
+                # reading this dashboard would have taken as the capacity of
+                # the system they were about to load-test. Note this is NOT
+                # max_sustainable_rps, which stays at its conservative 0.83
+                # on purpose -- see its DEFAULTS entry. Without arrival rate
+                # on the dashboard the rejection counters above have no
+                # denominator.
+                title="Arrival rate: requests/s reaching the ALB (mu = 1.96)",
                 left=[
                     alb_metric(public_alb, "RequestCount", "Sum", "requests (sum per period)"),
                 ],

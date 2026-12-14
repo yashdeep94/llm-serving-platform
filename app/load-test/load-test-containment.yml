@@ -19,7 +19,7 @@
 # capacity rather than 48%. It is further inside the containment regime than
 # it was designed to be, which is the safe direction to be wrong in.
 #
-# WHAT ACTUALLY HAPPENED:
+# WHAT ACTUALLY HAPPENED (L4, 96 arrivals / 240 s):
 #   200s 96   429s NONE   p99 7,117 ms   vusers.failed 0
 # Zero shedding, confirmed by timestamp rather than by absence: every one of
 # the 37 admission_rejected lines in the gateway log falls between 05:18:27
@@ -30,10 +30,37 @@
 #   Little's Law     0.4 x 9.6         = 3.84 of 8 slots busy
 #   gateway inflight                   ~ 4 of 38, about 10%
 #
+# ---------------------------------------------------------------------------
+# RE-RATED 2026-12-14 for an A10G. THE ARRIVAL COUNT CHANGED: 96 -> 174.
+# ---------------------------------------------------------------------------
+# g6.xlarge had no capacity anywhere in us-east-1, so the stack deployed on
+# g5.xlarge. mu measured 1.96 req/s rather than 1.09 -- the full comparison
+# is in load-test.yml and the capture is at
+# evidence/week-final-aws-rerun/23-measure-throughput.txt.
+#
+# This test is defined by its UTILISATION, not its arrival rate, so a faster
+# card has to be met with more arrivals or the claim weakens. At the old 0.4
+# req/s it would run at 0.4 / 1.96 = 20% of capacity, which is back to being
+# a connectivity smoke test rather than a containment claim -- the exact
+# criticism this file levels at its own Fargate-era numbers above.
+#
+# 174 arrivals over 240 s = 0.725 req/s, holding 37% of mu:
+#   utilisation      0.725 / 1.96      = 37%, same as the measured L4 run
+#   Little's Law     0.725 x 4.1       = 2.97 of 8 slots busy
+#   gateway inflight                   ~ 3 of 38, about 8%
+#
+# THE TOKEN BUCKET DOES NOT BIND HERE, and unlike the collapse test that is
+# true at the SHIPPED 10,000 / 300. Each request charges prompt + max_tokens
+# = 13 + 200 = 213, so 0.725 x 213 = 154 tok/s against a 300 tok/s refill,
+# with better than 2x of headroom. No deploy flag is needed for this one --
+# which is itself the contrast worth drawing: the bucket only becomes the
+# binding gate when the arrival rate approaches capacity.
+#
 # WHAT PASSING LOOKS LIKE: zero 429s of either kind, zero 504s, and a p95
-# close to the uncontended generation time. That is the actual claim --
-# half-loaded, queue empty, latency flat. If a 429 appears here the capacity
-# constants are wrong, not the test.
+# close to the uncontended generation time -- now 3.9 s rather than the L4's
+# 7.3 s. That is the actual claim -- a third-loaded queue stays empty and
+# latency stays flat. If a 429 appears here the capacity constants are wrong,
+# not the test.
 #
 # LOCAL RUN: slow the mock exactly as load-test.yml describes
 # (MOCK_TOKENS_PER_SEC=16 -> 5.0 s per request -> mu = 1.60 req/s), so both
@@ -58,7 +85,7 @@ config:
   phases:
     - name: "containment"
       duration: 240
-      arrivalCount: 96
+      arrivalCount: 174
   payload:
     path: "prompts.csv"
     fields:

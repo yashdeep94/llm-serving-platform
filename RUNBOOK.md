@@ -195,7 +195,7 @@ One command. Both stacks, no arguments, nothing to copy between them:
 cd "app/cdk"
 source "../../../.design/bin/activate"
 cdk deploy --all --require-approval never -c health_grace_s=1800 \
-  -c ops_admins=you@example.com \
+  -c ops_admins=$OPS_EMAIL \
   -c anon_burst_tokens=120000 -c anon_refill_tps=4000
 ```
 
@@ -366,7 +366,7 @@ which would confirm the console exists — to anyone who is not a listed
 operator. Deploy with your own address:
 
 ```bash
-cdk deploy LlmServingStack -c ops_admins=you@example.com ...
+cdk deploy LlmServingStack -c ops_admins=$OPS_EMAIL ...
 ```
 
 then create that account once and keep the token for the session:
@@ -568,6 +568,7 @@ transient — re-run it. `DELETE_FAILED` is a resumable state.
 | Symptom | Cause | Fix |
 |---|---|---|
 | Deploy hangs on the inference service for ~3 h | `VcpuLimitExceeded` — quota | check ASG activity history (section 1) |
+| Same hang, but the ASG says `InsufficientInstanceCapacity` | EC2 has no GPU to give **in your zones** | see §8.1 below — this has now happened twice |
 | `ValueError: Set model_prefix...` at synth | `cdk.json` not edited | section 3 |
 | Fetcher exits non-zero, `no_objects_found` | prefix wrong or upload incomplete | `aws s3 ls` the prefix |
 | Engine task starts then dies immediately | no GPU visible | confirm the AMI is the GPU flavour and `inference_gpu_count` is set |
@@ -576,8 +577,209 @@ transient — re-run it. `DELETE_FAILED` is a resumable state.
 | Gateway 401s at random | shared secret not shared | same cause: no Redis |
 | Asset build fails on `COPY ui/package.json` | wrong build context | already fixed; confirm you are on current `main` |
 | Artillery sees 504s, not 429s | ALB idle timeout vs admission depth | the synth-time assertion in `stack.py` should have caught it — read what it prints |
+| `cdk destroy` fails: capacity provider `in use` | ECS deletes the cluster before releasing the provider | §8.2 below |
+| A captured `.txt` contains a JWT | the token was expanded into the command string | §8.3 below |
+
+### 8.1 `InsufficientInstanceCapacity` — no GPU in your zones
+
+The symptom is a deploy that sits at N-3 of N with no errors, and an ECS
+service reporting `unable to place a task ... No Container Instances were
+found in your capacity provider`. The ECS console shows a large and growing
+"failed tasks" count. **Those are failed placements, not crashed containers**
+— `aws ecs list-tasks --desired-status STOPPED` returns nothing, because
+nothing ever started.
+
+The real message is in the ASG, not in ECS:
+
+```zsh
+ASG=$(aws autoscaling describe-auto-scaling-groups \
+  --query "AutoScalingGroups[0].AutoScalingGroupName" --output text)
+aws autoscaling describe-scaling-activities --auto-scaling-group-name "$ASG" \
+  --max-items 10 --query "Activities[].{start:StartTime,status:StatusCode,detail:StatusMessage}" \
+  --output json
+```
+
+On 2026-12-14 that returned ten consecutive failures over 40 minutes:
+
+```
+InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge
+capacity in the Availability Zone you requested (us-east-1a) ... You can
+currently get g6.xlarge capacity by not specifying an Availability Zone in
+your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f.
+```
+
+Promoting `g5.xlarge` to the front of the mixed instances policy produced the
+identical failure in both zones. **Both families were out in both zones**, and
+EC2 named 1c, 1d and 1f as having capacity for each — so the binding
+constraint was the zone list, and no instance-type fallback could reach it.
+
+**Why `vpc_max_azs` is the fix, and why the comment in `stack.py` used to say
+otherwise.** That comment rejected widening the VPC because re-slicing the
+CIDR cascades into replacing the NAT, both load balancers and the cache. True
+when *updating* a live stack — and irrelevant here, because the VPC lives in
+`LlmServingStack` and §7 destroys that between every session. Every deploy
+builds the VPC from nothing, so there is nothing to replace. It is now a knob
+defaulting to **4**.
+
+**"Just don't specify an AZ" does not apply to an ASG.** That advice is for a
+direct `run-instances` call. An ASG launches into the subnets it is given and
+every subnet is in exactly one zone, so its zone list *is* its subnet list.
+Spanning more zones is the only way to express it.
+
+**`max_azs` is silently capped at 2 for an environment-agnostic stack**,
+because CDK cannot know how many zones the region has. `app.py` sets `env`
+from `CDK_DEFAULT_ACCOUNT`, so this works when deployed with credentials — but
+a synth without them renders `Fn::GetAZs` placeholders and two subnets, which
+looks like the setting being ignored. Check real zone names in the template
+before concluding anything.
+
+**Prevention, in order of how much it buys.**
+
+*Reserve the capacity the night before.* This is the only thing that
+**guarantees** an instance on demo day, and it doubles as a probe: if there is
+no capacity, the call fails immediately instead of leaving you to discover it
+from a stalled deploy.
+
+```zsh
+scripts/probe_gpu_capacity.sh 2026-12-17T19:00:00Z
+```
+
+That sweeps `g6.xlarge`, `g5.xlarge` and `g6e.xlarge` across five zones,
+cheapest first, and stops at the first that exists. A failed probe costs
+nothing; the one success is held for you. It prints the deploy command to use
+and the cancel command to run afterwards.
+
+An *open* reservation — the default — is consumed automatically by any
+matching launch, so the ASG uses it with no stack change. You pay the instance
+rate from the moment it is created whether or not you launch into it: about
+**$1 an hour**, which is the cheapest insurance in this project. Reserve for
+the window you need and cancel at teardown.
+
+**Check the winning zone is one the VPC covers.** `vpc_max_azs` defaults to 4
+and CDK takes the FIRST four zones of the region, so 1a–1d. A reservation in
+us-east-1f is unreachable until that knob goes to 6.
+
+**On 2026-12-14 this is what the sweep returned**, and it is why the probe
+exists rather than a single hopeful call:
+
+```
+no capacity  g6.xlarge  us-east-1a | 1b | 1c | 1d | 1f
+no capacity  g5.xlarge  us-east-1a | 1b
+RESERVED     g5.xlarge  us-east-1c
+```
+
+`g6.xlarge` — the shipped default — had no capacity anywhere in us-east-1.
+EC2's own error messages had been naming 1c, 1d and 1f as having capacity for
+it; by the time they were read they were already stale. Do not plan against
+that hint. Probe.
+
+*Do not rely on the mixed instances policy.* It is configured correctly and it
+did not save this deploy. Whether it never falls through, or fell through
+every time and found nothing, cannot be told apart from the activity log: the
+`StatusMessage` names only the top-priority override under either
+configuration. Treat it as a bonus, not a plan.
+
+*Deploy with slack.* §9 budgets 45 minutes. A capacity shortage costs more
+than that on its own, and the only recovery is a teardown and redeploy.
+
+### 8.2 Teardown stops at `DELETE_FAILED` on the capacity provider
+
+```
+DELETE_FAILED  AWS::ECS::ClusterCapacityProviderAssociations
+"The specified capacity provider is in use and cannot be removed."
+```
+
+CloudFormation tries to remove the association while the cluster still
+references the provider, and leaves the stack in `DELETE_FAILED`. Detach it by
+hand, then retry — the delete resumes from where it stopped. Both flags take
+empty lists, and the second terminates the first:
+
+```zsh
+CL=$(aws ecs list-clusters --query 'clusterArns[0]' --output text)
+aws ecs describe-clusters --clusters "$CL" \
+  --query 'clusters[0].{providers:capacityProviders,services:activeServicesCount,tasks:runningTasksCount}'
+
+aws ecs put-cluster-capacity-providers --cluster "$CL" \
+  --capacity-providers --default-capacity-provider-strategy
+
+cdk destroy LlmServingStack --force
+```
+
+Check `activeServicesCount` is 0 first. If services remain they have to go
+before the provider will let go. On 2026-12-14 this took the stack from
+`DELETE_FAILED` to destroyed in seven minutes.
+
+### 8.3 Keep the operator token out of the evidence
+
+`cap` records the command **after** the shell has expanded it. Written the
+obvious way, the JWT ends up in a file that gets committed:
+
+```zsh
+cap 20-debug-config.txt "..." \
+  zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/config'
+```
+
+The `'"$TOKEN"'` dance expands in the OUTER shell, so the literal token is
+what `cap` sees. **Export it and let the inner shell expand it instead**, so
+the recorded line keeps the variable name:
+
+```zsh
+export TOKEN
+
+cap 20-debug-config.txt "Gateway configuration as deployed" \
+  zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/config | python3 -m json.tool'
+```
+
+The token is a bearer credential valid for 24 hours and its payload carries
+the operator's email, so this is worth getting right before the first capture
+rather than redacting afterwards. To check nothing slipped through:
+
+```zsh
+grep -rl 'eyJhbGciOi' evidence/
+```
 
 ---
+
+### 8.4 A redeploy reverts every flag you do not repeat
+
+CDK context is not sticky. CloudFormation remembers the last *template* that
+was synthesized, not the flags you typed to produce it, so a redeploy that
+carries fewer `-c` options is not a partial change -- it is a full change in
+which every omitted knob silently returns to its `DEFAULTS` entry in
+`stack.py`.
+
+This cost an hour on 2026-12-14. A redeploy intended only to raise the
+anonymous bucket carried `-c anon_burst_tokens` and `-c anon_refill_tps` and
+dropped the rest. Two things reverted:
+
+| knob | was | reverted to | what it did |
+|---|---|---|---|
+| `ops_admins` | the operator email | `""` | `ops_allowed()` returns False for **everyone**, so every `/debug` route 404s |
+| `health_grace_s` | `1800` | `900` | still above the measured cold start, so harmless this time |
+
+The `ops_admins` revert is the one to understand, because of how it presents.
+`require_ops` answers **404, not 403**, by design -- a 403 would confirm the
+console exists. So the symptom of "the operator list is now empty" is
+identical to the symptom of "that route was never deployed", and the first
+twenty minutes went into looking for a missing route. `Ops.tsx` carries a
+comment about having fallen into this exact hole once already. The Protection
+Proxy is correct and should stay; just know that *you* cannot read it either.
+
+Two defences, both cheap:
+
+1. **Never assemble a deploy line.** Section 10 has it as one block. Paste the
+   whole thing, every time, including for a change that touches one knob.
+2. **Assert afterwards** -- section C.1 below. `/v1/capabilities` reports
+   `ops` for the caller and publishes both tiers' limits without needing an
+   operator token, so one unauthenticated call proves the flags landed.
+
+`scripts/break_scenarios.py` has the same hazard built in: `cdk_command()`
+builds `cdk deploy` from the scenario's overrides **only**, and `reset
+--apply` deploys with no context at all. On a stack whose GPU is pinned to
+`g5.xlarge` by `-c inference_instance_type`, that reverts the ASG to
+`g6.xlarge` -- which on 2026-12-14 had no capacity in any of the five usable
+zones. Run the scenarios by hand with the standing flags plus the scenario's
+overrides, not through `deploy --apply`.
 
 ## 9. The timing, for the 17th
 
@@ -585,14 +787,29 @@ transient — re-run it. `DELETE_FAILED` is a resumable state.
 |---|---|
 | Model upload (once, in advance) | 20–40 |
 | `LlmServingStorageStack` (once, ever) | 2 |
-| `LlmServingStack` | 20–30 |
-| Engine cold start after the stack is up | 5–8 |
+| `LlmServingStack`, everything but the engine | 20–30 |
+| Engine cold start, **inside** the deploy | 5–8 |
 | Smoke test | 3 |
 | Analytics tail check (§6.5) | 5 |
+
+**The engine cold start is not a phase after the deploy.** CloudFormation does
+not mark `AWS::ECS::Service` complete until the service reaches steady state,
+so the GPU task booting, pulling a ~15 GB image, syncing ~10 GB of weights and
+loading vLLM all happen *while `cdk deploy` is still running*. Budget the two
+rows together: **30–40 minutes before a smoke test is possible.**
+
+**There is no circuit breaker on the inference service**, which is the synth
+warning this stack has always printed. If the task cannot be placed,
+CloudFormation waits up to **three hours** before failing. It will not rescue
+you, so watch the ASG rather than the progress counter — §8.1.
 
 **Deploy the morning of, not before the session.** `design/13` section 18
 says it twice and it is still the single best piece of advice here: never
 `cdk deploy` live.
+
+**On the 17th, do §8.1's capacity reservation the night before.** A GPU
+shortage costs more than the entire budget above, and it has now happened
+twice.
 
 ---
 
@@ -612,6 +829,8 @@ captures its own evidence file.
 | `-c ops_admins=<email>` | who may open `/debug/*` and the ops console | defaults to empty, which means **nobody** — every `/debug` route then 404s, including for you |
 | `-c anon_burst_tokens=120000` | anonymous bucket depth, up from 10,000 | a room behind one CloudFront POP shares one bucket, and a load test with a large `max_tokens` can exhaust the default before admission fills |
 | `-c anon_refill_tps=4000` | anonymous refill, up from 300 tok/s | same reason; together they keep every 429 an `at_capacity` rather than a `rate_limited` |
+| `-c inference_instance_type=g5.xlarge` | pins the ASG's GPU instance type | `g6.xlarge` is the default and had **no capacity in any zone** on 2026-12-14; whatever `scripts/probe_gpu_capacity.sh` reserved the night before goes here |
+| `-c inference_instance_fallbacks=g6e.xlarge,g6.xlarge` | the mixed-instances overrides behind it | a second and third choice if the first is gone by morning; treat it as a bonus, not a plan (8.1) |
 | `--target http://$ALB_DNS` | points Artillery at the ALB, not CloudFront | the ALB gives each caller their own IP bucket, and §11.1 of `design/13` keeps load tests off the CDN so the numbers measure admission control rather than edge connection reuse |
 
 ### A. Shell
@@ -620,6 +839,7 @@ captures its own evidence file.
 export AWS_PROFILE=info7375_project
 export AWS_REGION=us-east-1
 export AWS_DEFAULT_REGION=us-east-1
+export OPS_EMAIL=you@northeastern.edu
 
 cd "$(git rev-parse --show-toplevel)/app/cdk"
 source "../../../.design/bin/activate"
@@ -647,15 +867,42 @@ cap 01-preflight.txt "Account, region and GPU quota before deploying" \
 Account must be `558378327459` and the quota `8.0`. The quota is in **vCPUs,
 not instances** — one `g6.xlarge` is 4.
 
-### C. Deploy — 20–30 min
+### B.5 Reserve a GPU — 10 seconds, and do it first
+
+```zsh
+scripts/probe_gpu_capacity.sh
+```
+
+Run from `app/`. It prints `RESERVED <type> <zone> <id>` and the deploy flags
+to match. If the winning type is not `g6.xlarge`, add
+`-c inference_instance_type=<type>` to §C — the mixed instances policy puts
+`g6.xlarge` first and cannot be relied on to fall through. See §8.1.
+
+Skipping this is how a deploy spends 40 minutes failing silently.
+
+### C. Deploy — 30–40 min
 
 ```zsh
 cap 02-cdk-deploy.txt "cdk deploy --all: both stacks, one command, no manual model upload" \
   cdk deploy --all --require-approval never \
     -c health_grace_s=1800 \
-    -c ops_admins=you@example.com \
+    -c ops_admins=$OPS_EMAIL \
+    -c inference_instance_type=g5.xlarge \
+    -c inference_instance_fallbacks=g6e.xlarge,g6.xlarge \
     -c anon_burst_tokens=120000 -c anon_refill_tps=4000
 ```
+
+### C.1 Assert the flags landed — 10 s
+
+```zsh
+cap 02b-flags-landed.txt "Every knob that was asked for is the knob that is running" \
+  zsh -c 'curl -s $BASE_URL/v1/capabilities | python3 -m json.tool'
+```
+
+No token needed: `/v1/capabilities` answers for the caller. `ops` must be
+`false` here (you have not signed in yet) and `limits.anon_burst_tokens` must
+be `120000`. If the bucket is 10000 the deploy dropped a flag -- see 8.4, and
+redeploy with the whole block rather than the missing option.
 
 ### D. Outputs — 1 min
 
@@ -692,9 +939,10 @@ TOKEN=$(curl -s -X POST "$BASE_URL/v1/auth/signup" \
   -H 'content-type: application/json' \
   -d '{"email":"you@example.com","password":"<choose one>","name":"Your Name"}' \
   | python3 -c "import json,sys; print(json.load(sys.stdin)['token'])")
+export TOKEN
 
 cap 05-debug-config.txt "Gateway configuration as deployed" \
-  zsh -c 'curl -s -H "Authorization: Bearer '"$TOKEN"'" $BASE_URL/debug/config | python3 -m json.tool'
+  zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/config | python3 -m json.tool'
 ```
 
 Check `redis_backed` true, `redis_degraded` false, `accounts_durable` true,
@@ -743,13 +991,13 @@ these on the rehearsal only.
 
 ```zsh
 cap 10-artillery-containment.txt "0.4 req/s, below capacity: nothing should be refused" \
-  zsh -c 'curl -s -X POST -H "Authorization: Bearer '"$TOKEN"'" $BASE_URL/debug/counters/reset; artillery run --target http://$ALB_DNS load-test/load-test-containment.yml'
+  zsh -c 'curl -s -X POST -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/counters/reset; artillery run --target http://$ALB_DNS load-test/load-test-containment.yml'
 
 cap 11-artillery-collapse.txt "2.5 req/s, 2.3x capacity: it should refuse and say so" \
-  zsh -c 'curl -s -X POST -H "Authorization: Bearer '"$TOKEN"'" $BASE_URL/debug/counters/reset; artillery run --target http://$ALB_DNS load-test/load-test.yml'
+  zsh -c 'curl -s -X POST -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/counters/reset; artillery run --target http://$ALB_DNS load-test/load-test.yml'
 
 cap 12-slots-after-collapse.txt "Counters after the collapse run" \
-  zsh -c 'curl -s -H "Authorization: Bearer '"$TOKEN"'" $BASE_URL/debug/slots | python3 -m json.tool'
+  zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/slots | python3 -m json.tool'
 ```
 
 Containment first, and wait out the ~35 s drain between them — poll
