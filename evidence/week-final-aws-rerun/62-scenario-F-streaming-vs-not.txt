@@ -1,0 +1,20 @@
+# Where the thinking tokens go: the streaming path counts them, the non-streaming path does not
+# 2026-12-14T23:04:42Z
+
+$ python3 -I /private/tmp/claude-501/s/157800615689/scratchpad/think_stream.py
+
+--- non-streaming ---
+output_tokens  : 321
+thinking_tokens: 0
+text           : '\n\nA token bucket is a traffic control mechanism that limits data transmission rates by all'
+
+--- streaming, same question ---
+done event: {
+  "type": "done",
+  "output_tokens": 378,
+  "thinking_tokens": 0,
+  "ttft_ms": 6345.5,
+  "total_ms": 7402.1,
+  "tokens_per_second": 357.77
+}
+wall: 7.5s

@@ -1,0 +1,7 @@
+# Analytics worker container logs
+# 2026-12-14T18:48:48Z
+
+$ zsh -c 'LG=$(aws logs describe-log-groups --log-group-name-prefix LlmServingStack-WorkerLogs --query "logGroups[0].logGroupName" --output text); echo "log group: $LG"; aws logs tail "$LG" --since 45m'
+
+log group: LlmServingStack-WorkerLogsC1193B08-rNmOYwjOHrol
+2026-12-14T18:15:42.505000+00:00 worker/Worker/491ca188cc6f4c44a53954a45a1f1131 {"event": "worker_start", "queue": "https://sqs.us-east-1.amazonaws.com/558378327459/LlmServingStack-UsageQueueBC42F962-b7KWBv8UkJ29", "consumer": "ip-10-0-252-73.ec2.internal", "bucket": "info7375-usage-558378327459-us-east-1", "prefix": "usage", "endpoint": "aws", "component": "worker", "ts": 1797272142.505}

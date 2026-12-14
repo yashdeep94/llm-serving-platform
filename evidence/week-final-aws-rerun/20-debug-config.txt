@@ -1,0 +1,48 @@
+# Gateway configuration as deployed
+# 2026-12-14T20:40:50Z
+
+$ zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/config | python3 -m json.tool'
+
+{
+    "inference_read_timeout_s": 60.0,
+    "safety_mode": "input",
+    "enable_thinking": false,
+    "engine": "vllm",
+    "max_num_seqs": 8,
+    "served_model_name": "qwen3-14b-awq",
+    "max_output_tokens": 2048,
+    "max_input_tokens": 4096,
+    "analytics_sink": "sns",
+    "analytics_dropped": 0,
+    "rate_limit_enabled": true,
+    "admission_enabled": true,
+    "max_inflight": 38,
+    "queue_depth_max": 30,
+    "anon_refill_tps": 300.0,
+    "anon_burst_tokens": 10000.0,
+    "user_refill_tps": 1000.0,
+    "user_burst_tokens": 20000.0,
+    "auth_mode": "dev",
+    "chat_prompt_chars": 163,
+    "agent_prompt_chars": 1083,
+    "agent_prompt_reserve_tokens": 337,
+    "prompts_split": true,
+    "redis_backed": true,
+    "redis_verified": true,
+    "redis_degraded": false,
+    "degraded_ops": 0,
+    "last_degraded_at": 0.0,
+    "expired_leases": 0,
+    "artifact_blob_store": "s3",
+    "artifact_meta_store": "dynamodb",
+    "artifacts_durable": true,
+    "chat_store": "dynamodb",
+    "account_store": "dynamodb",
+    "accounts_durable": true,
+    "builder": {
+        "open": false,
+        "failures": 0,
+        "trips": 0,
+        "short_circuited": 0
+    }
+}

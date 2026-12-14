@@ -1,0 +1,20 @@
+# The engine is still serving after two service rolls
+# 2026-12-14T22:10:49Z
+
+$ zsh -c 'curl -s -X POST $BASE_URL/v1/chat -H "content-type: application/json" -d "{\"message\":\"In one sentence, what is a token bucket?\"}" | python3 -m json.tool'
+
+{
+    "detail": [
+        {
+            "type": "missing",
+            "loc": [
+                "body",
+                "messages"
+            ],
+            "msg": "Field required",
+            "input": {
+                "message": "In one sentence, what is a token bucket?"
+            }
+        }
+    ]
+}

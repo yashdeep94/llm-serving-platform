@@ -1,0 +1,44 @@
+# Detach the capacity provider so the cluster can delete
+# 2026-12-14T19:13:51Z
+
+$ zsh -c 'CL=$(aws ecs list-clusters --query "clusterArns[0]" --output text); aws ecs put-cluster-capacity-providers --cluster "$CL" --capacity-providers --default-capacity-provider-strategy'
+
+{
+    "cluster": {
+        "clusterArn": "arn:aws:ecs:us-east-1:558378327459:cluster/LlmServingStack-ClusterEB0386A7-YLS4mog8axrj",
+        "clusterName": "LlmServingStack-ClusterEB0386A7-YLS4mog8axrj",
+        "status": "ACTIVE",
+        "registeredContainerInstancesCount": 0,
+        "runningTasksCount": 0,
+        "pendingTasksCount": 0,
+        "activeServicesCount": 0,
+        "statistics": [],
+        "tags": [],
+        "settings": [
+            {
+                "name": "containerInsights",
+                "value": "enabled"
+            }
+        ],
+        "capacityProviders": [],
+        "defaultCapacityProviderStrategy": [],
+        "attachments": [
+            {
+                "id": "66b9af75-253e-4a24-bb3a-abd82bf10e63",
+                "type": "managed_draining",
+                "status": "DELETING",
+                "details": [
+                    {
+                        "name": "capacityProviderName",
+                        "value": "LlmServingStack-GpuCapacityProvider4F6714BE-ust6TjktDZVA"
+                    },
+                    {
+                        "name": "autoScalingLifecycleHookName",
+                        "value": "ecs-managed-draining-termination-hook"
+                    }
+                ]
+            }
+        ],
+        "attachmentsStatus": "UPDATE_IN_PROGRESS"
+    }
+}

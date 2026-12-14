@@ -1,0 +1,25 @@
+# SAFETY_MODE on the running gateway, read from the task definition (no ops token needed)
+# 2026-12-14T22:43:00Z
+
+$ bash -c TD=$(aws ecs describe-services --cluster "$CLUSTER" --services "$GATEWAY_SERVICE" --query "services[0].taskDefinition" --output text); echo "task definition: $TD"; echo; aws ecs describe-task-definition --task-definition "$TD" --query "taskDefinition.containerDefinitions[0].environment[?name==\`SAFETY_MODE\` || name==\`OPS_ADMINS\` || name==\`ENABLE_THINKING\`]" --output table; echo; echo "deployment rollout:"; aws ecs describe-services --cluster "$CLUSTER" --services "$GATEWAY_SERVICE" --query "services[0].deployments[].{status:status,desired:desiredCount,running:runningCount,rollout:rolloutState}" --output table
+
+task definition: arn:aws:ecs:us-east-1:558378327459:task-definition/LlmServingStackGatewayTaskCE20D1D1:12
+
+-------------------------------------
+|      DescribeTaskDefinition       |
++------------------+----------------+
+|       name       |     value      |
++------------------+----------------+
+|  SAFETY_MODE     |  input_output  |
+|  ENABLE_THINKING |  false         |
+|  OPS_ADMINS      |                |
++------------------+----------------+
+
+deployment rollout:
+------------------------------------------------
+|               DescribeServices               |
++---------+-------------+----------+-----------+
+| desired |   rollout   | running  |  status   |
++---------+-------------+----------+-----------+
+|  2      |  COMPLETED  |  2       |  PRIMARY  |
++---------+-------------+----------+-----------+

@@ -1,0 +1,14 @@
+# The engine is still serving after the service rolls
+# 2026-12-14T22:12:29Z
+
+$ zsh -c 'curl -s -X POST $BASE_URL/v1/chat -H "content-type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"In one sentence, what is a token bucket?\"}]}" | python3 -m json.tool'
+
+{
+    "text": "A token bucket is a mechanism for controlling the rate of data transmission or processing by allowing a certain number of \"tokens\" to be used over time to regulate traffic or resource usage.",
+    "blocked": false,
+    "output_tokens": 37,
+    "thinking_tokens": 0,
+    "ttft_ms": 48.2,
+    "total_ms": 723.7,
+    "tokens_per_second": 54.78
+}

@@ -1,0 +1,51 @@
+# Teardown retry after detaching the capacity provider
+# 2026-12-14T19:14:07Z
+
+$ cdk destroy LlmServingStack --force
+
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+[WARNING] aws-cdk-lib.aws_lambda.FunctionOptions#logRetention is deprecated, and will be removed in the next major release.
+  use `logGroup` instead
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+LlmServingStack: destroying... [1/1]
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStack |   0 | 2:14:09 PM | DELETE_IN_PROGRESS      | AWS::CloudFormation::Stack                    | LlmServingStack User Initiated
+LlmServingStack |   0 | 2:14:13 PM | DELETE_IN_PROGRESS      | AWS::ECS::ClusterCapacityProviderAssociations | Cluster/Cluster (Cluster3DA9CCBA) 
+LlmServingStack |   1 | 2:14:14 PM | DELETE_COMPLETE         | AWS::ECS::ClusterCapacityProviderAssociations | Cluster/Cluster (Cluster3DA9CCBA) 
+LlmServingStack |   1 | 2:14:14 PM | DELETE_IN_PROGRESS      | AWS::ECS::CapacityProvider                    | GpuCapacityProvider/GpuCapacityProvider (GpuCapacityProvider4F6714BE) 
+LlmServingStack |   2 | 2:14:25 PM | DELETE_COMPLETE         | AWS::ECS::CapacityProvider                    | GpuCapacityProvider/GpuCapacityProvider (GpuCapacityProvider4F6714BE) 
+LlmServingStack |   2 | 2:14:26 PM | DELETE_IN_PROGRESS      | AWS::AutoScaling::AutoScalingGroup            | InferenceAsg/ASG (InferenceAsgASG39784ED7) 
+LlmServingStack |   3 | 2:21:24 PM | DELETE_COMPLETE         | AWS::AutoScaling::AutoScalingGroup            | InferenceAsg/ASG (InferenceAsgASG39784ED7) 
+LlmServingStack |   3 | 2:21:25 PM | DELETE_IN_PROGRESS      | AWS::EC2::LaunchTemplate                      | InferenceAsg/LaunchTemplate (InferenceAsgLaunchTemplate248FEF14) 
+LlmServingStack |   3 | 2:21:25 PM | DELETE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet1/Subnet (VpcPrivateSubnet1Subnet536B997A) 
+LlmServingStack |   3 | 2:21:25 PM | DELETE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet2/Subnet (VpcPrivateSubnet2Subnet3788AAA1) 
+LlmServingStack |   4 | 2:21:26 PM | DELETE_COMPLETE         | AWS::EC2::LaunchTemplate                      | InferenceAsg/LaunchTemplate (InferenceAsgLaunchTemplate248FEF14) 
+LlmServingStack |   5 | 2:21:26 PM | DELETE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PrivateSubnet2/Subnet (VpcPrivateSubnet2Subnet3788AAA1) 
+LlmServingStack |   5 | 2:21:27 PM | DELETE_IN_PROGRESS      | AWS::IAM::InstanceProfile                     | InferenceAsg/InstanceProfile (InferenceAsgInstanceProfile6C105042) 
+LlmServingStack |   5 | 2:21:27 PM | DELETE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | InferenceAsg/InstanceSecurityGroup (InferenceAsgInstanceSecurityGroup04C084AF) 
+LlmServingStack |   5 | 2:21:27 PM | DELETE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceAsg/InstanceRole/DefaultPolicy (InferenceAsgInstanceRoleDefaultPolicyA8F085CA) 
+LlmServingStack |   6 | 2:21:28 PM | DELETE_COMPLETE         | AWS::IAM::Policy                              | InferenceAsg/InstanceRole/DefaultPolicy (InferenceAsgInstanceRoleDefaultPolicyA8F085CA) 
+LlmServingStack |   7 | 2:21:28 PM | DELETE_COMPLETE         | AWS::IAM::InstanceProfile                     | InferenceAsg/InstanceProfile (InferenceAsgInstanceProfile6C105042) 
+LlmServingStack |   8 | 2:21:28 PM | DELETE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PrivateSubnet1/Subnet (VpcPrivateSubnet1Subnet536B997A) 
+LlmServingStack |   9 | 2:21:28 PM | DELETE_COMPLETE         | AWS::EC2::SecurityGroup                       | InferenceAsg/InstanceSecurityGroup (InferenceAsgInstanceSecurityGroup04C084AF) 
+LlmServingStack |   9 | 2:21:28 PM | DELETE_IN_PROGRESS      | AWS::ECS::Cluster                             | Cluster (ClusterEB0386A7) 
+LlmServingStack |   9 | 2:21:28 PM | DELETE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceAsg/InstanceRole (InferenceAsgInstanceRoleBB12E053) 
+LlmServingStack |   9 | 2:21:28 PM | DELETE_IN_PROGRESS      | AWS::EC2::VPC                                 | Vpc (Vpc8378EB38) 
+LlmServingStack |  10 | 2:21:30 PM | DELETE_COMPLETE         | AWS::EC2::VPC                                 | Vpc (Vpc8378EB38) 
+LlmServingStack |  11 | 2:21:39 PM | DELETE_COMPLETE         | AWS::ECS::Cluster                             | Cluster (ClusterEB0386A7) 
+LlmServingStack |  12 | 2:21:39 PM | DELETE_COMPLETE         | AWS::IAM::Role                                | InferenceAsg/InstanceRole (InferenceAsgInstanceRoleBB12E053) 
+LlmServingStack |  13 | 2:21:40 PM | DELETE_COMPLETE         | AWS::CloudFormation::Stack                    | LlmServingStack 
+✅  LlmServingStack: destroyed

@@ -1,0 +1,504 @@
+# Scenario F: enable_thinking=true (C's overrides dropped, so queue and timeouts return to baseline)
+# 2026-12-14T22:57:21Z
+
+$ cdk deploy LlmServingStack --require-approval never -c health_grace_s=1800 -c ops_admins=darekar.y@northeastern.edu -c inference_instance_type=g5.xlarge -c inference_instance_fallbacks=g6e.xlarge,g6.xlarge -c anon_burst_tokens=120000 -c anon_refill_tps=4000 -c enable_thinking=true
+
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+[WARNING] aws-cdk-lib.aws_lambda.FunctionOptions#logRetention is deprecated, and will be removed in the next major release.
+  use `logGroup` instead
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+Including dependency stacks: LlmServingStorageStack
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmprmgm2ryg/lib/program.js:1:63996
+WARNING desiredCapacity has been configured. Be aware this will reset the size of your AutoScalingGroup on every deployment. See https://github.com/aws/aws-cdk/issues/5215 (Construct Annotations)
+   LlmServingStack/InferenceAsg
+   Acknowledge with 'Annotation::@aws-cdk/aws-autoscaling:desiredCapacitySet'
+
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmprmgm2ryg/lib/program.js:1:63996
+WARNING Enable the 'circuitBreaker' property to trigger a quicker deployment failure if tasks are failing to start up (without this setting deployments may take up to 3 hours to fail). (Construct Annotations)
+   LlmServingStack/InferenceService
+   Acknowledge with 'Annotation::@aws-cdk/aws-ecs:shouldUseCircuitBreaker'
+
+✨  Synthesis time: 1.47s
+
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-image-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStorageStack
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStack: start: Building LlmServingStack Template
+LlmServingStack: success: Built LlmServingStack Template
+LlmServingStack: start: Building BuilderFunction/AssetImage
+LlmServingStorageStack: deploying... [1/2]
+
+✅  LlmServingStorageStack (no changes)
+
+✨  Deployment time: 0s
+
+Outputs:
+LlmServingStorageStack.ArtifactBucketName = info7375-artifacts-558378327459-us-east-1
+LlmServingStorageStack.ArtifactTableName = info7375-state-558378327459-us-east-1
+LlmServingStorageStack.DeployHint = cdk deploy --all  (serving stack derives all three names)
+LlmServingStorageStack.ModelBucketName = info7375-models-558378327459-us-east-1
+LlmServingStorageStack.UsageBucketName = info7375-usage-558378327459-us-east-1
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStorageStack/a66441d0-f69e-11f1-b596-12ffd3ee69df
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.lambda
+#1 transferring dockerfile: 1.99kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for public.ecr.aws/lambda/python:3.12
+LlmServingStack: start: Publishing LlmServingStack Template (558378327459-us-east-1-2fae2e05)
+LlmServingStack: success: Published LlmServingStack Template (558378327459-us-east-1-2fae2e05)
+#2 DONE 0.9s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 1.12kB done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 transferring context: 85.84kB done
+#4 DONE 0.0s
+
+#5 [1/8] FROM public.ecr.aws/lambda/python:3.12@sha256:5901fa1e7a9b3958344d16781b1c437f919f5f2b410ca989a4004dd7f0f175e9
+#5 resolve public.ecr.aws/lambda/python:3.12@sha256:5901fa1e7a9b3958344d16781b1c437f919f5f2b410ca989a4004dd7f0f175e9 0.0s done
+#5 sha256:cc337e6ad200e446c22b313bcffadd3d59598613fc960ee3fd04ae69ff6a302f 0B / 14.11kB 0.2s
+#5 sha256:cc337e6ad200e446c22b313bcffadd3d59598613fc960ee3fd04ae69ff6a302f 14.11kB / 14.11kB 0.2s done
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 0B / 148.82MB 0.2s
+#5 sha256:d3f47aff800e7a267c581714b93f2c323c7ec1fa1ad7ea1c6f901ce40ff78dae 0B / 4.05MB 0.2s
+#5 sha256:cba82e749e3fc39fd79bd1c2aafffef7d4278fa809ea6ec0c2c0f03608989dd7 417B / 417B 0.3s done
+#5 sha256:72796179a73cbd4494c2287e7ad02966788878ae4be18b950319755be8de7daf 88.13kB / 88.13kB 0.2s done
+#5 extracting sha256:72796179a73cbd4494c2287e7ad02966788878ae4be18b950319755be8de7daf done
+#5 extracting sha256:cba82e749e3fc39fd79bd1c2aafffef7d4278fa809ea6ec0c2c0f03608989dd7 done
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 11.53MB / 148.82MB 0.6s
+#5 sha256:d3f47aff800e7a267c581714b93f2c323c7ec1fa1ad7ea1c6f901ce40ff78dae 4.05MB / 4.05MB 0.5s done
+#5 extracting sha256:d3f47aff800e7a267c581714b93f2c323c7ec1fa1ad7ea1c6f901ce40ff78dae 0.0s done
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 20.97MB / 148.82MB 0.8s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 30.41MB / 148.82MB 0.9s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 40.89MB / 148.82MB 1.1s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 51.38MB / 148.82MB 1.2s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 62.91MB / 148.82MB 1.4s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 75.50MB / 148.82MB 1.5s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 87.03MB / 148.82MB 1.7s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 95.42MB / 148.82MB 1.8s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 103.81MB / 148.82MB 2.0s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 116.39MB / 148.82MB 2.1s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 128.97MB / 148.82MB 2.3s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 141.56MB / 148.82MB 2.4s
+#5 sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 148.82MB / 148.82MB 2.5s done
+#5 extracting sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127
+#5 extracting sha256:8be27a943a02fe43ed1ed5bf00c9a7a1e7d1cb40d6f358bc0751af7692245127 1.4s done
+#5 DONE 3.9s
+
+#5 [1/8] FROM public.ecr.aws/lambda/python:3.12@sha256:5901fa1e7a9b3958344d16781b1c437f919f5f2b410ca989a4004dd7f0f175e9
+#5 extracting sha256:cc337e6ad200e446c22b313bcffadd3d59598613fc960ee3fd04ae69ff6a302f done
+#5 DONE 3.9s
+
+#6 [2/8] COPY services/gateway/requirements.txt /tmp/requirements.txt
+#6 DONE 0.4s
+
+#7 [3/8] RUN pip install --no-cache-dir -r /tmp/requirements.txt
+#7 0.598 Collecting fastapi>=0.110 (from -r /tmp/requirements.txt (line 1))
+#7 0.696   Downloading fastapi-0.168.1-py3-none-any.whl.metadata (27 kB)
+#7 0.753 Collecting uvicorn>=0.29 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 0.769   Downloading uvicorn-0.57.0-py3-none-any.whl.metadata (6.8 kB)
+#7 0.816 Collecting httpx>=0.27 (from -r /tmp/requirements.txt (line 3))
+#7 0.847   Downloading httpx-0.29.0-py3-none-any.whl.metadata (7.1 kB)
+#7 0.950 Collecting pydantic>=2.6 (from -r /tmp/requirements.txt (line 4))
+#7 0.974   Downloading pydantic-2.14.4-py3-none-any.whl.metadata (143 kB)
+#7 1.043 Collecting redis>=5.0 (from -r /tmp/requirements.txt (line 5))
+#7 1.063   Downloading redis-8.2.1-py3-none-any.whl.metadata (18 kB)
+#7 1.097 Collecting pyjwt>=2.8 (from pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#7 1.129   Downloading pyjwt-2.15.1-py3-none-any.whl.metadata (3.5 kB)
+#7 1.176 Collecting pypdf>=6.21.4 (from -r /tmp/requirements.txt (line 7))
+#7 1.199   Downloading pypdf-7.4.0-py3-none-any.whl.metadata (7.6 kB)
+#7 1.229 Collecting python-multipart>=0.0.9 (from -r /tmp/requirements.txt (line 8))
+#7 1.273   Downloading python_multipart-0.0.34-py3-none-any.whl.metadata (6.3 kB)
+#7 1.306 Collecting python-docx>=1.1 (from -r /tmp/requirements.txt (line 9))
+#7 1.327   Downloading python_docx-1.2.0-py3-none-any.whl.metadata (2.0 kB)
+#7 1.406 Collecting openpyxl>=3.1 (from -r /tmp/requirements.txt (line 10))
+#7 1.422   Downloading openpyxl-3.1.5-py2.py3-none-any.whl.metadata (2.5 kB)
+#7 1.562 Collecting reportlab>=4.0 (from -r /tmp/requirements.txt (line 11))
+#7 1.585   Downloading reportlab-5.1.3-py3-none-any.whl.metadata (1.7 kB)
+#7 1.616 Collecting python-pptx>=1.0 (from -r /tmp/requirements.txt (line 12))
+#7 1.636   Downloading python_pptx-1.0.2-py3-none-any.whl.metadata (2.5 kB)
+#7 1.638 Requirement already satisfied: boto3>=1.34 in /var/lang/lib/python3.12/site-packages (from -r /tmp/requirements.txt (line 13)) (1.43.127)
+#7 1.681 Collecting starlette>=1.6.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 1.703   Downloading starlette-1.10.0-py3-none-any.whl.metadata (6.6 kB)
+#7 1.741 Collecting anyio>=4.1.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 1.760   Downloading anyio-4.16.0-py3-none-any.whl.metadata (4.7 kB)
+#7 1.806 Collecting typing-extensions>=4.13.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 1.821   Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+#7 1.849 Collecting typing-inspection>=0.4.2 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 1.862   Downloading typing_inspection-0.4.5-py3-none-any.whl.metadata (2.6 kB)
+#7 1.913 Collecting annotated-doc>=0.0.2 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 1.934   Downloading annotated_doc-0.0.7-py3-none-any.whl.metadata (6.4 kB)
+#7 1.974 Collecting opentelemetry-api>=1.44.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 1.996   Downloading opentelemetry_api-1.46.1-py3-none-any.whl.metadata (1.5 kB)
+#7 2.037 Collecting click>=7.0 (from uvicorn>=0.29->uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 2.059   Downloading click-8.5.1-py3-none-any.whl.metadata (2.6 kB)
+#7 2.162 Collecting h11>=0.8 (from uvicorn>=0.29->uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 2.182   Downloading h11-0.16.0-py3-none-any.whl.metadata (8.3 kB)
+#7 2.227 Collecting certifi (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#7 2.252   Downloading certifi-2026.11.20-py3-none-any.whl.metadata (2.5 kB)
+#7 2.294 Collecting httpcore==1.* (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#7 2.319   Downloading httpcore-1.0.9-py3-none-any.whl.metadata (21 kB)
+#7 2.349 Collecting idna (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#7 2.371   Downloading idna-3.22-py3-none-any.whl.metadata (7.2 kB)
+#7 2.399 Collecting annotated-types>=0.6.0 (from pydantic>=2.6->-r /tmp/requirements.txt (line 4))
+#7 2.427   Downloading annotated_types-0.8.0-py3-none-any.whl.metadata (15 kB)
+#7 3.414 Collecting pydantic-core==2.50.5 (from pydantic>=2.6->-r /tmp/requirements.txt (line 4))
+#7 3.434   Downloading pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (6.6 kB)
+#7 4.023 Collecting lxml>=3.1.0 (from python-docx>=1.1->-r /tmp/requirements.txt (line 9))
+#7 4.043   Downloading lxml-6.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl.metadata (4.6 kB)
+#7 4.068 Collecting et-xmlfile (from openpyxl>=3.1->-r /tmp/requirements.txt (line 10))
+#7 4.091   Downloading et_xmlfile-2.0.0-py3-none-any.whl.metadata (2.7 kB)
+#7 4.503 Collecting pillow>=13.0.0 (from reportlab>=4.0->-r /tmp/requirements.txt (line 11))
+#7 4.519   Downloading pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (9.1 kB)
+#7 4.754 Collecting charset-normalizer (from reportlab>=4.0->-r /tmp/requirements.txt (line 11))
+#7 4.780   Downloading charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (43 kB)
+#7 4.847 Collecting XlsxWriter>=0.5.7 (from python-pptx>=1.0->-r /tmp/requirements.txt (line 12))
+#7 4.870   Downloading xlsxwriter-3.3.6-py3-none-any.whl.metadata (3.2 kB)
+#7 4.873 Requirement already satisfied: botocore<1.44.0,>=1.43.127 in /var/lang/lib/python3.12/site-packages (from boto3>=1.34->-r /tmp/requirements.txt (line 13)) (1.43.127)
+#7 4.873 Requirement already satisfied: jmespath<2.0.0,>=0.7.1 in /var/lang/lib/python3.12/site-packages (from boto3>=1.34->-r /tmp/requirements.txt (line 13)) (1.1.0)
+#7 4.874 Requirement already satisfied: s3transfer<0.20.0,>=0.19.0 in /var/lang/lib/python3.12/site-packages (from boto3>=1.34->-r /tmp/requirements.txt (line 13)) (0.19.3)
+#7 5.203 Collecting cryptography>=3.4.0 (from pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#7 5.222   Downloading cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl.metadata (4.5 kB)
+#7 5.286 Collecting httptools>=0.8.0 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 5.310   Downloading httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (3.5 kB)
+#7 5.346 Collecting python-dotenv>=0.13 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 5.373   Downloading python_dotenv-1.2.4-py3-none-any.whl.metadata (29 kB)
+#7 5.457 Collecting pyyaml>=5.1 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 5.486   Downloading pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.3 kB)
+#7 5.584 Collecting uvloop>=0.15.1 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 5.604   Downloading uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (4.9 kB)
+#7 5.753 Collecting watchfiles>=0.20 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 5.780   Downloading watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (4.9 kB)
+#7 6.011 Collecting websockets>=13.0 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 6.036   Downloading websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (6.3 kB)
+#7 6.042 Requirement already satisfied: python-dateutil<3.0.0,>=2.1 in /var/lang/lib/python3.12/site-packages (from botocore<1.44.0,>=1.43.127->boto3>=1.34->-r /tmp/requirements.txt (line 13)) (2.9.0.post0)
+#7 6.042 Requirement already satisfied: urllib3!=2.2.0,<3,>=1.25.4 in /var/lang/lib/python3.12/site-packages (from botocore<1.44.0,>=1.43.127->boto3>=1.34->-r /tmp/requirements.txt (line 13)) (2.8.0)
+#7 6.206 Collecting cffi>=2.0.0 (from cryptography>=3.4.0->pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#7 6.232   Downloading cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.5 kB)
+#7 6.300 Collecting pycparser (from cffi>=2.0.0->cryptography>=3.4.0->pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#7 6.322   Downloading pycparser-3.12-py3-none-any.whl.metadata (9.7 kB)
+#7 6.327 Requirement already satisfied: six>=1.5 in /var/lang/lib/python3.12/site-packages (from python-dateutil<3.0.0,>=2.1->botocore<1.44.0,>=1.43.127->boto3>=1.34->-r /tmp/requirements.txt (line 13)) (1.17.0)
+#7 6.346 Downloading fastapi-0.168.1-py3-none-any.whl (164 kB)
+#7 6.401 Downloading uvicorn-0.57.0-py3-none-any.whl (89 kB)
+#7 6.437 Downloading httpx-0.29.0-py3-none-any.whl (73 kB)
+#7 6.490 Downloading httpcore-1.0.9-py3-none-any.whl (78 kB)
+#7 6.523 Downloading pydantic-2.14.4-py3-none-any.whl (494 kB)
+#7 6.664 Downloading pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+#7 7.125    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 5.0 MB/s eta 0:00:00
+#7 7.148 Downloading redis-8.2.1-py3-none-any.whl (752 kB)
+#7 7.285    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 752.1/752.1 kB 5.7 MB/s eta 0:00:00
+#7 7.309 Downloading pyjwt-2.15.1-py3-none-any.whl (33 kB)
+#7 7.332 Downloading pypdf-7.4.0-py3-none-any.whl (439 kB)
+#7 7.423 Downloading python_multipart-0.0.34-py3-none-any.whl (32 kB)
+#7 7.450 Downloading python_docx-1.2.0-py3-none-any.whl (252 kB)
+#7 7.508 Downloading openpyxl-3.1.5-py2.py3-none-any.whl (250 kB)
+#7 7.571 Downloading reportlab-5.1.3-py3-none-any.whl (2.0 MB)
+#7 8.031    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.0/2.0 MB 4.2 MB/s eta 0:00:00
+#7 8.056 Downloading python_pptx-1.0.2-py3-none-any.whl (472 kB)
+#7 8.223 Downloading annotated_doc-0.0.7-py3-none-any.whl (5.3 kB)
+#7 8.250 Downloading annotated_types-0.8.0-py3-none-any.whl (13 kB)
+#7 8.275 Downloading anyio-4.16.0-py3-none-any.whl (134 kB)
+#7 8.343 Downloading click-8.5.1-py3-none-any.whl (126 kB)
+#7 8.403 Downloading cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl (4.9 MB)
+#7 10.01    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.9/4.9 MB 3.0 MB/s eta 0:00:00
+#7 10.04 Downloading h11-0.16.0-py3-none-any.whl (37 kB)
+#7 10.06 Downloading httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (552 kB)
+#7 10.19    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 552.8/552.8 kB 4.6 MB/s eta 0:00:00
+#7 10.23 Downloading idna-3.22-py3-none-any.whl (70 kB)
+#7 10.25 Downloading lxml-6.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl (5.3 MB)
+#7 11.77    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 5.3/5.3 MB 3.4 MB/s eta 0:00:00
+#7 11.80 Downloading opentelemetry_api-1.46.1-py3-none-any.whl (65 kB)
+#7 11.84 Downloading pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (7.1 MB)
+#7 13.84    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 7.1/7.1 MB 3.5 MB/s eta 0:00:00
+#7 13.88 Downloading python_dotenv-1.2.4-py3-none-any.whl (23 kB)
+#7 13.91 Downloading pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (849 kB)
+#7 14.23    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 849.2/849.2 kB 3.1 MB/s eta 0:00:00
+#7 14.26 Downloading starlette-1.10.0-py3-none-any.whl (80 kB)
+#7 14.31 Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+#7 14.34 Downloading typing_inspection-0.4.5-py3-none-any.whl (14 kB)
+#7 14.36 Downloading uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (4.5 MB)
+#7 16.28    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.5/4.5 MB 2.4 MB/s eta 0:00:00
+#7 16.31 Downloading watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (458 kB)
+#7 16.53 Downloading websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (226 kB)
+#7 16.63 Downloading xlsxwriter-3.3.6-py3-none-any.whl (194 kB)
+#7 16.71 Downloading certifi-2026.11.20-py3-none-any.whl (127 kB)
+#7 16.77 Downloading charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (257 kB)
+#7 16.90 Downloading et_xmlfile-2.0.0-py3-none-any.whl (18 kB)
+#7 16.93 Downloading cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (221 kB)
+#7 17.11 Downloading pycparser-3.12-py3-none-any.whl (62 kB)
+#7 17.27 Installing collected packages: XlsxWriter, websockets, uvloop, typing-extensions, redis, pyyaml, python-multipart, python-dotenv, pypdf, pyjwt, pycparser, pillow, lxml, idna, httptools, h11, et-xmlfile, click, charset-normalizer, certifi, annotated-types, annotated-doc, uvicorn, typing-inspection, reportlab, python-pptx, python-docx, pydantic-core, opentelemetry-api, openpyxl, httpcore, cffi, anyio, watchfiles, starlette, pydantic, httpx, cryptography, fastapi
+#7 19.50 Successfully installed XlsxWriter-3.3.6 annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 certifi-2026.11.20 cffi-2.1.1 charset-normalizer-3.5.3 click-8.5.1 cryptography-51.0.1 et-xmlfile-2.0.0 fastapi-0.168.1 h11-0.16.0 httpcore-1.0.9 httptools-0.9.0 httpx-0.29.0 idna-3.22 lxml-6.2.1 openpyxl-3.1.5 opentelemetry-api-1.46.1 pillow-13.0.0 pycparser-3.12 pydantic-2.14.4 pydantic-core-2.50.5 pyjwt-2.15.1 pypdf-7.4.0 python-docx-1.2.0 python-dotenv-1.2.4 python-multipart-0.0.34 python-pptx-1.0.2 pyyaml-6.0.4 redis-8.2.1 reportlab-5.1.3 starlette-1.10.0 typing-extensions-4.16.0 typing-inspection-0.4.5 uvicorn-0.57.0 uvloop-0.24.0 watchfiles-1.3.0 websockets-17.4
+#7 19.50 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#7 19.62 
+#7 19.62 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#7 19.62 [notice] To update, run: pip install --upgrade pip
+#7 DONE 19.8s
+
+#8 [4/8] COPY services/gateway/artifacts.py /var/task/artifacts.py
+#8 DONE 0.0s
+
+#9 [5/8] COPY services/gateway/tracing.py   /var/task/tracing.py
+#9 DONE 0.0s
+
+#10 [6/8] COPY services/gateway/readers.py /var/task/readers.py
+#10 DONE 0.0s
+
+#11 [7/8] COPY services/builder/core.py      /var/task/core.py
+#11 DONE 0.0s
+
+#12 [8/8] COPY services/builder/lambda_handler.py /var/task/lambda_handler.py
+#12 DONE 0.0s
+
+#13 exporting to image
+#13 exporting layers
+#13 exporting layers 2.0s done
+#13 exporting manifest sha256:db0c859a9dafd0713af941a5ff0338b7a7773c23ae512536320d6b27f1dccb82 done
+#13 exporting config sha256:8893f66800469ec165dcde43019e3d92930765282e2eea99eaa24a457c8c138b done
+#13 naming to docker.io/library/cdkasset-f89b4ae893f7fd5adcecc2647b541c8b77e96298976338c5db635c643f28d435:latest done
+#13 DONE 2.0s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/yc7lq53pnne0xlg2uikjize6u
+LlmServingStack: success: Built BuilderFunction/AssetImage
+LlmServingStack: start: Publishing BuilderFunction/AssetImage (558378327459-us-east-1-7406c84f)
+LlmServingStack: start: Building GatewayTask/Gateway/AssetImage
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+d3f47aff800e: Waiting
+5812d068116d: Waiting
+72796179a73c: Waiting
+cba82e749e3f: Waiting
+d3f47aff800e: Waiting
+5812d068116d: Layer already exists
+72796179a73c: Waiting
+cba82e749e3f: Waiting
+8be27a943a02: Waiting
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 2.38kB done
+#1 WARN: FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 26)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/node:22-alpine
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/python:3.12-slim
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 1.12kB done
+#4 DONE 0.0s
+
+#5 [stage-1 1/6] FROM docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+#5 resolve docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30 done
+#5 DONE 0.0s
+
+#6 [ui 1/6] FROM docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+#6 resolve docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 861.56kB 0.0s done
+#7 DONE 0.0s
+
+#8 [stage-1 5/6] COPY services/gateway/ ./
+#8 CACHED
+
+#9 [ui 4/6] RUN npm ci
+#9 CACHED
+
+#10 [ui 6/6] RUN npm run build
+#10 CACHED
+
+#11 [stage-1 3/6] COPY services/gateway/requirements.txt .
+#11 CACHED
+
+#12 [ui 5/6] COPY ui/ ./
+#12 CACHED
+
+#13 [ui 2/6] WORKDIR /ui
+#13 CACHED
+
+#14 [ui 3/6] COPY ui/package.json ui/package-lock.json ./
+#14 CACHED
+
+#15 [stage-1 2/6] WORKDIR /app
+#15 CACHED
+
+#16 [stage-1 4/6] RUN pip install --no-cache-dir -r requirements.txt
+#16 CACHED
+
+#17 [stage-1 6/6] COPY --from=ui /ui/dist /app/ui
+#17 CACHED
+
+#18 exporting to image
+#18 exporting layers done
+#18 exporting manifest sha256:ae8e20578d8489c102b9875c26cd5087ebbd886adbaf749af3341995f02950da done
+#18 exporting config sha256:0a78c89989a256f1a44cbf40535b673d33fa0dc26d7117f6a967e0b4d60e746e done
+#18 naming to docker.io/library/cdkasset-0565af32799bfde2f772ed5aac63c0492139e87442be27808e20ded0fbe17ffb:latest done
+#18 DONE 0.0s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 26)
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/jlv8wen4s15qip595p8gyzsut
+LlmServingStack: success: Built GatewayTask/Gateway/AssetImage
+LlmServingStack: start: Publishing GatewayTask/Gateway/AssetImage (558378327459-us-east-1-37362c23)
+LlmServingStack: start: Building WorkerTask/Worker/AssetImage
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+8be27a943a02: Waiting
+d3f47aff800e: Waiting
+8be27a943a02: Waiting
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 512B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 1.12kB done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+#4 resolve docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 12.43kB done
+#5 DONE 0.0s
+
+#6 [2/4] WORKDIR /app
+#6 CACHED
+
+#7 [3/4] RUN pip install --no-cache-dir "boto3>=1.34"
+#7 CACHED
+
+#8 [4/4] COPY services/worker/main.py /app/main.py
+#8 CACHED
+
+#9 exporting to image
+#9 exporting layers done
+#9 exporting manifest sha256:715aa728c050b7ebfe21c8bee22b6fa10e62b0511e2b5556cdf95bb3adfa5d22 done
+#9 exporting config sha256:f06204d0124581f438771a3277e1e23826111cf4eee0c7118ae005abfcc74a77 done
+#9 naming to docker.io/library/cdkasset-518b7df630156e885f1855c37d82dbc6ba056e1c39d73c9ab44937d141d3a344:latest done
+#9 DONE 0.0s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/8d60h0tseqctquq3k9kur8wy8
+LlmServingStack: success: Built WorkerTask/Worker/AssetImage
+LlmServingStack: start: Publishing WorkerTask/Worker/AssetImage (558378327459-us-east-1-a39103c4)
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+cc337e6ad200: Waiting
+cba82e749e3f: Pushed
+23625f512aad: Waiting
+72796179a73c: Pushed
+23625f512aad: Waiting
+cc337e6ad200: Waiting
+0db0f537bfe9: Waiting
+6fc242d221a6: Waiting
+cc337e6ad200: Pushed
+0db0f537bfe9: Waiting
+6fc242d221a6: Layer already exists
+d3f47aff800e: Pushed
+b5e78a391679: Waiting
+b5e78a391679: Waiting
+b5e78a391679: Waiting
+3eb771151506: Waiting
+23625f512aad: Pushed
+06c217cddab9: Waiting
+6fc242d221a6: Layer already exists
+3eb771151506: Layer already exists
+f574edac59d9: Waiting
+06c217cddab9: Waiting
+f574edac59d9: Layer already exists
+d4561814f89f: Waiting
+3eb771151506: Waiting
+b5e78a391679: Pushed
+d4561814f89f: Waiting
+3eb771151506: Layer already exists
+acca7542dfc7: Waiting
+f574edac59d9: Layer already exists
+5197badb058f: Waiting
+acca7542dfc7: Layer already exists
+06c217cddab9: Pushed
+0818c3f8a120: Waiting
+5197badb058f: Layer already exists
+47a4241249a2: Waiting
+acca7542dfc7: Waiting
+664956ff48ec: Waiting
+d4561814f89f: Pushed
+acca7542dfc7: Layer already exists
+5197badb058f: Waiting
+664956ff48ec: Layer already exists
+b85170602ccb: Waiting
+5197badb058f: Layer already exists
+5328566ec177: Layer already exists
+ac72b93b44e5: Waiting
+0818c3f8a120: Pushed
+b85170602ccb: Layer already exists
+bf8f01b6d27e: Layer already exists
+ebb3f64ba9d5: Waiting
+ac72b93b44e5: Layer already exists
+47a4241249a2: Pushed
+ebb3f64ba9d5: Layer already exists
+518b7df630156e885f1855c37d82dbc6ba056e1c39d73c9ab44937d141d3a344: digest: sha256:715aa728c050b7ebfe21c8bee22b6fa10e62b0511e2b5556cdf95bb3adfa5d22 size: 1624
+0565af32799bfde2f772ed5aac63c0492139e87442be27808e20ded0fbe17ffb: digest: sha256:ae8e20578d8489c102b9875c26cd5087ebbd886adbaf749af3341995f02950da size: 2006
+LlmServingStack: success: Published WorkerTask/Worker/AssetImage (558378327459-us-east-1-a39103c4)
+LlmServingStack: success: Published GatewayTask/Gateway/AssetImage (558378327459-us-east-1-37362c23)
+0db0f537bfe9: Pushed
+8be27a943a02: Pushed
+f89b4ae893f7fd5adcecc2647b541c8b77e96298976338c5db635c643f28d435: digest: sha256:db0c859a9dafd0713af941a5ff0338b7a7773c23ae512536320d6b27f1dccb82 size: 2763
+LlmServingStack: success: Published BuilderFunction/AssetImage (558378327459-us-east-1-7406c84f)
+LlmServingStack
+LlmServingStack: creating CloudFormation changeset...
+LlmServingStack: deploying... [2/2]
+
+✅  LlmServingStack
+
+✨  Deployment time: 224s
+
+Outputs:
+LlmServingStack.CacheEndpoint = redis://llc1rd4t8uj1bj9b.g2rrfd.ng.0001.use1.cache.amazonaws.com:6379
+LlmServingStack.ClusterName = LlmServingStack-ClusterEB0386A7-NWmfhtyvll2T
+LlmServingStack.DashboardUrl = https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards:name=info7375-llm-serving
+LlmServingStack.EdgeUrl = https://d258rsmew76f8d.cloudfront.net
+LlmServingStack.GatewayServiceName = LlmServingStack-GatewayService20F4B805-Jbneo5WWo3J3
+LlmServingStack.InferenceServiceName = LlmServingStack-InferenceService1C7A7625-uoT9tLU9vLSL
+LlmServingStack.PublicAlbDns = LlmSer-Publi-sjgQD7CQL3yC-2081515596.us-east-1.elb.amazonaws.com
+LlmServingStack.PublicAlbUrl = http://LlmSer-Publi-sjgQD7CQL3yC-2081515596.us-east-1.elb.amazonaws.com
+LlmServingStack.SpaBucketName = llmservingstack-spabucket48e1059f-hoqknw1dulmv
+LlmServingStack.UsageDlqUrl = https://sqs.us-east-1.amazonaws.com/558378327459/LlmServingStack-UsageDlqA9DE079B-X64Aq5Acv9ae
+LlmServingStack.UsageQueueUrl = https://sqs.us-east-1.amazonaws.com/558378327459/LlmServingStack-UsageQueueBC42F962-BkuyGe9uoSAo
+LlmServingStack.WorkerServiceName = LlmServingStack-AnalyticsWorkerService40EDE081-BnzGqvfKD7vE
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStack/01d0d790-f7f8-11f1-b2af-0affcafaad9f
+
+✨  Total time: 288.8s
+

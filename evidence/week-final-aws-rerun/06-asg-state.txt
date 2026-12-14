@@ -1,0 +1,18 @@
+# Has the GPU instance launched at all
+# 2026-12-14T18:50:04Z
+
+$ aws autoscaling describe-auto-scaling-groups --query 'AutoScalingGroups[].{name:AutoScalingGroupName,desired:DesiredCapacity,min:MinSize,max:MaxSize,azs:AvailabilityZones,instances:Instances[].{id:InstanceId,lifecycle:LifecycleState,health:HealthStatus}}' --output json
+
+[
+    {
+        "name": "LlmServingStack-InferenceAsgASG39784ED7-eYmHo7bhHwxR",
+        "desired": 1,
+        "min": 0,
+        "max": 1,
+        "azs": [
+            "us-east-1a",
+            "us-east-1b"
+        ],
+        "instances": []
+    }
+]

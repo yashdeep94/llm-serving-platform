@@ -1,0 +1,16 @@
+# Probe every GPU family and zone for real capacity
+# 2026-12-14T19:50:32Z
+
+$ /private/tmp/claude-501/s/157800615689/scratchpad/probe-gpu-capacity.sh
+
+no capacity  g6.xlarge  us-east-1a
+no capacity  g6.xlarge  us-east-1b
+no capacity  g6.xlarge  us-east-1c
+no capacity  g6.xlarge  us-east-1d
+no capacity  g6.xlarge  us-east-1f
+no capacity  g5.xlarge  us-east-1a
+no capacity  g5.xlarge  us-east-1b
+RESERVED  g5.xlarge  us-east-1c  cr-0e7d0be71631794f9
+
+Cancel it when you tear down:
+  aws ec2 cancel-capacity-reservation --capacity-reservation-id cr-0e7d0be71631794f9

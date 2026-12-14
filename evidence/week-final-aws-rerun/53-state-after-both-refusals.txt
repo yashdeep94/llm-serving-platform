@@ -1,0 +1,34 @@
+# Flags restored, queue dropped, ALB idle timeout at 15 s
+# 2026-12-14T22:47:21Z
+
+$ bash -c echo "--- /v1/capabilities ---"; curl -s http://$ALB_DNS/v1/capabilities | python3 -m json.tool; echo "--- ALB idle timeout ---"; ALB=$(aws elbv2 describe-load-balancers --query "LoadBalancers[?DNSName==@].LoadBalancerArn" --output text 2>/dev/null); ALB=$(aws elbv2 describe-load-balancers --output json | python3 -c "import json,sys,os; d=json.load(sys.stdin); print([l[chr(39)+chr(39)] if False else l[\"LoadBalancerArn\"] for l in d[\"LoadBalancers\"] if l[\"DNSName\"]==os.environ[\"ALB_DNS\"]][0])"); echo "$ALB"; aws elbv2 describe-load-balancer-attributes --load-balancer-arn "$ALB" --query "Attributes[?Key==\`idle_timeout.timeout_seconds\`]" --output json; echo "--- ASG overrides ---"; aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names LlmServingStack-InferenceAsgASG39784ED7-YqiSaULMw7BV --query "AutoScalingGroups[0].MixedInstancesPolicy.LaunchTemplate.Overrides[].InstanceType" --output json
+
+--- /v1/capabilities ---
+{
+    "ops": false,
+    "auth": true,
+    "web_search": true,
+    "chat_sync": true,
+    "model": "Qwen3-14B",
+    "limits": {
+        "anon_burst_tokens": 10000,
+        "anon_refill_tps": 300,
+        "user_burst_tokens": 20000,
+        "user_refill_tps": 1000,
+        "enabled": true
+    }
+}
+--- ALB idle timeout ---
+arn:aws:elasticloadbalancing:us-east-1:558378327459:loadbalancer/app/LlmSer-Publi-sjgQD7CQL3yC/5a5396f10889832c
+[
+    {
+        "Key": "idle_timeout.timeout_seconds",
+        "Value": "120"
+    }
+]
+--- ASG overrides ---
+[
+    "g6.xlarge",
+    "g5.xlarge",
+    "g6e.xlarge"
+]

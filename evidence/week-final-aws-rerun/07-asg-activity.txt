@@ -1,0 +1,68 @@
+# What the ASG tried, and why it failed
+# 2026-12-14T18:50:09Z
+
+$ zsh -c 'ASG=$(aws autoscaling describe-auto-scaling-groups --query "AutoScalingGroups[0].AutoScalingGroupName" --output text); echo "asg=$ASG"; aws autoscaling describe-scaling-activities --auto-scaling-group-name "$ASG" --max-items 10 --query "Activities[].{start:StartTime,status:StatusCode,cause:Cause,detail:StatusMessage}" --output json'
+
+asg=LlmServingStack-InferenceAsgASG39784ED7-eYmHo7bhHwxR
+[
+    {
+        "start": "2026-12-14T18:42:46.711000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:42:43Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1a). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:38:48.309000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:38:44Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1b). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1a, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:34:49.170000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:34:45Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1b). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1a, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:30:50.313000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:30:46Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1a). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:26:51.245000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:26:47Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1a). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:24:46.789000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:24:43Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1b). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1a, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:22:42.734000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:22:39Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1a). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:20:38.132000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:20:34Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1b). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1a, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:18:34.183000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:18:30Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1a). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:17:26.851000+00:00",
+        "status": "Failed",
+        "cause": "At 2026-12-14T18:17:23Z an instance was started in response to a difference between desired and actual capacity, increasing the capacity from 0 to 1.",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g6.xlarge capacity in the Availability Zone you requested (us-east-1a). Our system will be working on provisioning additional capacity. You can currently get g6.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    }
+]

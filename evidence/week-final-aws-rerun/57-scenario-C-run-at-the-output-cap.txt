@@ -1,0 +1,28 @@
+# Scenario C at max_tokens=2048: non-streaming against a 12 s gateway timeout inside a 15 s ALB timeout
+# 2026-12-14T22:54:50Z
+
+$ python3 -I /private/tmp/claude-501/s/157800615689/scratchpad/scenario_c_long.py
+
+gateway INFERENCE_READ_TIMEOUT_S = 12 s, public ALB idle timeout = 15 s
+2048 tokens at the measured 54 tok/s single-slot is about 38 s of decode.
+
+non-stream #1: status=504 after 15.1s
+    server said: <html>
+<head><title>504 Gateway Time-out</title></head>
+<body>
+<center><h1>504 Gateway Time-out</h1></center>
+</body>
+</html>
+
+    header Server: awselb/2.0
+non-stream #2: status=504 after 15.2s
+    server said: <html>
+<head><title>504 Gateway Time-out</title></head>
+<body>
+<center><h1>504 Gateway Time-out</h1></center>
+</body>
+</html>
+
+    header Server: awselb/2.0
+stream     #1: status=200 first_byte=0.2s total=40.5s final_event=done
+stream     #2: status=200 first_byte=0.1s total=39.1s final_event=done

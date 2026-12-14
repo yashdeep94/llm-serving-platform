@@ -1,0 +1,37 @@
+# Scenario C exactly as specified: synth refuses it (guard 1 of 2)
+# 2026-12-14T22:47:51Z
+
+$ cdk synth LlmServingStack --output /private/tmp/claude-501/s/157800615689/scratchpad/cdkout-c1 -c ops_admins=darekar.y@northeastern.edu -c inference_instance_type=g5.xlarge -c alb_idle_timeout_s=15
+
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+Traceback (most recent call last):
+  File [35m"/Users/yashdeep94/Documents/Northeastern University/Courses/INFO7375/FinalProject/app/cdk/app.py"[0m, line [35m29[0m, in [35m<module>[0m
+    serving = LlmServingStack(app, "LlmServingStack", env=env)
+  File [35m"/Library/Frameworks/Python.framework/Versions/3.14/lib/python3.14/site-packages/jsii/_runtime.py"[0m, line [35m135[0m, in [35m__call__[0m
+    inst = super(JSIIMeta, cast(JSIIMeta, cls)).__call__(*args, **kwargs)
+  File [35m"/Users/yashdeep94/Documents/Northeastern University/Courses/INFO7375/FinalProject/app/cdk/stack.py"[0m, line [35m721[0m, in [35m__init__[0m
+    raise ValueError(
+    ...<17 lines>...
+            ctx_int("alb_idle_timeout_s")))
+[1;35mValueError[0m: [35mAdmission would let a request wait longer than the ALB will hold the connection.
+  generations/turn  = 1.0 (single pass)
+  max_inflight      = 38 (max_num_seqs 8 + queue_depth_max 30)
+  effective drain   = 0.83 req/s (measured 0.83 / 1.0)
+  worst queued wait = 46s
+  + generation      = 55s total
+  alb_idle_timeout  = 15s
+The deepest admitted requests become 504s instead of being shed as 429s. Lower queue_depth_max, raise alb_idle_timeout_s, or leave native tool calling off.[0m
+python3 app.py: Subprocess exited with error 1

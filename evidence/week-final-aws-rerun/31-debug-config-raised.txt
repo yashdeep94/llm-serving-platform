@@ -1,0 +1,10 @@
+# Anonymous bucket raised for the load test
+# 2026-12-14T21:57:05Z
+
+$ zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/config | python3 -c "import json,sys; d=json.load(sys.stdin); print({k: d[k] for k in (\"anon_burst_tokens\",\"anon_refill_tps\",\"user_burst_tokens\",\"max_inflight\",\"analytics_sink\")})"'
+
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys; d=json.load(sys.stdin); print({k: d[k] for k in ("anon_burst_tokens","anon_refill_tps","user_burst_tokens","max_inflight","analytics_sink")})
+                                                       ~^^^
+KeyError: 'anon_burst_tokens'

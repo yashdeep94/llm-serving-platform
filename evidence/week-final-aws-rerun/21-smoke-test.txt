@@ -1,0 +1,14 @@
+# A real generation through the public ALB, no credentials
+# 2026-12-14T20:43:34Z
+
+$ zsh -c 'curl -s $BASE_URL/v1/chat -H "content-type: application/json" -d "{\"messages\":[{\"role\":\"user\",\"content\":\"say hello\"}],\"stream\":false,\"max_tokens\":64}" | python3 -m json.tool'
+
+{
+    "text": "Hello! How can I assist you today?",
+    "blocked": false,
+    "output_tokens": 10,
+    "thinking_tokens": 0,
+    "ttft_ms": 45.8,
+    "total_ms": 215.3,
+    "tokens_per_second": 59.01
+}

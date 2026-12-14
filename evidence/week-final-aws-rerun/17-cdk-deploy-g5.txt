@@ -1,0 +1,935 @@
+# Redeploy on g5.xlarge across four AZs, into the reserved capacity
+# 2026-12-14T19:52:40Z
+
+$ cdk deploy --all --require-approval never -c health_grace_s=1800 -c ops_admins=darekar.y@northeastern.edu -c inference_instance_type=g5.xlarge -c inference_instance_fallbacks=g6e.xlarge,g6.xlarge
+
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+[WARNING] aws-cdk-lib.aws_lambda.FunctionOptions#logRetention is deprecated, and will be removed in the next major release.
+  use `logGroup` instead
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmpwrkcq4ho/lib/program.js:1:63996
+WARNING desiredCapacity has been configured. Be aware this will reset the size of your AutoScalingGroup on every deployment. See https://github.com/aws/aws-cdk/issues/5215 (Construct Annotations)
+   LlmServingStack/InferenceAsg
+   Acknowledge with 'Annotation::@aws-cdk/aws-autoscaling:desiredCapacitySet'
+
+/private/var/folders/qc/8j0335j93779w33j1kgrcrc40000gn/T/tmpwrkcq4ho/lib/program.js:1:63996
+WARNING Enable the 'circuitBreaker' property to trigger a quicker deployment failure if tasks are failing to start up (without this setting deployments may take up to 3 hours to fail). (Construct Annotations)
+   LlmServingStack/InferenceService
+   Acknowledge with 'Annotation::@aws-cdk/aws-ecs:shouldUseCircuitBreaker'
+
+✨  Synthesis time: 1.4s
+
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-image-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-file-publishing-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStorageStack
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStack: start: Building LlmServingStack Template
+LlmServingStack: success: Built LlmServingStack Template
+LlmServingStack: start: Building BuilderFunction/AssetImage
+LlmServingStorageStack: deploying... [1/2]
+
+✅  LlmServingStorageStack (no changes)
+
+✨  Deployment time: 0s
+
+Outputs:
+LlmServingStorageStack.ArtifactBucketName = info7375-artifacts-558378327459-us-east-1
+LlmServingStorageStack.ArtifactTableName = info7375-state-558378327459-us-east-1
+LlmServingStorageStack.DeployHint = cdk deploy --all  (serving stack derives all three names)
+LlmServingStorageStack.ModelBucketName = info7375-models-558378327459-us-east-1
+LlmServingStorageStack.UsageBucketName = info7375-usage-558378327459-us-east-1
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStorageStack/a66441d0-f69e-11f1-b596-12ffd3ee69df
+LlmServingStack: start: Publishing LlmServingStack Template (558378327459-us-east-1-ed8e4d8e)
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile.lambda
+#1 transferring dockerfile: 1.99kB 0.0s done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for public.ecr.aws/lambda/python:3.12
+LlmServingStack: success: Published LlmServingStack Template (558378327459-us-east-1-ed8e4d8e)
+#2 DONE 1.3s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 1.12kB done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 transferring context: 85.84kB done
+#4 DONE 0.0s
+
+#5 [1/8] FROM public.ecr.aws/lambda/python:3.12@sha256:a468149abca429a1ad0198df7a3c233802969da0962e061eb67d1f07dcdf4978
+#5 resolve public.ecr.aws/lambda/python:3.12@sha256:a468149abca429a1ad0198df7a3c233802969da0962e061eb67d1f07dcdf4978 done
+#5 sha256:c39623b208723148bc54b120005d8d0d96ade9d2e7f73e86a0cd2253d0083818 14.11kB / 14.11kB 0.1s done
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 0B / 148.82MB 0.2s
+#5 sha256:dda6ac2d00166f235dcc4e51575c372040fb9c46665747c035195d77a7cdfafe 0B / 4.05MB 0.2s
+#5 sha256:59f6a23a920ba60b9ca77c8e410900e66841325c891ae54ed70fc118b95b8e74 0B / 88.13kB 0.2s
+#5 sha256:980ce4eb2ea5de3b5933a576ac66fd879ff129a56d23c555ff3512e6dc8b702e 416B / 416B 0.1s done
+#5 sha256:59f6a23a920ba60b9ca77c8e410900e66841325c891ae54ed70fc118b95b8e74 88.13kB / 88.13kB 0.2s done
+#5 extracting sha256:59f6a23a920ba60b9ca77c8e410900e66841325c891ae54ed70fc118b95b8e74 done
+#5 extracting sha256:980ce4eb2ea5de3b5933a576ac66fd879ff129a56d23c555ff3512e6dc8b702e done
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 9.44MB / 148.82MB 0.8s
+#5 sha256:dda6ac2d00166f235dcc4e51575c372040fb9c46665747c035195d77a7cdfafe 1.05MB / 4.05MB 0.6s
+#5 sha256:dda6ac2d00166f235dcc4e51575c372040fb9c46665747c035195d77a7cdfafe 2.10MB / 4.05MB 0.9s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 18.87MB / 148.82MB 1.4s
+#5 sha256:dda6ac2d00166f235dcc4e51575c372040fb9c46665747c035195d77a7cdfafe 3.15MB / 4.05MB 1.2s
+#5 sha256:dda6ac2d00166f235dcc4e51575c372040fb9c46665747c035195d77a7cdfafe 4.05MB / 4.05MB 1.4s done
+#5 extracting sha256:dda6ac2d00166f235dcc4e51575c372040fb9c46665747c035195d77a7cdfafe 0.0s done
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 27.26MB / 148.82MB 1.8s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 35.65MB / 148.82MB 2.4s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 45.09MB / 148.82MB 3.0s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 55.57MB / 148.82MB 3.6s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 65.01MB / 148.82MB 4.1s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 74.45MB / 148.82MB 4.5s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 83.89MB / 148.82MB 5.0s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 93.32MB / 148.82MB 5.4s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 103.81MB / 148.82MB 5.9s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 114.29MB / 148.82MB 6.3s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 123.73MB / 148.82MB 6.8s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 133.17MB / 148.82MB 7.2s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 143.65MB / 148.82MB 7.7s
+#5 sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 148.82MB / 148.82MB 7.9s done
+#5 extracting sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118
+#5 extracting sha256:1a25852b1cdc5d48143740dcccf18a558ff39bf72405531128a43d91aabb4118 1.3s done
+#5 DONE 9.3s
+
+#5 [1/8] FROM public.ecr.aws/lambda/python:3.12@sha256:a468149abca429a1ad0198df7a3c233802969da0962e061eb67d1f07dcdf4978
+#5 extracting sha256:c39623b208723148bc54b120005d8d0d96ade9d2e7f73e86a0cd2253d0083818 done
+#5 DONE 9.3s
+
+#6 [2/8] COPY services/gateway/requirements.txt /tmp/requirements.txt
+#6 DONE 0.3s
+
+#7 [3/8] RUN pip install --no-cache-dir -r /tmp/requirements.txt
+#7 0.574 Collecting fastapi>=0.110 (from -r /tmp/requirements.txt (line 1))
+#7 0.680   Downloading fastapi-0.168.1-py3-none-any.whl.metadata (27 kB)
+#7 0.753 Collecting uvicorn>=0.29 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 0.785   Downloading uvicorn-0.57.0-py3-none-any.whl.metadata (6.8 kB)
+#7 0.836 Collecting httpx>=0.27 (from -r /tmp/requirements.txt (line 3))
+#7 0.867   Downloading httpx-0.29.0-py3-none-any.whl.metadata (7.1 kB)
+#7 1.007 Collecting pydantic>=2.6 (from -r /tmp/requirements.txt (line 4))
+#7 1.037   Downloading pydantic-2.14.4-py3-none-any.whl.metadata (143 kB)
+#7 1.133 Collecting redis>=5.0 (from -r /tmp/requirements.txt (line 5))
+#7 1.168   Downloading redis-8.2.1-py3-none-any.whl.metadata (18 kB)
+#7 1.212 Collecting pyjwt>=2.8 (from pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#7 1.244   Downloading pyjwt-2.15.1-py3-none-any.whl.metadata (3.5 kB)
+#7 1.297 Collecting pypdf>=6.21.4 (from -r /tmp/requirements.txt (line 7))
+#7 1.327   Downloading pypdf-7.4.0-py3-none-any.whl.metadata (7.6 kB)
+#7 1.371 Collecting python-multipart>=0.0.9 (from -r /tmp/requirements.txt (line 8))
+#7 1.402   Downloading python_multipart-0.0.34-py3-none-any.whl.metadata (6.3 kB)
+#7 1.442 Collecting python-docx>=1.1 (from -r /tmp/requirements.txt (line 9))
+#7 1.474   Downloading python_docx-1.2.0-py3-none-any.whl.metadata (2.0 kB)
+#7 1.523 Collecting openpyxl>=3.1 (from -r /tmp/requirements.txt (line 10))
+#7 1.556   Downloading openpyxl-3.1.5-py2.py3-none-any.whl.metadata (2.5 kB)
+#7 1.678 Collecting reportlab>=4.0 (from -r /tmp/requirements.txt (line 11))
+#7 1.707   Downloading reportlab-5.1.3-py3-none-any.whl.metadata (1.7 kB)
+#7 1.745 Collecting python-pptx>=1.0 (from -r /tmp/requirements.txt (line 12))
+#7 1.776   Downloading python_pptx-1.0.2-py3-none-any.whl.metadata (2.5 kB)
+#7 1.778 Requirement already satisfied: boto3>=1.34 in /var/lang/lib/python3.12/site-packages (from -r /tmp/requirements.txt (line 13)) (1.43.127)
+#7 1.833 Collecting starlette>=1.6.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 1.864   Downloading starlette-1.10.0-py3-none-any.whl.metadata (6.6 kB)
+#7 1.910 Collecting anyio>=4.1.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 1.941   Downloading anyio-4.16.0-py3-none-any.whl.metadata (4.7 kB)
+#7 1.996 Collecting typing-extensions>=4.13.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 2.029   Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+#7 2.065 Collecting typing-inspection>=0.4.2 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 2.095   Downloading typing_inspection-0.4.5-py3-none-any.whl.metadata (2.6 kB)
+#7 2.133 Collecting annotated-doc>=0.0.2 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 2.165   Downloading annotated_doc-0.0.7-py3-none-any.whl.metadata (6.4 kB)
+#7 2.224 Collecting opentelemetry-api>=1.44.0 (from fastapi>=0.110->-r /tmp/requirements.txt (line 1))
+#7 2.256   Downloading opentelemetry_api-1.46.1-py3-none-any.whl.metadata (1.5 kB)
+#7 2.309 Collecting click>=7.0 (from uvicorn>=0.29->uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 2.341   Downloading click-8.5.1-py3-none-any.whl.metadata (2.6 kB)
+#7 2.382 Collecting h11>=0.8 (from uvicorn>=0.29->uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 2.414   Downloading h11-0.16.0-py3-none-any.whl.metadata (8.3 kB)
+#7 2.472 Collecting certifi (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#7 2.504   Downloading certifi-2026.11.20-py3-none-any.whl.metadata (2.5 kB)
+#7 2.558 Collecting httpcore==1.* (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#7 2.590   Downloading httpcore-1.0.9-py3-none-any.whl.metadata (21 kB)
+#7 2.637 Collecting idna (from httpx>=0.27->-r /tmp/requirements.txt (line 3))
+#7 2.671   Downloading idna-3.22-py3-none-any.whl.metadata (7.2 kB)
+#7 2.717 Collecting annotated-types>=0.6.0 (from pydantic>=2.6->-r /tmp/requirements.txt (line 4))
+#7 2.750   Downloading annotated_types-0.8.0-py3-none-any.whl.metadata (15 kB)
+#7 3.278 Collecting pydantic-core==2.50.5 (from pydantic>=2.6->-r /tmp/requirements.txt (line 4))
+#7 3.308   Downloading pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (6.6 kB)
+#7 3.507 Collecting lxml>=3.1.0 (from python-docx>=1.1->-r /tmp/requirements.txt (line 9))
+#7 3.537   Downloading lxml-6.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl.metadata (4.6 kB)
+#7 3.573 Collecting et-xmlfile (from openpyxl>=3.1->-r /tmp/requirements.txt (line 10))
+#7 3.603   Downloading et_xmlfile-2.0.0-py3-none-any.whl.metadata (2.7 kB)
+#7 3.758 Collecting pillow>=13.0.0 (from reportlab>=4.0->-r /tmp/requirements.txt (line 11))
+#7 3.788   Downloading pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (9.1 kB)
+#7 3.909 Collecting charset-normalizer (from reportlab>=4.0->-r /tmp/requirements.txt (line 11))
+#7 3.940   Downloading charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (43 kB)
+#7 4.002 Collecting XlsxWriter>=0.5.7 (from python-pptx>=1.0->-r /tmp/requirements.txt (line 12))
+#7 4.032   Downloading xlsxwriter-3.3.6-py3-none-any.whl.metadata (3.2 kB)
+#7 4.035 Requirement already satisfied: botocore<1.44.0,>=1.43.127 in /var/lang/lib/python3.12/site-packages (from boto3>=1.34->-r /tmp/requirements.txt (line 13)) (1.43.127)
+#7 4.036 Requirement already satisfied: jmespath<2.0.0,>=0.7.1 in /var/lang/lib/python3.12/site-packages (from boto3>=1.34->-r /tmp/requirements.txt (line 13)) (1.1.0)
+#7 4.036 Requirement already satisfied: s3transfer<0.20.0,>=0.19.0 in /var/lang/lib/python3.12/site-packages (from boto3>=1.34->-r /tmp/requirements.txt (line 13)) (0.19.3)
+#7 4.193 Collecting cryptography>=3.4.0 (from pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#7 4.227   Downloading cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl.metadata (4.5 kB)
+#7 4.281 Collecting httptools>=0.8.0 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 4.312   Downloading httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (3.5 kB)
+#7 4.353 Collecting python-dotenv>=0.13 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 4.384   Downloading python_dotenv-1.2.4-py3-none-any.whl.metadata (29 kB)
+#7 4.448 Collecting pyyaml>=5.1 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 4.480   Downloading pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.3 kB)
+#7 4.542 Collecting uvloop>=0.15.1 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 4.572   Downloading uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (4.9 kB)
+#7 4.671 Collecting watchfiles>=0.20 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 4.701   Downloading watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (4.9 kB)
+#7 4.823 Collecting websockets>=13.0 (from uvicorn[standard]>=0.29->-r /tmp/requirements.txt (line 2))
+#7 4.853   Downloading websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (6.3 kB)
+#7 4.861 Requirement already satisfied: python-dateutil<3.0.0,>=2.1 in /var/lang/lib/python3.12/site-packages (from botocore<1.44.0,>=1.43.127->boto3>=1.34->-r /tmp/requirements.txt (line 13)) (2.9.0.post0)
+#7 4.862 Requirement already satisfied: urllib3!=2.2.0,<3,>=1.25.4 in /var/lang/lib/python3.12/site-packages (from botocore<1.44.0,>=1.43.127->boto3>=1.34->-r /tmp/requirements.txt (line 13)) (2.8.0)
+#7 4.963 Collecting cffi>=2.0.0 (from cryptography>=3.4.0->pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#7 4.993   Downloading cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (2.5 kB)
+#7 5.055 Collecting pycparser (from cffi>=2.0.0->cryptography>=3.4.0->pyjwt[crypto]>=2.8->-r /tmp/requirements.txt (line 6))
+#7 5.085   Downloading pycparser-3.12-py3-none-any.whl.metadata (9.7 kB)
+#7 5.089 Requirement already satisfied: six>=1.5 in /var/lang/lib/python3.12/site-packages (from python-dateutil<3.0.0,>=2.1->botocore<1.44.0,>=1.43.127->boto3>=1.34->-r /tmp/requirements.txt (line 13)) (1.17.0)
+#7 5.123 Downloading fastapi-0.168.1-py3-none-any.whl (164 kB)
+#7 5.167 Downloading uvicorn-0.57.0-py3-none-any.whl (89 kB)
+#7 5.204 Downloading httpx-0.29.0-py3-none-any.whl (73 kB)
+#7 5.241 Downloading httpcore-1.0.9-py3-none-any.whl (78 kB)
+#7 5.281 Downloading pydantic-2.14.4-py3-none-any.whl (494 kB)
+#7 5.368 Downloading pydantic_core-2.50.5-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+#7 5.521    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 15.4 MB/s eta 0:00:00
+#7 5.555 Downloading redis-8.2.1-py3-none-any.whl (752 kB)
+#7 5.609    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 752.1/752.1 kB 15.8 MB/s eta 0:00:00
+#7 5.644 Downloading pyjwt-2.15.1-py3-none-any.whl (33 kB)
+#7 5.679 Downloading pypdf-7.4.0-py3-none-any.whl (439 kB)
+#7 5.747 Downloading python_multipart-0.0.34-py3-none-any.whl (32 kB)
+#7 5.783 Downloading python_docx-1.2.0-py3-none-any.whl (252 kB)
+#7 5.831 Downloading openpyxl-3.1.5-py2.py3-none-any.whl (250 kB)
+#7 5.882 Downloading reportlab-5.1.3-py3-none-any.whl (2.0 MB)
+#7 6.016    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.0/2.0 MB 15.4 MB/s eta 0:00:00
+#7 6.050 Downloading python_pptx-1.0.2-py3-none-any.whl (472 kB)
+#7 6.117 Downloading annotated_doc-0.0.7-py3-none-any.whl (5.3 kB)
+#7 6.150 Downloading annotated_types-0.8.0-py3-none-any.whl (13 kB)
+#7 6.185 Downloading anyio-4.16.0-py3-none-any.whl (134 kB)
+#7 6.228 Downloading click-8.5.1-py3-none-any.whl (126 kB)
+#7 6.276 Downloading cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl (4.9 MB)
+#7 6.598    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.9/4.9 MB 15.4 MB/s eta 0:00:00
+#7 6.632 Downloading h11-0.16.0-py3-none-any.whl (37 kB)
+#7 6.667 Downloading httptools-0.9.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (552 kB)
+#7 6.708    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 552.8/552.8 kB 17.8 MB/s eta 0:00:00
+#7 6.742 Downloading idna-3.22-py3-none-any.whl (70 kB)
+#7 6.779 Downloading lxml-6.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl (5.3 MB)
+#7 7.122    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 5.3/5.3 MB 15.6 MB/s eta 0:00:00
+#7 7.156 Downloading opentelemetry_api-1.46.1-py3-none-any.whl (65 kB)
+#7 7.197 Downloading pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (7.1 MB)
+#7 7.667    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 7.1/7.1 MB 15.2 MB/s eta 0:00:00
+#7 7.701 Downloading python_dotenv-1.2.4-py3-none-any.whl (23 kB)
+#7 7.736 Downloading pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (849 kB)
+#7 7.794    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 849.2/849.2 kB 15.7 MB/s eta 0:00:00
+#7 7.828 Downloading starlette-1.10.0-py3-none-any.whl (80 kB)
+#7 7.868 Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+#7 7.903 Downloading typing_inspection-0.4.5-py3-none-any.whl (14 kB)
+#7 7.936 Downloading uvloop-0.24.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (4.5 MB)
+#7 8.250    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.5/4.5 MB 14.5 MB/s eta 0:00:00
+#7 8.282 Downloading watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (458 kB)
+#7 8.347 Downloading websockets-17.4-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (226 kB)
+#7 8.418 Downloading xlsxwriter-3.3.6-py3-none-any.whl (194 kB)
+#7 8.466 Downloading certifi-2026.11.20-py3-none-any.whl (127 kB)
+#7 8.505 Downloading charset_normalizer-3.5.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (257 kB)
+#7 8.558 Downloading et_xmlfile-2.0.0-py3-none-any.whl (18 kB)
+#7 8.593 Downloading cffi-2.1.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (221 kB)
+#7 8.641 Downloading pycparser-3.12-py3-none-any.whl (62 kB)
+#7 8.777 Installing collected packages: XlsxWriter, websockets, uvloop, typing-extensions, redis, pyyaml, python-multipart, python-dotenv, pypdf, pyjwt, pycparser, pillow, lxml, idna, httptools, h11, et-xmlfile, click, charset-normalizer, certifi, annotated-types, annotated-doc, uvicorn, typing-inspection, reportlab, python-pptx, python-docx, pydantic-core, opentelemetry-api, openpyxl, httpcore, cffi, anyio, watchfiles, starlette, pydantic, httpx, cryptography, fastapi
+#7 10.93 Successfully installed XlsxWriter-3.3.6 annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 certifi-2026.11.20 cffi-2.1.1 charset-normalizer-3.5.3 click-8.5.1 cryptography-51.0.1 et-xmlfile-2.0.0 fastapi-0.168.1 h11-0.16.0 httpcore-1.0.9 httptools-0.9.0 httpx-0.29.0 idna-3.22 lxml-6.2.1 openpyxl-3.1.5 opentelemetry-api-1.46.1 pillow-13.0.0 pycparser-3.12 pydantic-2.14.4 pydantic-core-2.50.5 pyjwt-2.15.1 pypdf-7.4.0 python-docx-1.2.0 python-dotenv-1.2.4 python-multipart-0.0.34 python-pptx-1.0.2 pyyaml-6.0.4 redis-8.2.1 reportlab-5.1.3 starlette-1.10.0 typing-extensions-4.16.0 typing-inspection-0.4.5 uvicorn-0.57.0 uvloop-0.24.0 watchfiles-1.3.0 websockets-17.4
+#7 10.93 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#7 11.02 
+#7 11.02 [notice] A new release of pip is available: 25.0.1 -> 26.3.1
+#7 11.02 [notice] To update, run: pip install --upgrade pip
+#7 DONE 11.2s
+
+#8 [4/8] COPY services/gateway/artifacts.py /var/task/artifacts.py
+#8 DONE 0.0s
+
+#9 [5/8] COPY services/gateway/tracing.py   /var/task/tracing.py
+#9 DONE 0.0s
+
+#10 [6/8] COPY services/gateway/readers.py /var/task/readers.py
+#10 DONE 0.0s
+
+#11 [7/8] COPY services/builder/core.py      /var/task/core.py
+#11 DONE 0.0s
+
+#12 [8/8] COPY services/builder/lambda_handler.py /var/task/lambda_handler.py
+#12 DONE 0.0s
+
+#13 exporting to image
+#13 exporting layers
+#13 exporting layers 2.0s done
+#13 exporting manifest sha256:ea3612882ba5d7d3934e6911bad2192a87c32255397396bb21edf964ba44cbbe done
+#13 exporting config sha256:d5b3067c6830125eab8063f3aa84a347b501d7734bb68dc00c8e4ead79a27cab done
+#13 naming to docker.io/library/cdkasset-f265a9aee4a8629b7ae1c04b01c884661b3d6e7965a3ac55eea0836c6b25884f:latest done
+#13 DONE 2.0s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/mldkezk2wcniamfacwmhv7jtg
+LlmServingStack: success: Built BuilderFunction/AssetImage
+LlmServingStack: start: Publishing BuilderFunction/AssetImage (558378327459-us-east-1-84f5b1be)
+LlmServingStack: start: Building GatewayTask/Gateway/AssetImage
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+dda6ac2d0016: Waiting
+5812d068116d: Waiting
+59f6a23a920b: Waiting
+980ce4eb2ea5: Waiting
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 2.38kB done
+#1 WARN: FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 26)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/node:22-alpine
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 1.12kB done
+#4 DONE 0.0s
+
+#5 [ui 1/6] FROM docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+#5 resolve docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 done
+#5 DONE 0.0s
+
+#6 [stage-1 1/6] FROM docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+#6 resolve docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30 done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 861.56kB 0.0s done
+#7 DONE 0.0s
+
+#8 [ui 4/6] RUN npm ci
+#8 CACHED
+
+#9 [stage-1 2/6] WORKDIR /app
+#9 CACHED
+
+#10 [ui 3/6] COPY ui/package.json ui/package-lock.json ./
+#10 CACHED
+
+#11 [stage-1 3/6] COPY services/gateway/requirements.txt .
+#11 CACHED
+
+#12 [stage-1 4/6] RUN pip install --no-cache-dir -r requirements.txt
+#12 CACHED
+
+#13 [stage-1 5/6] COPY services/gateway/ ./
+#13 CACHED
+
+#14 [ui 2/6] WORKDIR /ui
+#14 CACHED
+
+#15 [ui 5/6] COPY ui/ ./
+#15 CACHED
+
+#16 [ui 6/6] RUN npm run build
+#16 CACHED
+
+#17 [stage-1 6/6] COPY --from=ui /ui/dist /app/ui
+#17 CACHED
+
+#18 exporting to image
+#18 exporting layers done
+#18 exporting manifest sha256:ae8e20578d8489c102b9875c26cd5087ebbd886adbaf749af3341995f02950da 0.0s done
+#18 exporting config sha256:0a78c89989a256f1a44cbf40535b673d33fa0dc26d7117f6a967e0b4d60e746e done
+#18 naming to docker.io/library/cdkasset-4785c96e41b5b50efa736421101ade67b8c805d4533aae18d81d6d47ffa35ceb:latest done
+#18 DONE 0.0s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - FromPlatformFlagConstDisallowed: FROM --platform flag should not use constant value "linux/amd64" (line 26)
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/ii0sdqc9f9cr1cvcfjd14k4v9
+dda6ac2d0016: Waiting
+5812d068116d: Layer already exists
+59f6a23a920b: Waiting
+980ce4eb2ea5: Waiting
+1a25852b1cdc: Waiting
+LlmServingStack: success: Built GatewayTask/Gateway/AssetImage
+LlmServingStack: start: Publishing GatewayTask/Gateway/AssetImage (558378327459-us-east-1-ab4c30cb)
+LlmServingStack: start: Building WorkerTask/Worker/AssetImage
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 512B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/python:3.12-slim
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 1.12kB done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 transferring context: 12.43kB done
+#4 DONE 0.0s
+
+#5 [1/4] FROM docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30
+#5 resolve docker.io/library/python:3.12-slim@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30 0.0s done
+#5 DONE 0.0s
+
+#6 [2/4] WORKDIR /app
+#6 CACHED
+
+#7 [3/4] RUN pip install --no-cache-dir "boto3>=1.34"
+#7 CACHED
+
+#8 [4/4] COPY services/worker/main.py /app/main.py
+#8 CACHED
+
+#9 exporting to image
+#9 exporting layers done
+#9 exporting manifest sha256:715aa728c050b7ebfe21c8bee22b6fa10e62b0511e2b5556cdf95bb3adfa5d22 done
+#9 exporting config sha256:f06204d0124581f438771a3277e1e23826111cf4eee0c7118ae005abfcc74a77 done
+#9 naming to docker.io/library/cdkasset-fe285b85fbb3bab4b0e61167428a0fa2fdab4ab5ae4446e4b181122bd0467cf2:latest done
+#9 DONE 0.0s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/zfi0k0i3rjb9a4e3ieou3shc5
+LlmServingStack: success: Built WorkerTask/Worker/AssetImage
+LlmServingStack: start: Publishing WorkerTask/Worker/AssetImage (558378327459-us-east-1-23ad13f8)
+The push refers to repository [558378327459.dkr.ecr.us-east-1.amazonaws.com/cdk-hnb659fds-container-assets-558378327459-us-east-1]
+980ce4eb2ea5: Pushed
+61597246bdfa: Waiting
+c39623b20872: Waiting
+59f6a23a920b: Pushed
+61597246bdfa: Waiting
+c39623b20872: Waiting
+61597246bdfa: Waiting
+c39623b20872: Pushed
+f98a10210ccb: Waiting
+f98a10210ccb: Waiting
+61597246bdfa: Pushed
+6fc242d221a6: Waiting
+f98a10210ccb: Waiting
+6fc242d221a6: Waiting
+6fc242d221a6: Layer already exists
+6fc242d221a6: Waiting
+fac4d91bf69f: Waiting
+6fc242d221a6: Layer already exists
+3eb771151506: Waiting
+fac4d91bf69f: Waiting
+3eb771151506: Layer already exists
+fac4d91bf69f: Waiting
+3eb771151506: Waiting
+3a6b4c3d2abf: Waiting
+3eb771151506: Layer already exists
+3a6b4c3d2abf: Waiting
+3a6b4c3d2abf: Waiting
+f574edac59d9: Waiting
+3a6b4c3d2abf: Waiting
+fac4d91bf69f: Pushed
+f574edac59d9: Waiting
+3a6b4c3d2abf: Waiting
+f574edac59d9: Waiting
+f574edac59d9: Layer already exists
+f574edac59d9: Layer already exists
+94976d59fa89: Waiting
+94976d59fa89: Waiting
+94976d59fa89: Waiting
+3a6b4c3d2abf: Pushed
+acca7542dfc7: Waiting
+94976d59fa89: Waiting
+acca7542dfc7: Waiting
+acca7542dfc7: Layer already exists
+94976d59fa89: Waiting
+acca7542dfc7: Layer already exists
+94976d59fa89: Waiting
+bedc500a375a: Waiting
+94976d59fa89: Waiting
+bedc500a375a: Waiting
+5197badb058f: Waiting
+94976d59fa89: Pushed
+bedc500a375a: Pushed
+5197badb058f: Waiting
+5197badb058f: Layer already exists
+664956ff48ec: Waiting
+6513be9de437: Waiting
+5197badb058f: Layer already exists
+664956ff48ec: Layer already exists
+6513be9de437: Waiting
+b85170602ccb: Waiting
+6513be9de437: Waiting
+b85170602ccb: Layer already exists
+5328566ec177: Waiting
+bf8f01b6d27e: Waiting
+5328566ec177: Layer already exists
+bf8f01b6d27e: Layer already exists
+ac72b93b44e5: Waiting
+ac72b93b44e5: Layer already exists
+ebb3f64ba9d5: Waiting
+6513be9de437: Pushed
+ebb3f64ba9d5: Layer already exists
+fe285b85fbb3bab4b0e61167428a0fa2fdab4ab5ae4446e4b181122bd0467cf2: digest: sha256:715aa728c050b7ebfe21c8bee22b6fa10e62b0511e2b5556cdf95bb3adfa5d22 size: 1624
+LlmServingStack: success: Published WorkerTask/Worker/AssetImage (558378327459-us-east-1-23ad13f8)
+4785c96e41b5b50efa736421101ade67b8c805d4533aae18d81d6d47ffa35ceb: digest: sha256:ae8e20578d8489c102b9875c26cd5087ebbd886adbaf749af3341995f02950da size: 2006
+LlmServingStack: success: Published GatewayTask/Gateway/AssetImage (558378327459-us-east-1-ab4c30cb)
+dda6ac2d0016: Pushed
+f98a10210ccb: Pushed
+1a25852b1cdc: Pushed
+f265a9aee4a8629b7ae1c04b01c884661b3d6e7965a3ac55eea0836c6b25884f: digest: sha256:ea3612882ba5d7d3934e6911bad2192a87c32255397396bb21edf964ba44cbbe size: 2763
+LlmServingStack: success: Published BuilderFunction/AssetImage (558378327459-us-east-1-84f5b1be)
+LlmServingStack
+LlmServingStack: creating CloudFormation changeset...
+LlmServingStack: deploying... [2/2]
+LlmServingStack |   0/130 | 2:53:18 PM | REVIEW_IN_PROGRESS      | AWS::CloudFormation::Stack                    | LlmServingStack User Initiated
+LlmServingStack |   0/130 | 2:53:30 PM | CREATE_IN_PROGRESS      | AWS::CloudFormation::Stack                    | LlmServingStack User Initiated
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceAsg/LifecycleHookDrainHook/Role (InferenceAsgLifecycleHookDrainHookRole745D76C8) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::S3::Bucket                               | SpaBucket (SpaBucket48E1059F) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceTask/ExecutionRole (InferenceTaskExecutionRoleDBF7C075) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | WorkerTask/TaskRole (WorkerTaskTaskRoleC4141168) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | InferenceLogs (InferenceLogs30FD86FE) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::EC2::InternetGateway                     | Vpc/IGW (VpcIGWD7BA715C) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | WorkerTask/ExecutionRole (WorkerTaskExecutionRole9C03D68C) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | WorkerLogs (WorkerLogsC1193B08) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceTask/TaskRole (InferenceTaskTaskRole9ADCB225) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceAsg/DrainECSHook/Function/ServiceRole (InferenceAsgDrainECSHookFunctionServiceRoleC4BA62B1) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | BuilderFunction/ServiceRole (BuilderFunctionServiceRole1A1C5A8D) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | GatewayLogs (GatewayLogs64F6314F) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/ServiceRole (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756CServiceRole89A01265) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::SQS::Queue                               | UsageDlq (UsageDlqA9DE079B) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::CloudFront::OriginAccessControl          | Edge/Origin1/S3OriginAccessControl (EdgeOrigin1S3OriginAccessControl9AF61AF6) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::CDK::Metadata                            | CDKMetadata/Default (CDKMetadata) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::ECS::Cluster                             | Cluster (ClusterEB0386A7) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | Custom::S3AutoDeleteObjectsCustomResourceProvider/Role (CustomS3AutoDeleteObjectsCustomResourceProviderRole3B1BD092) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::SNS::Topic                               | UsageTopic (UsageTopic98026E56) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::SNS::Topic                               | InferenceAsg/LifecycleHookDrainHook/Topic (InferenceAsgLifecycleHookDrainHookTopic1165ECA7) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::Lambda::LayerVersion                     | SpaDeployment/AwsCliLayer (SpaDeploymentAwsCliLayer0A2A7D9B) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceAsg/InstanceRole (InferenceAsgInstanceRoleBB12E053) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::EC2::VPC                                 | Vpc (Vpc8378EB38) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::EC2::EIP                                 | Vpc/PublicSubnet1/EIP (VpcPublicSubnet1EIPD7E02669) 
+LlmServingStack |   0/130 | 2:53:34 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB) 
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceTask/ExecutionRole (InferenceTaskExecutionRoleDBF7C075) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | InferenceLogs (InferenceLogs30FD86FE) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | GatewayLogs (GatewayLogs64F6314F) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | WorkerTask/TaskRole (WorkerTaskTaskRoleC4141168) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceAsg/InstanceRole (InferenceAsgInstanceRoleBB12E053) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceAsg/DrainECSHook/Function/ServiceRole (InferenceAsgDrainECSHookFunctionServiceRoleC4BA62B1) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceAsg/LifecycleHookDrainHook/Role (InferenceAsgLifecycleHookDrainHookRole745D76C8) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | WorkerTask/ExecutionRole (WorkerTaskExecutionRole9C03D68C) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | InferenceTask/TaskRole (InferenceTaskTaskRole9ADCB225) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::SQS::Queue                               | UsageDlq (UsageDlqA9DE079B) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::ECS::Cluster                             | Cluster (ClusterEB0386A7) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::CDK::Metadata                            | CDKMetadata/Default (CDKMetadata) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::SNS::Topic                               | UsageTopic (UsageTopic98026E56) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | BuilderFunction/ServiceRole (BuilderFunctionServiceRole1A1C5A8D) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::SNS::Topic                               | InferenceAsg/LifecycleHookDrainHook/Topic (InferenceAsgLifecycleHookDrainHookTopic1165ECA7) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/ServiceRole (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756CServiceRole89A01265) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | Custom::S3AutoDeleteObjectsCustomResourceProvider/Role (CustomS3AutoDeleteObjectsCustomResourceProviderRole3B1BD092) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::S3::Bucket                               | SpaBucket (SpaBucket48E1059F) Resource creation Initiated
+LlmServingStack |   0/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::CloudFront::OriginAccessControl          | Edge/Origin1/S3OriginAccessControl (EdgeOrigin1S3OriginAccessControl9AF61AF6) Resource creation Initiated
+LlmServingStack |   1/130 | 2:53:35 PM | CREATE_COMPLETE         | AWS::CDK::Metadata                            | CDKMetadata/Default (CDKMetadata) 
+LlmServingStack |   1/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::EC2::InternetGateway                     | Vpc/IGW (VpcIGWD7BA715C) Resource creation Initiated
+LlmServingStack |   1/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::SQS::Queue                               | UsageDlq (UsageDlqA9DE079B) Eventual consistency check initiated
+LlmServingStack |   1/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::ECS::Cluster                             | Cluster (ClusterEB0386A7) Eventual consistency check initiated
+LlmServingStack |   2/130 | 2:53:35 PM | CREATE_COMPLETE         | AWS::SNS::Topic                               | UsageTopic (UsageTopic98026E56) 
+LlmServingStack |   2/130 | 2:53:35 PM | CREATE_IN_PROGRESS      | AWS::EC2::VPC                                 | Vpc (Vpc8378EB38) Resource creation Initiated
+LlmServingStack |   3/130 | 2:53:35 PM | CREATE_COMPLETE         | AWS::SNS::Topic                               | InferenceAsg/LifecycleHookDrainHook/Topic (InferenceAsgLifecycleHookDrainHookTopic1165ECA7) 
+LlmServingStack |   4/130 | 2:53:36 PM | CREATE_COMPLETE         | AWS::CloudFront::OriginAccessControl          | Edge/Origin1/S3OriginAccessControl (EdgeOrigin1S3OriginAccessControl9AF61AF6) 
+LlmServingStack |   4/130 | 2:53:36 PM | CREATE_IN_PROGRESS      | AWS::EC2::InternetGateway                     | Vpc/IGW (VpcIGWD7BA715C) Eventual consistency check initiated
+LlmServingStack |   4/130 | 2:53:36 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | WorkerLogs (WorkerLogsC1193B08) Resource creation Initiated
+LlmServingStack |   4/130 | 2:53:36 PM | CREATE_IN_PROGRESS      | AWS::SQS::QueuePolicy                         | UsageDlq/Policy (UsageDlqPolicyCE6B4CBD) 
+LlmServingStack |   4/130 | 2:53:36 PM | CREATE_IN_PROGRESS      | AWS::SQS::Queue                               | UsageQueue (UsageQueueBC42F962) 
+LlmServingStack |   4/130 | 2:53:36 PM | CREATE_IN_PROGRESS      | AWS::EC2::EIP                                 | Vpc/PublicSubnet1/EIP (VpcPublicSubnet1EIPD7E02669) Resource creation Initiated
+LlmServingStack |   4/130 | 2:53:37 PM | CREATE_IN_PROGRESS      | AWS::SQS::QueuePolicy                         | UsageDlq/Policy (UsageDlqPolicyCE6B4CBD) Resource creation Initiated
+LlmServingStack |   4/130 | 2:53:37 PM | CREATE_IN_PROGRESS      | AWS::SQS::Queue                               | UsageQueue (UsageQueueBC42F962) Resource creation Initiated
+LlmServingStack |   4/130 | 2:53:37 PM | CREATE_IN_PROGRESS      | AWS::EC2::EIP                                 | Vpc/PublicSubnet1/EIP (VpcPublicSubnet1EIPD7E02669) Eventual consistency check initiated
+LlmServingStack |   4/130 | 2:53:37 PM | CREATE_IN_PROGRESS      | AWS::SQS::Queue                               | UsageQueue (UsageQueueBC42F962) Eventual consistency check initiated
+LlmServingStack |   4/130 | 2:53:38 PM | CREATE_IN_PROGRESS      | AWS::SQS::QueuePolicy                         | UsageQueue/Policy (UsageQueuePolicyACD6019B) 
+LlmServingStack |   5/130 | 2:53:39 PM | CREATE_COMPLETE         | AWS::ECS::Cluster                             | Cluster (ClusterEB0386A7) 
+LlmServingStack |   5/130 | 2:53:39 PM | CREATE_IN_PROGRESS      | AWS::SQS::QueuePolicy                         | UsageQueue/Policy (UsageQueuePolicyACD6019B) Resource creation Initiated
+LlmServingStack |   5/130 | 2:53:43 PM | CREATE_IN_PROGRESS      | AWS::Lambda::LayerVersion                     | SpaDeployment/AwsCliLayer (SpaDeploymentAwsCliLayer0A2A7D9B) Resource creation Initiated
+LlmServingStack |   5/130 | 2:53:43 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | GatewayLogs (GatewayLogs64F6314F) Eventual consistency check initiated
+LlmServingStack |   6/130 | 2:53:43 PM | CREATE_COMPLETE         | AWS::Lambda::LayerVersion                     | SpaDeployment/AwsCliLayer (SpaDeploymentAwsCliLayer0A2A7D9B) 
+LlmServingStack |   6/130 | 2:53:43 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | InferenceLogs (InferenceLogs30FD86FE) Eventual consistency check initiated
+LlmServingStack |   7/130 | 2:53:44 PM | CREATE_COMPLETE         | AWS::Logs::LogGroup                           | InferenceLogs (InferenceLogs30FD86FE) 
+LlmServingStack |   8/130 | 2:53:44 PM | CREATE_COMPLETE         | AWS::Logs::LogGroup                           | GatewayLogs (GatewayLogs64F6314F) 
+LlmServingStack |   8/130 | 2:53:45 PM | CREATE_IN_PROGRESS      | AWS::Logs::LogGroup                           | WorkerLogs (WorkerLogsC1193B08) Eventual consistency check initiated
+LlmServingStack |   9/130 | 2:53:45 PM | CREATE_COMPLETE         | AWS::Logs::LogGroup                           | WorkerLogs (WorkerLogsC1193B08) 
+LlmServingStack |  10/130 | 2:53:47 PM | CREATE_COMPLETE         | AWS::EC2::VPC                                 | Vpc (Vpc8378EB38) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet4/RouteTable (VpcPublicSubnet4RouteTable2C99E796) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::TargetGroup      | PublicAlb/PublicListener/GatewayTargetsGroup (PublicAlbPublicListenerGatewayTargetsGroup6856FF32) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet2/Subnet (VpcPrivateSubnet2Subnet3788AAA1) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | InferenceAsg/InstanceSecurityGroup (InferenceAsgInstanceSecurityGroup04C084AF) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PublicSubnet1/Subnet (VpcPublicSubnet1Subnet5C2D37C4) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PublicSubnet4/Subnet (VpcPublicSubnet4SubnetD274F391) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | CacheSg (CacheSg89F87252) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | GatewaySg (GatewaySgF75C78C0) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet1/RouteTable (VpcPrivateSubnet1RouteTableB2C5B500) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet3/RouteTable (VpcPublicSubnet3RouteTable93458DBB) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::VPCGatewayAttachment                | Vpc/VPCGW (VpcVPCGWBF912B6E) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet2/RouteTable (VpcPublicSubnet2RouteTable94F7E489) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet3/RouteTable (VpcPrivateSubnet3RouteTableD98824C7) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::TargetGroup      | InternalAlb/InferenceListener/InferenceTargetsGroup (InternalAlbInferenceListenerInferenceTargetsGroupBA3E31D2) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet2/RouteTable (VpcPrivateSubnet2RouteTableA678073B) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | PublicAlb/SecurityGroup (PublicAlbSecurityGroup66576C5F) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet3/Subnet (VpcPrivateSubnet3SubnetF258B56E) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PublicSubnet2/Subnet (VpcPublicSubnet2Subnet691E08A3) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet1/RouteTable (VpcPublicSubnet1RouteTable6C95E38E) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | InferenceSg (InferenceSg7EEAF3A1) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet4/Subnet (VpcPrivateSubnet4SubnetD579B0D3) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | InternalAlb/SecurityGroup (InternalAlbSecurityGroupE48A078F) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet4/RouteTable (VpcPrivateSubnet4RouteTable7762D809) 
+LlmServingStack |  10/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | WorkerSg (WorkerSgD9B79631) 
+LlmServingStack |  11/130 | 2:53:48 PM | CREATE_COMPLETE         | AWS::S3::Bucket                               | SpaBucket (SpaBucket48E1059F) 
+LlmServingStack |  11/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet1/Subnet (VpcPrivateSubnet1Subnet536B997A) 
+LlmServingStack |  11/130 | 2:53:48 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PublicSubnet3/Subnet (VpcPublicSubnet3SubnetBE12F0B6) 
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet2/RouteTable (VpcPublicSubnet2RouteTable94F7E489) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet4/RouteTable (VpcPrivateSubnet4RouteTable7762D809) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet1/RouteTable (VpcPrivateSubnet1RouteTableB2C5B500) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::VPCGatewayAttachment                | Vpc/VPCGW (VpcVPCGWBF912B6E) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet4/RouteTable (VpcPublicSubnet4RouteTable2C99E796) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet3/RouteTable (VpcPrivateSubnet3RouteTableD98824C7) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PublicSubnet1/Subnet (VpcPublicSubnet1Subnet5C2D37C4) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PublicSubnet3/Subnet (VpcPublicSubnet3SubnetBE12F0B6) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet3/Subnet (VpcPrivateSubnet3SubnetF258B56E) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet2/RouteTable (VpcPrivateSubnet2RouteTableA678073B) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PublicSubnet4/Subnet (VpcPublicSubnet4SubnetD274F391) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PublicSubnet2/Subnet (VpcPublicSubnet2Subnet691E08A3) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet1/RouteTable (VpcPublicSubnet1RouteTable6C95E38E) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::TargetGroup      | PublicAlb/PublicListener/GatewayTargetsGroup (PublicAlbPublicListenerGatewayTargetsGroup6856FF32) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet1/RouteTable (VpcPrivateSubnet1RouteTableB2C5B500) Eventual consistency check initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet2/RouteTable (VpcPublicSubnet2RouteTable94F7E489) Eventual consistency check initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet4/RouteTable (VpcPrivateSubnet4RouteTable7762D809) Eventual consistency check initiated
+LlmServingStack |  11/130 | 2:53:49 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet4/RouteTable (VpcPublicSubnet4RouteTable2C99E796) Eventual consistency check initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet3/RouteTable (VpcPrivateSubnet3RouteTableD98824C7) Eventual consistency check initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet2/RouteTable (VpcPrivateSubnet2RouteTableA678073B) Eventual consistency check initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet1/RouteTable (VpcPublicSubnet1RouteTable6C95E38E) Eventual consistency check initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::TargetGroup      | InternalAlb/InferenceListener/InferenceTargetsGroup (InternalAlbInferenceListenerInferenceTargetsGroupBA3E31D2) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | CacheSg (CacheSg89F87252) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | GatewaySg (GatewaySgF75C78C0) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | InferenceAsg/InstanceSecurityGroup (InferenceAsgInstanceSecurityGroup04C084AF) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet3/RouteTable (VpcPublicSubnet3RouteTable93458DBB) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | WorkerSg (WorkerSgD9B79631) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | PublicAlb/SecurityGroup (PublicAlbSecurityGroup66576C5F) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:50 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet2/Subnet (VpcPrivateSubnet2Subnet3788AAA1) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:51 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | InternalAlb/SecurityGroup (InternalAlbSecurityGroupE48A078F) Resource creation Initiated
+LlmServingStack |  11/130 | 2:53:51 PM | CREATE_IN_PROGRESS      | AWS::EC2::RouteTable                          | Vpc/PublicSubnet3/RouteTable (VpcPublicSubnet3RouteTable93458DBB) Eventual consistency check initiated
+LlmServingStack |  11/130 | 2:53:51 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | InferenceSg (InferenceSg7EEAF3A1) Resource creation Initiated
+LlmServingStack |  12/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::EC2::VPCGatewayAttachment                | Vpc/VPCGW (VpcVPCGWBF912B6E) 
+LlmServingStack |  13/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::EC2::InternetGateway                     | Vpc/IGW (VpcIGWD7BA715C) 
+LlmServingStack |  14/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | InferenceTask/ExecutionRole (InferenceTaskExecutionRoleDBF7C075) 
+LlmServingStack |  15/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | WorkerTask/TaskRole (WorkerTaskTaskRoleC4141168) 
+LlmServingStack |  16/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | InferenceAsg/LifecycleHookDrainHook/Role (InferenceAsgLifecycleHookDrainHookRole745D76C8) 
+LlmServingStack |  17/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | InferenceAsg/InstanceRole (InferenceAsgInstanceRoleBB12E053) 
+LlmServingStack |  18/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | InferenceAsg/DrainECSHook/Function/ServiceRole (InferenceAsgDrainECSHookFunctionServiceRoleC4BA62B1) 
+LlmServingStack |  19/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | WorkerTask/ExecutionRole (WorkerTaskExecutionRole9C03D68C) 
+LlmServingStack |  20/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRole9741ECFB) 
+LlmServingStack |  21/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | InferenceTask/TaskRole (InferenceTaskTaskRole9ADCB225) 
+LlmServingStack |  22/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | Custom::S3AutoDeleteObjectsCustomResourceProvider/Role (CustomS3AutoDeleteObjectsCustomResourceProviderRole3B1BD092) 
+LlmServingStack |  23/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/ServiceRole (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756CServiceRole89A01265) 
+LlmServingStack |  23/130 | 2:53:51 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroup                       | InternalAlb/SecurityGroup (InternalAlbSecurityGroupE48A078F) Eventual consistency check initiated
+LlmServingStack |  23/130 | 2:53:51 PM | CREATE_IN_PROGRESS      | AWS::EC2::VPCEndpoint                         | Vpc/S3Endpoint (VpcS3Endpoint4A3DE4B5) 
+LlmServingStack |  24/130 | 2:53:51 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | BuilderFunction/ServiceRole (BuilderFunctionServiceRole1A1C5A8D) 
+LlmServingStack |  24/130 | 2:53:51 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet4/Subnet (VpcPrivateSubnet4SubnetD579B0D3) Resource creation Initiated
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | WorkerTask/TaskRole/DefaultPolicy (WorkerTaskTaskRoleDefaultPolicy242C79D9) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceAsg/LifecycleHookDrainHook/Role/DefaultPolicy (InferenceAsgLifecycleHookDrainHookRoleDefaultPolicyE55929CB) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::InstanceProfile                     | InferenceAsg/InstanceProfile (InferenceAsgInstanceProfile6C105042) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/DefaultPolicy (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceTask/ExecutionRole/DefaultPolicy (InferenceTaskExecutionRoleDefaultPolicy4F862516) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceTask/TaskRole/DefaultPolicy (InferenceTaskTaskRoleDefaultPolicy8D2313AD) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceAsg/InstanceRole/DefaultPolicy (InferenceAsgInstanceRoleDefaultPolicyA8F085CA) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | WorkerTask/ExecutionRole/DefaultPolicy (WorkerTaskExecutionRoleDefaultPolicyAF6178D4) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | Custom::S3AutoDeleteObjectsCustomResourceProvider/Handler (CustomS3AutoDeleteObjectsCustomResourceProviderHandler9D90184F) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::ECS::TaskDefinition                      | InferenceTask (InferenceTask616DD72C) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | BuilderFunction (BuilderFunction28D3B582) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::ECS::TaskDefinition                      | WorkerTask (WorkerTaskCBB1FEE3) 
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::EC2::Subnet                              | Vpc/PrivateSubnet1/Subnet (VpcPrivateSubnet1Subnet536B997A) Resource creation Initiated
+LlmServingStack |  24/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | WorkerTask/TaskRole/DefaultPolicy (WorkerTaskTaskRoleDefaultPolicy242C79D9) Resource creation Initiated
+LlmServingStack |  25/130 | 2:53:52 PM | CREATE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PublicSubnet3/Subnet (VpcPublicSubnet3SubnetBE12F0B6) 
+LlmServingStack |  26/130 | 2:53:52 PM | CREATE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PrivateSubnet3/Subnet (VpcPrivateSubnet3SubnetF258B56E) 
+LlmServingStack |  26/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/DefaultPolicy (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB) Resource creation Initiated
+LlmServingStack |  26/130 | 2:53:52 PM | CREATE_IN_PROGRESS      | AWS::IAM::InstanceProfile                     | InferenceAsg/InstanceProfile (InferenceAsgInstanceProfile6C105042) Resource creation Initiated
+LlmServingStack |  27/130 | 2:53:52 PM | CREATE_COMPLETE         | AWS::EC2::EIP                                 | Vpc/PublicSubnet1/EIP (VpcPublicSubnet1EIPD7E02669) 
+LlmServingStack |  27/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceTask/ExecutionRole/DefaultPolicy (InferenceTaskExecutionRoleDefaultPolicy4F862516) Resource creation Initiated
+LlmServingStack |  28/130 | 2:53:53 PM | CREATE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PublicSubnet1/Subnet (VpcPublicSubnet1Subnet5C2D37C4) 
+LlmServingStack |  28/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/ServiceRole/DefaultPolicy (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756CServiceRoleDefaultPolicy88902FDF) 
+LlmServingStack |  29/130 | 2:53:53 PM | CREATE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PublicSubnet2/Subnet (VpcPublicSubnet2Subnet691E08A3) 
+LlmServingStack |  29/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceTask/TaskRole/DefaultPolicy (InferenceTaskTaskRoleDefaultPolicy8D2313AD) Resource creation Initiated
+LlmServingStack |  29/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceAsg/InstanceRole/DefaultPolicy (InferenceAsgInstanceRoleDefaultPolicyA8F085CA) Resource creation Initiated
+LlmServingStack |  29/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | WorkerTask/ExecutionRole/DefaultPolicy (WorkerTaskExecutionRoleDefaultPolicyAF6178D4) Resource creation Initiated
+LlmServingStack |  30/130 | 2:53:53 PM | CREATE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PublicSubnet4/Subnet (VpcPublicSubnet4SubnetD274F391) 
+LlmServingStack |  30/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet3/RouteTableAssociation (VpcPublicSubnet3RouteTableAssociation1F1EDF02) 
+LlmServingStack |  30/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet3/RouteTableAssociation (VpcPrivateSubnet3RouteTableAssociation16BDDC43) 
+LlmServingStack |  31/130 | 2:53:53 PM | CREATE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PrivateSubnet2/Subnet (VpcPrivateSubnet2Subnet3788AAA1) 
+LlmServingStack |  31/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet1/RouteTableAssociation (VpcPublicSubnet1RouteTableAssociation97140677) 
+LlmServingStack |  31/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet2/RouteTableAssociation (VpcPublicSubnet2RouteTableAssociationDD5762D8) 
+LlmServingStack |  31/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/ServiceRole/DefaultPolicy (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756CServiceRoleDefaultPolicy88902FDF) Resource creation Initiated
+LlmServingStack |  31/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceAsg/LifecycleHookDrainHook/Role/DefaultPolicy (InferenceAsgLifecycleHookDrainHookRoleDefaultPolicyE55929CB) Resource creation Initiated
+LlmServingStack |  31/130 | 2:53:53 PM | CREATE_IN_PROGRESS      | AWS::ECS::TaskDefinition                      | WorkerTask (WorkerTaskCBB1FEE3) Resource creation Initiated
+LlmServingStack |  31/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet4/RouteTableAssociation (VpcPublicSubnet4RouteTableAssociation39682FC9) 
+LlmServingStack |  31/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | Custom::S3AutoDeleteObjectsCustomResourceProvider/Handler (CustomS3AutoDeleteObjectsCustomResourceProviderHandler9D90184F) Resource creation Initiated
+LlmServingStack |  31/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet2/RouteTableAssociation (VpcPrivateSubnet2RouteTableAssociationA89CAD56) 
+LlmServingStack |  31/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | BuilderFunction (BuilderFunction28D3B582) Resource creation Initiated
+LlmServingStack |  32/130 | 2:53:54 PM | CREATE_COMPLETE         | AWS::ECS::TaskDefinition                      | InferenceTask (InferenceTask616DD72C) 
+LlmServingStack |  32/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet3/RouteTableAssociation (VpcPublicSubnet3RouteTableAssociation1F1EDF02) Resource creation Initiated
+LlmServingStack |  32/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet3/RouteTableAssociation (VpcPrivateSubnet3RouteTableAssociation16BDDC43) Resource creation Initiated
+LlmServingStack |  32/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet1/RouteTableAssociation (VpcPublicSubnet1RouteTableAssociation97140677) Resource creation Initiated
+LlmServingStack |  32/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::EC2::VPCEndpoint                         | Vpc/S3Endpoint (VpcS3Endpoint4A3DE4B5) Resource creation Initiated
+LlmServingStack |  33/130 | 2:53:54 PM | CREATE_COMPLETE         | AWS::ECS::TaskDefinition                      | WorkerTask (WorkerTaskCBB1FEE3) 
+LlmServingStack |  33/130 | 2:53:54 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | Custom::S3AutoDeleteObjectsCustomResourceProvider/Handler (CustomS3AutoDeleteObjectsCustomResourceProviderHandler9D90184F) Eventual consistency check initiated
+LlmServingStack |  34/130 | 2:53:55 PM | CREATE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PrivateSubnet4/Subnet (VpcPrivateSubnet4SubnetD579B0D3) 
+LlmServingStack |  35/130 | 2:53:55 PM | CREATE_COMPLETE         | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet3/RouteTableAssociation (VpcPublicSubnet3RouteTableAssociation1F1EDF02) 
+LlmServingStack |  36/130 | 2:53:55 PM | CREATE_COMPLETE         | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet3/RouteTableAssociation (VpcPrivateSubnet3RouteTableAssociation16BDDC43) 
+LlmServingStack |  36/130 | 2:53:55 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | BuilderFunction (BuilderFunction28D3B582) Eventual consistency check initiated
+LlmServingStack |  36/130 | 2:53:55 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet4/RouteTableAssociation (VpcPublicSubnet4RouteTableAssociation39682FC9) Resource creation Initiated
+LlmServingStack |  36/130 | 2:53:55 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet2/RouteTableAssociation (VpcPublicSubnet2RouteTableAssociationDD5762D8) Resource creation Initiated
+LlmServingStack |  37/130 | 2:53:55 PM | CREATE_COMPLETE         | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet1/RouteTableAssociation (VpcPublicSubnet1RouteTableAssociation97140677) 
+LlmServingStack |  38/130 | 2:53:55 PM | CREATE_COMPLETE         | AWS::EC2::VPCEndpoint                         | Vpc/S3Endpoint (VpcS3Endpoint4A3DE4B5) 
+LlmServingStack |  38/130 | 2:53:55 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet2/RouteTableAssociation (VpcPrivateSubnet2RouteTableAssociationA89CAD56) Resource creation Initiated
+LlmServingStack |  38/130 | 2:53:55 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet4/RouteTableAssociation (VpcPrivateSubnet4RouteTableAssociation612711ED) 
+LlmServingStack |  38/130 | 2:53:55 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Permission                       | BuilderFunction/Invoke2UTWxhlfyqbT5FTn--5jvgbLgj+FfJwzswGk55DU1H--Y= (BuilderFunctionInvoke2UTWxhlfyqbT5FTn5jvgbLgjFfJwzswGk55DU1HYBBB0CF49) 
+LlmServingStack |  39/130 | 2:53:55 PM | CREATE_COMPLETE         | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet4/RouteTableAssociation (VpcPublicSubnet4RouteTableAssociation39682FC9) 
+LlmServingStack |  40/130 | 2:53:55 PM | CREATE_COMPLETE         | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PublicSubnet2/RouteTableAssociation (VpcPublicSubnet2RouteTableAssociationDD5762D8) 
+LlmServingStack |  41/130 | 2:53:56 PM | CREATE_COMPLETE         | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet2/RouteTableAssociation (VpcPrivateSubnet2RouteTableAssociationA89CAD56) 
+LlmServingStack |  42/130 | 2:53:56 PM | CREATE_COMPLETE         | AWS::EC2::Subnet                              | Vpc/PrivateSubnet1/Subnet (VpcPrivateSubnet1Subnet536B997A) 
+LlmServingStack |  42/130 | 2:53:56 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Permission                       | BuilderFunction/Invoke2UTWxhlfyqbT5FTn--5jvgbLgj+FfJwzswGk55DU1H--Y= (BuilderFunctionInvoke2UTWxhlfyqbT5FTn5jvgbLgjFfJwzswGk55DU1HYBBB0CF49) Resource creation Initiated
+LlmServingStack |  43/130 | 2:53:56 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroup                       | PublicAlb/SecurityGroup (PublicAlbSecurityGroup66576C5F) 
+LlmServingStack |  43/130 | 2:53:56 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet1/RouteTableAssociation (VpcPrivateSubnet1RouteTableAssociation70C59FA6) 
+LlmServingStack |  43/130 | 2:53:56 PM | CREATE_IN_PROGRESS      | AWS::ElastiCache::SubnetGroup                 | CacheSubnets 
+LlmServingStack |  43/130 | 2:53:56 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet4/RouteTableAssociation (VpcPrivateSubnet4RouteTableAssociation612711ED) Resource creation Initiated
+LlmServingStack |  44/130 | 2:53:57 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroup                       | InternalAlb/SecurityGroup (InternalAlbSecurityGroupE48A078F) 
+LlmServingStack |  45/130 | 2:53:57 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroup                       | CacheSg (CacheSg89F87252) 
+LlmServingStack |  46/130 | 2:53:57 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroup                       | GatewaySg (GatewaySgF75C78C0) 
+LlmServingStack |  47/130 | 2:53:57 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroup                       | InferenceAsg/InstanceSecurityGroup (InferenceAsgInstanceSecurityGroup04C084AF) 
+LlmServingStack |  48/130 | 2:53:57 PM | CREATE_COMPLETE         | AWS::Lambda::Permission                       | BuilderFunction/Invoke2UTWxhlfyqbT5FTn--5jvgbLgj+FfJwzswGk55DU1H--Y= (BuilderFunctionInvoke2UTWxhlfyqbT5FTn5jvgbLgjFfJwzswGk55DU1HYBBB0CF49) 
+LlmServingStack |  49/130 | 2:53:57 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroup                       | WorkerSg (WorkerSgD9B79631) 
+LlmServingStack |  50/130 | 2:53:57 PM | CREATE_COMPLETE         | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet4/RouteTableAssociation (VpcPrivateSubnet4RouteTableAssociation612711ED) 
+LlmServingStack |  50/130 | 2:53:57 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | GatewaySg/from LlmServingStackPublicAlbSecurityGroupB1E2FA28:8000 (GatewaySgfromLlmServingStackPublicAlbSecurityGroupB1E2FA2880007B1BD2A8) 
+LlmServingStack |  50/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::LoadBalancer     | InternalAlb (InternalAlb58CEEAE8) 
+LlmServingStack |  50/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupEgress                 | PublicAlb/SecurityGroup/to LlmServingStackGatewaySg473AA801:8000 (PublicAlbSecurityGrouptoLlmServingStackGatewaySg473AA801800016A2195D) 
+LlmServingStack |  51/130 | 2:53:58 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroup                       | InferenceSg (InferenceSg7EEAF3A1) 
+LlmServingStack |  51/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | InternalAlb/SecurityGroup/from LlmServingStackGatewaySg473AA801:8090 (InternalAlbSecurityGroupfromLlmServingStackGatewaySg473AA801809077670A0E) 
+LlmServingStack |  51/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | InternalAlb/SecurityGroup/from LlmServingStackGatewaySg473AA801:8080 (InternalAlbSecurityGroupfromLlmServingStackGatewaySg473AA8018080C14C8265) 
+LlmServingStack |  51/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | CacheSg/from LlmServingStackGatewaySg473AA801:6379 (CacheSgfromLlmServingStackGatewaySg473AA8016379EFB6BA4D) 
+LlmServingStack |  51/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet1/RouteTableAssociation (VpcPrivateSubnet1RouteTableAssociation70C59FA6) Resource creation Initiated
+LlmServingStack |  51/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | GatewaySg/from LlmServingStackPublicAlbSecurityGroupB1E2FA28:8000 (GatewaySgfromLlmServingStackPublicAlbSecurityGroupB1E2FA2880007B1BD2A8) Resource creation Initiated
+LlmServingStack |  51/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | InternalAlb/SecurityGroup/from LlmServingStackGatewaySg473AA801:8080 (InternalAlbSecurityGroupfromLlmServingStackGatewaySg473AA8018080C14C8265) Resource creation Initiated
+LlmServingStack |  51/130 | 2:53:58 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | InternalAlb/SecurityGroup/from LlmServingStackGatewaySg473AA801:8090 (InternalAlbSecurityGroupfromLlmServingStackGatewaySg473AA801809077670A0E) Resource creation Initiated
+LlmServingStack |  52/130 | 2:53:59 PM | CREATE_COMPLETE         | AWS::EC2::SubnetRouteTableAssociation         | Vpc/PrivateSubnet1/RouteTableAssociation (VpcPrivateSubnet1RouteTableAssociation70C59FA6) 
+LlmServingStack |  52/130 | 2:53:59 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | InferenceSg/from LlmServingStackInternalAlbSecurityGroupECD1EC35:8080 (InferenceSgfromLlmServingStackInternalAlbSecurityGroupECD1EC358080CDC0D538) 
+LlmServingStack |  52/130 | 2:53:59 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupEgress                 | InternalAlb/SecurityGroup/to LlmServingStackInferenceSg21C61EC4:8080 (InternalAlbSecurityGrouptoLlmServingStackInferenceSg21C61EC4808049C59509) 
+LlmServingStack |  52/130 | 2:53:59 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | CacheSg/from LlmServingStackGatewaySg473AA801:6379 (CacheSgfromLlmServingStackGatewaySg473AA8016379EFB6BA4D) Resource creation Initiated
+LlmServingStack |  52/130 | 2:53:59 PM | CREATE_IN_PROGRESS      | AWS::ElastiCache::SubnetGroup                 | CacheSubnets Resource creation Initiated
+LlmServingStack |  52/130 | 2:53:59 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupEgress                 | PublicAlb/SecurityGroup/to LlmServingStackGatewaySg473AA801:8000 (PublicAlbSecurityGrouptoLlmServingStackGatewaySg473AA801800016A2195D) Resource creation Initiated
+LlmServingStack |  53/130 | 2:53:59 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroupIngress                | InternalAlb/SecurityGroup/from LlmServingStackGatewaySg473AA801:8080 (InternalAlbSecurityGroupfromLlmServingStackGatewaySg473AA8018080C14C8265) 
+LlmServingStack |  54/130 | 2:53:59 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroupIngress                | GatewaySg/from LlmServingStackPublicAlbSecurityGroupB1E2FA28:8000 (GatewaySgfromLlmServingStackPublicAlbSecurityGroupB1E2FA2880007B1BD2A8) 
+LlmServingStack |  55/130 | 2:53:59 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroupIngress                | InternalAlb/SecurityGroup/from LlmServingStackGatewaySg473AA801:8090 (InternalAlbSecurityGroupfromLlmServingStackGatewaySg473AA801809077670A0E) 
+LlmServingStack |  55/130 | 2:53:59 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupIngress                | InferenceSg/from LlmServingStackInternalAlbSecurityGroupECD1EC35:8080 (InferenceSgfromLlmServingStackInternalAlbSecurityGroupECD1EC358080CDC0D538) Resource creation Initiated
+LlmServingStack |  56/130 | 2:53:59 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroupIngress                | CacheSg/from LlmServingStackGatewaySg473AA801:6379 (CacheSgfromLlmServingStackGatewaySg473AA8016379EFB6BA4D) 
+LlmServingStack |  57/130 | 2:53:59 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroupEgress                 | PublicAlb/SecurityGroup/to LlmServingStackGatewaySg473AA801:8000 (PublicAlbSecurityGrouptoLlmServingStackGatewaySg473AA801800016A2195D) 
+LlmServingStack |  58/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet1/RouteTable (VpcPrivateSubnet1RouteTableB2C5B500) 
+LlmServingStack |  59/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet4/RouteTable (VpcPrivateSubnet4RouteTable7762D809) 
+LlmServingStack |  60/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::RouteTable                          | Vpc/PublicSubnet4/RouteTable (VpcPublicSubnet4RouteTable2C99E796) 
+LlmServingStack |  61/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::RouteTable                          | Vpc/PublicSubnet2/RouteTable (VpcPublicSubnet2RouteTable94F7E489) 
+LlmServingStack |  62/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet3/RouteTable (VpcPrivateSubnet3RouteTableD98824C7) 
+LlmServingStack |  63/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::Lambda::Function                         | Custom::S3AutoDeleteObjectsCustomResourceProvider/Handler (CustomS3AutoDeleteObjectsCustomResourceProviderHandler9D90184F) 
+LlmServingStack |  64/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::RouteTable                          | Vpc/PrivateSubnet2/RouteTable (VpcPrivateSubnet2RouteTableA678073B) 
+LlmServingStack |  64/130 | 2:54:00 PM | CREATE_IN_PROGRESS      | AWS::EC2::SecurityGroupEgress                 | InternalAlb/SecurityGroup/to LlmServingStackInferenceSg21C61EC4:8080 (InternalAlbSecurityGrouptoLlmServingStackInferenceSg21C61EC4808049C59509) Resource creation Initiated
+LlmServingStack |  65/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::ElastiCache::SubnetGroup                 | CacheSubnets 
+LlmServingStack |  66/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::RouteTable                          | Vpc/PublicSubnet1/RouteTable (VpcPublicSubnet1RouteTable6C95E38E) 
+LlmServingStack |  66/130 | 2:54:00 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::LoadBalancer     | InternalAlb (InternalAlb58CEEAE8) Resource creation Initiated
+LlmServingStack |  67/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroupIngress                | InferenceSg/from LlmServingStackInternalAlbSecurityGroupECD1EC35:8080 (InferenceSgfromLlmServingStackInternalAlbSecurityGroupECD1EC358080CDC0D538) 
+LlmServingStack |  67/130 | 2:54:00 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PublicSubnet4/DefaultRoute (VpcPublicSubnet4DefaultRoute1CEF19CE) 
+LlmServingStack |  67/130 | 2:54:00 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PublicSubnet2/DefaultRoute (VpcPublicSubnet2DefaultRoute97F91067) 
+LlmServingStack |  68/130 | 2:54:00 PM | CREATE_COMPLETE         | AWS::EC2::SecurityGroupEgress                 | InternalAlb/SecurityGroup/to LlmServingStackInferenceSg21C61EC4:8080 (InternalAlbSecurityGrouptoLlmServingStackInferenceSg21C61EC4808049C59509) 
+LlmServingStack |  68/130 | 2:54:01 PM | CREATE_IN_PROGRESS      | AWS::ElastiCache::ReplicationGroup            | Cache 
+LlmServingStack |  69/130 | 2:54:01 PM | CREATE_COMPLETE         | AWS::EC2::RouteTable                          | Vpc/PublicSubnet3/RouteTable (VpcPublicSubnet3RouteTable93458DBB) 
+LlmServingStack |  69/130 | 2:54:01 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PublicSubnet1/DefaultRoute (VpcPublicSubnet1DefaultRoute3DA9E72A) 
+LlmServingStack |  69/130 | 2:54:01 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PublicSubnet2/DefaultRoute (VpcPublicSubnet2DefaultRoute97F91067) Resource creation Initiated
+LlmServingStack |  69/130 | 2:54:02 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PublicSubnet4/DefaultRoute (VpcPublicSubnet4DefaultRoute1CEF19CE) Resource creation Initiated
+LlmServingStack |  69/130 | 2:54:02 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PublicSubnet3/DefaultRoute (VpcPublicSubnet3DefaultRoute4697774F) 
+LlmServingStack |  70/130 | 2:54:02 PM | CREATE_COMPLETE         | AWS::EC2::Route                               | Vpc/PublicSubnet2/DefaultRoute (VpcPublicSubnet2DefaultRoute97F91067) 
+LlmServingStack |  71/130 | 2:54:02 PM | CREATE_COMPLETE         | AWS::EC2::Route                               | Vpc/PublicSubnet4/DefaultRoute (VpcPublicSubnet4DefaultRoute1CEF19CE) 
+LlmServingStack |  71/130 | 2:54:02 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PublicSubnet1/DefaultRoute (VpcPublicSubnet1DefaultRoute3DA9E72A) Resource creation Initiated
+LlmServingStack |  71/130 | 2:54:03 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PublicSubnet3/DefaultRoute (VpcPublicSubnet3DefaultRoute4697774F) Resource creation Initiated
+LlmServingStack |  72/130 | 2:54:03 PM | CREATE_COMPLETE         | AWS::EC2::Route                               | Vpc/PublicSubnet1/DefaultRoute (VpcPublicSubnet1DefaultRoute3DA9E72A) 
+LlmServingStack |  72/130 | 2:54:03 PM | CREATE_IN_PROGRESS      | AWS::ElastiCache::ReplicationGroup            | Cache Resource creation Initiated
+LlmServingStack |  73/130 | 2:54:03 PM | CREATE_COMPLETE         | AWS::EC2::Route                               | Vpc/PublicSubnet3/DefaultRoute (VpcPublicSubnet3DefaultRoute4697774F) 
+LlmServingStack |  73/130 | 2:54:04 PM | CREATE_IN_PROGRESS      | AWS::EC2::NatGateway                          | Vpc/PublicSubnet1/NATGateway (VpcPublicSubnet1NATGateway4D7517AA) 
+LlmServingStack |  73/130 | 2:54:04 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::LoadBalancer     | PublicAlb (PublicAlb84330974) 
+LlmServingStack |  74/130 | 2:54:05 PM | CREATE_COMPLETE         | AWS::ElasticLoadBalancingV2::TargetGroup      | PublicAlb/PublicListener/GatewayTargetsGroup (PublicAlbPublicListenerGatewayTargetsGroup6856FF32) 
+LlmServingStack |  74/130 | 2:54:05 PM | CREATE_IN_PROGRESS      | AWS::EC2::NatGateway                          | Vpc/PublicSubnet1/NATGateway (VpcPublicSubnet1NATGateway4D7517AA) Resource creation Initiated
+LlmServingStack |  75/130 | 2:54:06 PM | CREATE_COMPLETE         | AWS::ElasticLoadBalancingV2::TargetGroup      | InternalAlb/InferenceListener/InferenceTargetsGroup (InternalAlbInferenceListenerInferenceTargetsGroupBA3E31D2) 
+LlmServingStack |  75/130 | 2:54:07 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::LoadBalancer     | PublicAlb (PublicAlb84330974) Resource creation Initiated
+LlmServingStack |  76/130 | 2:54:07 PM | CREATE_COMPLETE         | AWS::SQS::QueuePolicy                         | UsageDlq/Policy (UsageDlqPolicyCE6B4CBD) 
+LlmServingStack |  77/130 | 2:54:08 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a/ServiceRole/DefaultPolicy (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aServiceRoleDefaultPolicyADDA7DEB) 
+LlmServingStack |  78/130 | 2:54:08 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | WorkerTask/TaskRole/DefaultPolicy (WorkerTaskTaskRoleDefaultPolicy242C79D9) 
+LlmServingStack |  79/130 | 2:54:08 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | InferenceTask/ExecutionRole/DefaultPolicy (InferenceTaskExecutionRoleDefaultPolicy4F862516) 
+LlmServingStack |  80/130 | 2:54:08 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | InferenceTask/TaskRole/DefaultPolicy (InferenceTaskTaskRoleDefaultPolicy8D2313AD) 
+LlmServingStack |  81/130 | 2:54:08 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | InferenceAsg/InstanceRole/DefaultPolicy (InferenceAsgInstanceRoleDefaultPolicyA8F085CA) 
+LlmServingStack |  82/130 | 2:54:08 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | WorkerTask/ExecutionRole/DefaultPolicy (WorkerTaskExecutionRoleDefaultPolicyAF6178D4) 
+LlmServingStack |  83/130 | 2:54:09 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C/ServiceRole/DefaultPolicy (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756CServiceRoleDefaultPolicy88902FDF) 
+LlmServingStack |  83/130 | 2:54:09 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A) 
+LlmServingStack |  84/130 | 2:54:09 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | InferenceAsg/LifecycleHookDrainHook/Role/DefaultPolicy (InferenceAsgLifecycleHookDrainHookRoleDefaultPolicyE55929CB) 
+LlmServingStack |  85/130 | 2:54:09 PM | CREATE_COMPLETE         | AWS::SQS::QueuePolicy                         | UsageQueue/Policy (UsageQueuePolicyACD6019B) 
+LlmServingStack |  86/130 | 2:54:09 PM | CREATE_COMPLETE         | AWS::Lambda::Function                         | BuilderFunction (BuilderFunction28D3B582) 
+LlmServingStack |  86/130 | 2:54:10 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536) 
+LlmServingStack |  86/130 | 2:54:10 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::TargetGroup      | InternalAlb/BuilderListener/BuilderTargetsGroup (InternalAlbBuilderListenerBuilderTargetsGroupC32EE2CF) 
+LlmServingStack |  86/130 | 2:54:10 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A) Resource creation Initiated
+LlmServingStack |  86/130 | 2:54:11 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::TargetGroup      | InternalAlb/BuilderListener/BuilderTargetsGroup (InternalAlbBuilderListenerBuilderTargetsGroupC32EE2CF) Resource creation Initiated
+LlmServingStack |  86/130 | 2:54:11 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A) Eventual consistency check initiated
+LlmServingStack |  86/130 | 2:54:11 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536) Resource creation Initiated
+LlmServingStack |  86/130 | 2:54:12 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536) Eventual consistency check initiated
+LlmServingStack |  87/130 | 2:54:16 PM | CREATE_COMPLETE         | AWS::Lambda::Function                         | LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8a (LogRetentionaae0aa3c5b4d4f87b02d85b201efdd8aFD4BFC8A) 
+LlmServingStack |  87/130 | 2:54:17 PM | CREATE_IN_PROGRESS      | Custom::LogRetention                          | BuilderFunction/LogRetention (BuilderFunctionLogRetention3C8EB065) 
+LlmServingStack |  88/130 | 2:54:18 PM | CREATE_COMPLETE         | AWS::Lambda::Function                         | Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C (CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536) 
+LlmServingStack |  88/130 | 2:54:20 PM | CREATE_IN_PROGRESS      | Custom::LogRetention                          | BuilderFunction/LogRetention (BuilderFunctionLogRetention3C8EB065) Resource creation Initiated
+LlmServingStack |  89/130 | 2:54:20 PM | CREATE_COMPLETE         | Custom::LogRetention                          | BuilderFunction/LogRetention (BuilderFunctionLogRetention3C8EB065) 
+LlmServingStack |  90/130 | 2:54:27 PM | CREATE_COMPLETE         | AWS::ElasticLoadBalancingV2::TargetGroup      | InternalAlb/BuilderListener/BuilderTargetsGroup (InternalAlbBuilderListenerBuilderTargetsGroupC32EE2CF) 
+LlmServingStack |  91/130 | 2:54:36 PM | CREATE_COMPLETE         | AWS::SQS::Queue                               | UsageDlq (UsageDlqA9DE079B) 
+LlmServingStack |  92/130 | 2:54:39 PM | CREATE_COMPLETE         | AWS::SQS::Queue                               | UsageQueue (UsageQueueBC42F962) 
+LlmServingStack |  92/130 | 2:54:39 PM | CREATE_IN_PROGRESS      | AWS::SNS::Subscription                        | UsageQueue/LlmServingStackUsageTopic9B8FD980 (UsageQueueLlmServingStackUsageTopic9B8FD980D7E922AD) 
+LlmServingStack |  92/130 | 2:54:40 PM | CREATE_IN_PROGRESS      | AWS::ECS::Service                             | AnalyticsWorker/Service (AnalyticsWorkerService40EDE081) 
+LlmServingStack |  92/130 | 2:54:40 PM | CREATE_IN_PROGRESS      | AWS::SNS::Subscription                        | UsageQueue/LlmServingStackUsageTopic9B8FD980 (UsageQueueLlmServingStackUsageTopic9B8FD980D7E922AD) Resource creation Initiated
+LlmServingStack |  93/130 | 2:54:41 PM | CREATE_COMPLETE         | AWS::SNS::Subscription                        | UsageQueue/LlmServingStackUsageTopic9B8FD980 (UsageQueueLlmServingStackUsageTopic9B8FD980D7E922AD) 
+LlmServingStack |  93/130 | 2:54:41 PM | CREATE_IN_PROGRESS      | AWS::ECS::Service                             | AnalyticsWorker/Service (AnalyticsWorkerService40EDE081) Resource creation Initiated
+LlmServingStack |  94/130 | 2:55:39 PM | CREATE_COMPLETE         | AWS::EC2::NatGateway                          | Vpc/PublicSubnet1/NATGateway (VpcPublicSubnet1NATGateway4D7517AA) 
+LlmServingStack |  94/130 | 2:55:39 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PrivateSubnet4/DefaultRoute (VpcPrivateSubnet4DefaultRoute401BC9CF) 
+LlmServingStack |  94/130 | 2:55:39 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PrivateSubnet1/DefaultRoute (VpcPrivateSubnet1DefaultRouteBE02A9ED) 
+LlmServingStack |  94/130 | 2:55:39 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PrivateSubnet3/DefaultRoute (VpcPrivateSubnet3DefaultRoute94B74F0D) 
+LlmServingStack |  94/130 | 2:55:40 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PrivateSubnet2/DefaultRoute (VpcPrivateSubnet2DefaultRoute060D2087) 
+LlmServingStack |  94/130 | 2:55:41 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PrivateSubnet1/DefaultRoute (VpcPrivateSubnet1DefaultRouteBE02A9ED) Resource creation Initiated
+LlmServingStack |  94/130 | 2:55:41 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PrivateSubnet3/DefaultRoute (VpcPrivateSubnet3DefaultRoute94B74F0D) Resource creation Initiated
+LlmServingStack |  94/130 | 2:55:41 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PrivateSubnet4/DefaultRoute (VpcPrivateSubnet4DefaultRoute401BC9CF) Resource creation Initiated
+LlmServingStack |  94/130 | 2:55:41 PM | CREATE_IN_PROGRESS      | AWS::EC2::Route                               | Vpc/PrivateSubnet2/DefaultRoute (VpcPrivateSubnet2DefaultRoute060D2087) Resource creation Initiated
+LlmServingStack |  95/130 | 2:55:41 PM | CREATE_COMPLETE         | AWS::EC2::Route                               | Vpc/PrivateSubnet1/DefaultRoute (VpcPrivateSubnet1DefaultRouteBE02A9ED) 
+LlmServingStack |  96/130 | 2:55:41 PM | CREATE_COMPLETE         | AWS::EC2::Route                               | Vpc/PrivateSubnet4/DefaultRoute (VpcPrivateSubnet4DefaultRoute401BC9CF) 
+LlmServingStack |  97/130 | 2:55:41 PM | CREATE_COMPLETE         | AWS::EC2::Route                               | Vpc/PrivateSubnet3/DefaultRoute (VpcPrivateSubnet3DefaultRoute94B74F0D) 
+LlmServingStack |  98/130 | 2:55:41 PM | CREATE_COMPLETE         | AWS::EC2::Route                               | Vpc/PrivateSubnet2/DefaultRoute (VpcPrivateSubnet2DefaultRoute060D2087) 
+LlmServingStack |  99/130 | 2:56:03 PM | CREATE_COMPLETE         | AWS::ElasticLoadBalancingV2::LoadBalancer     | InternalAlb (InternalAlb58CEEAE8) 
+LlmServingStack | 100/130 | 2:56:03 PM | CREATE_COMPLETE         | AWS::IAM::InstanceProfile                     | InferenceAsg/InstanceProfile (InferenceAsgInstanceProfile6C105042) 
+LlmServingStack | 100/130 | 2:56:03 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::Listener         | InternalAlb/BuilderListener (InternalAlbBuilderListener1B58F1CF) 
+LlmServingStack | 100/130 | 2:56:03 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::Listener         | InternalAlb/InferenceListener (InternalAlbInferenceListener802BA337) 
+LlmServingStack | 100/130 | 2:56:04 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::Listener         | InternalAlb/BuilderListener (InternalAlbBuilderListener1B58F1CF) Resource creation Initiated
+LlmServingStack | 100/130 | 2:56:04 PM | CREATE_IN_PROGRESS      | AWS::EC2::LaunchTemplate                      | InferenceAsg/LaunchTemplate (InferenceAsgLaunchTemplate248FEF14) 
+LlmServingStack | 100/130 | 2:56:04 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::Listener         | InternalAlb/InferenceListener (InternalAlbInferenceListener802BA337) Resource creation Initiated
+LlmServingStack | 101/130 | 2:56:05 PM | CREATE_COMPLETE         | AWS::ElasticLoadBalancingV2::Listener         | InternalAlb/BuilderListener (InternalAlbBuilderListener1B58F1CF) 
+LlmServingStack | 102/130 | 2:56:05 PM | CREATE_COMPLETE         | AWS::ElasticLoadBalancingV2::Listener         | InternalAlb/InferenceListener (InternalAlbInferenceListener802BA337) 
+LlmServingStack | 102/130 | 2:56:06 PM | CREATE_IN_PROGRESS      | AWS::EC2::LaunchTemplate                      | InferenceAsg/LaunchTemplate (InferenceAsgLaunchTemplate248FEF14) Resource creation Initiated
+LlmServingStack | 103/130 | 2:56:07 PM | CREATE_COMPLETE         | AWS::EC2::LaunchTemplate                      | InferenceAsg/LaunchTemplate (InferenceAsgLaunchTemplate248FEF14) 
+LlmServingStack | 103/130 | 2:56:08 PM | CREATE_IN_PROGRESS      | AWS::AutoScaling::AutoScalingGroup            | InferenceAsg/ASG (InferenceAsgASG39784ED7) 
+LlmServingStack | 103/130 | 2:56:09 PM | CREATE_IN_PROGRESS      | AWS::AutoScaling::AutoScalingGroup            | InferenceAsg/ASG (InferenceAsgASG39784ED7) Resource creation Initiated
+LlmServingStack | 104/130 | 2:56:09 PM | CREATE_COMPLETE         | AWS::ElasticLoadBalancingV2::LoadBalancer     | PublicAlb (PublicAlb84330974) 
+LlmServingStack | 104/130 | 2:56:10 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::Listener         | PublicAlb/PublicListener (PublicAlbPublicListener8F0EF9A7) 
+LlmServingStack | 104/130 | 2:56:11 PM | CREATE_IN_PROGRESS      | AWS::ElasticLoadBalancingV2::Listener         | PublicAlb/PublicListener (PublicAlbPublicListener8F0EF9A7) Resource creation Initiated
+LlmServingStack | 104/130 | 2:56:11 PM | CREATE_IN_PROGRESS      | AWS::CloudFront::Distribution                 | Edge (Edge7038544F) 
+LlmServingStack | 105/130 | 2:56:11 PM | CREATE_COMPLETE         | AWS::ElasticLoadBalancingV2::Listener         | PublicAlb/PublicListener (PublicAlbPublicListener8F0EF9A7) 
+LlmServingStack | 105/130 | 2:56:12 PM | CREATE_IN_PROGRESS      | AWS::CloudFront::Distribution                 | Edge (Edge7038544F) Resource creation Initiated
+LlmServingStack | 106/130 | 2:56:13 PM | CREATE_COMPLETE         | AWS::AutoScaling::AutoScalingGroup            | InferenceAsg/ASG (InferenceAsgASG39784ED7) 
+LlmServingStack | 106/130 | 2:56:13 PM | CREATE_IN_PROGRESS      | AWS::ECS::CapacityProvider                    | GpuCapacityProvider/GpuCapacityProvider (GpuCapacityProvider4F6714BE) 
+LlmServingStack | 106/130 | 2:56:13 PM | CREATE_IN_PROGRESS      | AWS::CloudFront::Distribution                 | Edge (Edge7038544F) Eventual consistency check initiated
+LlmServingStack | 106/130 | 2:56:13 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceAsg/DrainECSHook/Function/ServiceRole/DefaultPolicy (InferenceAsgDrainECSHookFunctionServiceRoleDefaultPolicyE1713B2D) 
+LlmServingStack | 106/130 | 2:56:14 PM | CREATE_IN_PROGRESS      | AWS::AutoScaling::LifecycleHook               | InferenceAsg/LifecycleHookDrainHook (InferenceAsgLifecycleHookDrainHook911A6B13) 
+LlmServingStack | 106/130 | 2:56:14 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | InferenceAsg/DrainECSHook/Function/ServiceRole/DefaultPolicy (InferenceAsgDrainECSHookFunctionServiceRoleDefaultPolicyE1713B2D) Resource creation Initiated
+LlmServingStack | 106/130 | 2:56:14 PM | CREATE_IN_PROGRESS      | AWS::ECS::CapacityProvider                    | GpuCapacityProvider/GpuCapacityProvider (GpuCapacityProvider4F6714BE) Resource creation Initiated
+LlmServingStack | 106/130 | 2:56:15 PM | CREATE_IN_PROGRESS      | AWS::AutoScaling::LifecycleHook               | InferenceAsg/LifecycleHookDrainHook (InferenceAsgLifecycleHookDrainHook911A6B13) Resource creation Initiated
+LlmServingStack | 107/130 | 2:56:15 PM | CREATE_COMPLETE         | AWS::ECS::CapacityProvider                    | GpuCapacityProvider/GpuCapacityProvider (GpuCapacityProvider4F6714BE) 
+LlmServingStack | 108/130 | 2:56:15 PM | CREATE_COMPLETE         | AWS::AutoScaling::LifecycleHook               | InferenceAsg/LifecycleHookDrainHook (InferenceAsgLifecycleHookDrainHook911A6B13) 
+LlmServingStack | 108/130 | 2:56:16 PM | CREATE_IN_PROGRESS      | AWS::ECS::ClusterCapacityProviderAssociations | Cluster/Cluster (Cluster3DA9CCBA) 
+LlmServingStack | 108/130 | 2:56:16 PM | CREATE_IN_PROGRESS      | AWS::ECS::Service                             | InferenceService/Service (InferenceService1C7A7625) 
+LlmServingStack | 108/130 | 2:56:16 PM | CREATE_IN_PROGRESS      | AWS::ECS::ClusterCapacityProviderAssociations | Cluster/Cluster (Cluster3DA9CCBA) Resource creation Initiated
+LlmServingStack | 108/130 | 2:56:17 PM | CREATE_IN_PROGRESS      | AWS::ECS::Service                             | InferenceService/Service (InferenceService1C7A7625) Resource creation Initiated
+LlmServingStack | 109/130 | 2:56:29 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | InferenceAsg/DrainECSHook/Function/ServiceRole/DefaultPolicy (InferenceAsgDrainECSHookFunctionServiceRoleDefaultPolicyE1713B2D) 
+LlmServingStack | 109/130 | 2:56:30 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | InferenceAsg/DrainECSHook/Function (InferenceAsgDrainECSHookFunction05AEE018) 
+LlmServingStack | 110/130 | 2:56:32 PM | CREATE_COMPLETE         | AWS::ECS::ClusterCapacityProviderAssociations | Cluster/Cluster (Cluster3DA9CCBA) 
+LlmServingStack | 110/130 | 2:56:32 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | InferenceAsg/DrainECSHook/Function (InferenceAsgDrainECSHookFunction05AEE018) Resource creation Initiated
+LlmServingStack | 110/130 | 2:56:33 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Function                         | InferenceAsg/DrainECSHook/Function (InferenceAsgDrainECSHookFunction05AEE018) Eventual consistency check initiated
+LlmServingStack | 110/130 | 2:56:33 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Permission                       | InferenceAsg/DrainECSHook/Function/AllowInvoke:LlmServingStackInferenceAsgLifecycleHookDrainHookTopic79220B90 (InferenceAsgDrainECSHookFunctionAllowInvokeLlmServingStackInferenceAsgLifecycleHookDrainHookTopic79220B9028DA7FE3) 
+LlmServingStack | 110/130 | 2:56:33 PM | CREATE_IN_PROGRESS      | AWS::SNS::Subscription                        | InferenceAsg/DrainECSHook/Function/Topic (InferenceAsgDrainECSHookFunctionTopic9C693D37) 
+LlmServingStack | 110/130 | 2:56:34 PM | CREATE_IN_PROGRESS      | AWS::SNS::Subscription                        | InferenceAsg/DrainECSHook/Function/Topic (InferenceAsgDrainECSHookFunctionTopic9C693D37) Resource creation Initiated
+LlmServingStack | 110/130 | 2:56:34 PM | CREATE_IN_PROGRESS      | AWS::Lambda::Permission                       | InferenceAsg/DrainECSHook/Function/AllowInvoke:LlmServingStackInferenceAsgLifecycleHookDrainHookTopic79220B90 (InferenceAsgDrainECSHookFunctionAllowInvokeLlmServingStackInferenceAsgLifecycleHookDrainHookTopic79220B9028DA7FE3) Resource creation Initiated
+LlmServingStack | 111/130 | 2:56:34 PM | CREATE_COMPLETE         | AWS::SNS::Subscription                        | InferenceAsg/DrainECSHook/Function/Topic (InferenceAsgDrainECSHookFunctionTopic9C693D37) 
+LlmServingStack | 112/130 | 2:56:35 PM | CREATE_COMPLETE         | AWS::Lambda::Permission                       | InferenceAsg/DrainECSHook/Function/AllowInvoke:LlmServingStackInferenceAsgLifecycleHookDrainHookTopic79220B90 (InferenceAsgDrainECSHookFunctionAllowInvokeLlmServingStackInferenceAsgLifecycleHookDrainHookTopic79220B9028DA7FE3) 
+LlmServingStack | 113/130 | 2:56:38 PM | CREATE_COMPLETE         | AWS::Lambda::Function                         | InferenceAsg/DrainECSHook/Function (InferenceAsgDrainECSHookFunction05AEE018) 
+LlmServingStack | 114/130 | 2:59:15 PM | CREATE_COMPLETE         | AWS::CloudFront::Distribution                 | Edge (Edge7038544F) 
+LlmServingStack | 114/130 | 2:59:16 PM | CREATE_IN_PROGRESS      | AWS::S3::BucketPolicy                         | SpaBucket/Policy (SpaBucketPolicy77D96634) 
+LlmServingStack | 114/130 | 2:59:16 PM | CREATE_IN_PROGRESS      | Custom::CDKBucketDeployment                   | SpaDeployment/CustomResource/Default (SpaDeploymentCustomResourceB63B8AFC) 
+LlmServingStack | 114/130 | 2:59:17 PM | CREATE_IN_PROGRESS      | AWS::S3::BucketPolicy                         | SpaBucket/Policy (SpaBucketPolicy77D96634) Resource creation Initiated
+LlmServingStack | 115/130 | 2:59:17 PM | CREATE_COMPLETE         | AWS::S3::BucketPolicy                         | SpaBucket/Policy (SpaBucketPolicy77D96634) 
+LlmServingStack | 115/130 | 2:59:18 PM | CREATE_IN_PROGRESS      | Custom::S3AutoDeleteObjects                   | SpaBucket/AutoDeleteObjectsCustomResource/Default (SpaBucketAutoDeleteObjectsCustomResourceDCF3398A) 
+LlmServingStack | 115/130 | 2:59:20 PM | CREATE_IN_PROGRESS      | Custom::S3AutoDeleteObjects                   | SpaBucket/AutoDeleteObjectsCustomResource/Default (SpaBucketAutoDeleteObjectsCustomResourceDCF3398A) Resource creation Initiated
+LlmServingStack | 116/130 | 2:59:20 PM | CREATE_COMPLETE         | Custom::S3AutoDeleteObjects                   | SpaBucket/AutoDeleteObjectsCustomResource/Default (SpaBucketAutoDeleteObjectsCustomResourceDCF3398A) 
+LlmServingStack | 116/130 | 2:59:47 PM | CREATE_IN_PROGRESS      | Custom::CDKBucketDeployment                   | SpaDeployment/CustomResource/Default (SpaDeploymentCustomResourceB63B8AFC) Resource creation Initiated
+LlmServingStack | 117/130 | 2:59:47 PM | CREATE_COMPLETE         | Custom::CDKBucketDeployment                   | SpaDeployment/CustomResource/Default (SpaDeploymentCustomResourceB63B8AFC) 
+LlmServingStack | 118/130 | 3:00:09 PM | CREATE_COMPLETE         | AWS::ElastiCache::ReplicationGroup            | Cache 
+LlmServingStack | 118/130 | 3:00:10 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | GatewayTask/TaskRole (GatewayTaskTaskRole5C5CF1F8) 
+LlmServingStack | 118/130 | 3:00:10 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | GatewayTask/ExecutionRole (GatewayTaskExecutionRole52E648C7) 
+LlmServingStack | 118/130 | 3:00:11 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | GatewayTask/TaskRole (GatewayTaskTaskRole5C5CF1F8) Resource creation Initiated
+LlmServingStack | 118/130 | 3:00:11 PM | CREATE_IN_PROGRESS      | AWS::IAM::Role                                | GatewayTask/ExecutionRole (GatewayTaskExecutionRole52E648C7) Resource creation Initiated
+LlmServingStack | 119/130 | 3:00:27 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | GatewayTask/TaskRole (GatewayTaskTaskRole5C5CF1F8) 
+LlmServingStack | 120/130 | 3:00:27 PM | CREATE_COMPLETE         | AWS::IAM::Role                                | GatewayTask/ExecutionRole (GatewayTaskExecutionRole52E648C7) 
+LlmServingStack | 120/130 | 3:00:28 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | GatewayTask/TaskRole/DefaultPolicy (GatewayTaskTaskRoleDefaultPolicy567329EB) 
+LlmServingStack | 120/130 | 3:00:28 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | GatewayTask/ExecutionRole/DefaultPolicy (GatewayTaskExecutionRoleDefaultPolicy4CFC6621) 
+LlmServingStack | 120/130 | 3:00:29 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | GatewayTask/TaskRole/DefaultPolicy (GatewayTaskTaskRoleDefaultPolicy567329EB) Resource creation Initiated
+LlmServingStack | 120/130 | 3:00:29 PM | CREATE_IN_PROGRESS      | AWS::IAM::Policy                              | GatewayTask/ExecutionRole/DefaultPolicy (GatewayTaskExecutionRoleDefaultPolicy4CFC6621) Resource creation Initiated
+LlmServingStack | 120/130 | 3:00:30 PM | CREATE_IN_PROGRESS      | AWS::ECS::TaskDefinition                      | GatewayTask (GatewayTask64293E85) 
+LlmServingStack | 120/130 | 3:00:31 PM | CREATE_IN_PROGRESS      | AWS::ECS::TaskDefinition                      | GatewayTask (GatewayTask64293E85) Resource creation Initiated
+LlmServingStack | 121/130 | 3:00:32 PM | CREATE_COMPLETE         | AWS::ECS::TaskDefinition                      | GatewayTask (GatewayTask64293E85) 
+LlmServingStack | 122/130 | 3:00:33 PM | CREATE_COMPLETE         | AWS::ECS::Service                             | AnalyticsWorker/Service (AnalyticsWorkerService40EDE081) 
+LlmServingStack | 123/130 | 3:00:44 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | GatewayTask/TaskRole/DefaultPolicy (GatewayTaskTaskRoleDefaultPolicy567329EB) 
+LlmServingStack | 124/130 | 3:00:45 PM | CREATE_COMPLETE         | AWS::IAM::Policy                              | GatewayTask/ExecutionRole/DefaultPolicy (GatewayTaskExecutionRoleDefaultPolicy4CFC6621) 
+LlmServingStack | 124/130 | 3:00:45 PM | CREATE_IN_PROGRESS      | AWS::ECS::Service                             | GatewayService/Service (GatewayService20F4B805) 
+LlmServingStack | 124/130 | 3:00:47 PM | CREATE_IN_PROGRESS      | AWS::ECS::Service                             | GatewayService/Service (GatewayService20F4B805) Resource creation Initiated
+LlmServingStack | 125/130 | 3:02:19 PM | CREATE_COMPLETE         | AWS::ECS::Service                             | GatewayService/Service (GatewayService20F4B805) 
+LlmServingStack | 125/130 | 3:02:20 PM | CREATE_IN_PROGRESS      | AWS::ApplicationAutoScaling::ScalableTarget   | GatewayService/TaskCount/Target (GatewayServiceTaskCountTarget66688692) 
+LlmServingStack | 125/130 | 3:02:21 PM | CREATE_IN_PROGRESS      | AWS::ApplicationAutoScaling::ScalableTarget   | GatewayService/TaskCount/Target (GatewayServiceTaskCountTarget66688692) Resource creation Initiated
+LlmServingStack | 126/130 | 3:02:22 PM | CREATE_COMPLETE         | AWS::ApplicationAutoScaling::ScalableTarget   | GatewayService/TaskCount/Target (GatewayServiceTaskCountTarget66688692) 
+LlmServingStack | 126/130 | 3:02:22 PM | CREATE_IN_PROGRESS      | AWS::ApplicationAutoScaling::ScalingPolicy    | GatewayService/TaskCount/Target/GatewayCpuScaling (GatewayServiceTaskCountTargetGatewayCpuScaling5CE5A9E4) 
+LlmServingStack | 126/130 | 3:02:34 PM | CREATE_IN_PROGRESS      | AWS::ApplicationAutoScaling::ScalingPolicy    | GatewayService/TaskCount/Target/GatewayCpuScaling (GatewayServiceTaskCountTargetGatewayCpuScaling5CE5A9E4) Resource creation Initiated
+LlmServingStack | 127/130 | 3:02:34 PM | CREATE_COMPLETE         | AWS::ApplicationAutoScaling::ScalingPolicy    | GatewayService/TaskCount/Target/GatewayCpuScaling (GatewayServiceTaskCountTargetGatewayCpuScaling5CE5A9E4) 
+LlmServingStack | 128/130 | 3:09:34 PM | CREATE_COMPLETE         | AWS::ECS::Service                             | InferenceService/Service (InferenceService1C7A7625) 
+LlmServingStack | 128/130 | 3:09:36 PM | CREATE_IN_PROGRESS      | AWS::CloudWatch::Dashboard                    | Dashboard (Dashboard9E4231ED) 
+LlmServingStack | 128/130 | 3:09:36 PM | CREATE_IN_PROGRESS      | AWS::CloudWatch::Dashboard                    | Dashboard (Dashboard9E4231ED) Resource creation Initiated
+LlmServingStack | 129/130 | 3:09:38 PM | CREATE_COMPLETE         | AWS::CloudWatch::Dashboard                    | Dashboard (Dashboard9E4231ED) 
+LlmServingStack | 130/130 | 3:09:42 PM | CREATE_COMPLETE         | AWS::CloudFormation::Stack                    | LlmServingStack 
+
+✅  LlmServingStack
+
+✨  Deployment time: 976.13s
+
+Outputs:
+LlmServingStack.CacheEndpoint = redis://llc1rd4t8uj1bj9b.g2rrfd.ng.0001.use1.cache.amazonaws.com:6379
+LlmServingStack.ClusterName = LlmServingStack-ClusterEB0386A7-NWmfhtyvll2T
+LlmServingStack.DashboardUrl = https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards:name=info7375-llm-serving
+LlmServingStack.EdgeUrl = https://d258rsmew76f8d.cloudfront.net
+LlmServingStack.GatewayServiceName = LlmServingStack-GatewayService20F4B805-Jbneo5WWo3J3
+LlmServingStack.InferenceServiceName = LlmServingStack-InferenceService1C7A7625-uoT9tLU9vLSL
+LlmServingStack.PublicAlbDns = LlmSer-Publi-sjgQD7CQL3yC-2081515596.us-east-1.elb.amazonaws.com
+LlmServingStack.PublicAlbUrl = http://LlmSer-Publi-sjgQD7CQL3yC-2081515596.us-east-1.elb.amazonaws.com
+LlmServingStack.SpaBucketName = llmservingstack-spabucket48e1059f-hoqknw1dulmv
+LlmServingStack.UsageDlqUrl = https://sqs.us-east-1.amazonaws.com/558378327459/LlmServingStack-UsageDlqA9DE079B-X64Aq5Acv9ae
+LlmServingStack.UsageQueueUrl = https://sqs.us-east-1.amazonaws.com/558378327459/LlmServingStack-UsageQueueBC42F962-BkuyGe9uoSAo
+LlmServingStack.WorkerServiceName = LlmServingStack-AnalyticsWorkerService40EDE081-BnzGqvfKD7vE
+Stack ARN:
+arn:aws:cloudformation:us-east-1:558378327459:stack/LlmServingStack/01d0d790-f7f8-11f1-b2af-0affcafaad9f
+
+✨  Total time: 1024.69s
+

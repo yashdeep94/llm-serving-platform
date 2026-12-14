@@ -1,0 +1,27 @@
+# post-teardown verification
+# 2026-12-15T00:47:53Z
+
+== storage stack resources kept ==
+AWS::S3::Bucket	ArtifactBucket7410C9EF	UPDATE_COMPLETE
+Custom::S3AutoDeleteObjects	ArtifactBucketAutoDeleteObjectsCustomResource0BB47FD6	CREATE_COMPLETE
+AWS::S3::BucketPolicy	ArtifactBucketPolicy4B4B7752	CREATE_COMPLETE
+AWS::DynamoDB::Table	ArtifactTable42B30970	CREATE_COMPLETE
+AWS::CDK::Metadata	CDKMetadata	UPDATE_COMPLETE
+AWS::Lambda::Function	CustomS3AutoDeleteObjectsCustomResourceProviderHandler9D90184F	CREATE_COMPLETE
+AWS::IAM::Role	CustomS3AutoDeleteObjectsCustomResourceProviderRole3B1BD092	CREATE_COMPLETE
+Custom::S3AutoDeleteObjects	ModelBucketAutoDeleteObjectsCustomResource2171F2CA	CREATE_COMPLETE
+AWS::S3::Bucket	ModelBucketB33D855B	CREATE_COMPLETE
+AWS::S3::BucketPolicy	ModelBucketPolicy302A379E	CREATE_COMPLETE
+Custom::S3AutoDeleteObjects	UsageBucketAutoDeleteObjectsCustomResourceE2CCD216	CREATE_COMPLETE
+AWS::S3::Bucket	UsageBucketCB56D43E	CREATE_COMPLETE
+AWS::S3::BucketPolicy	UsageBucketPolicyD7054FB8	CREATE_COMPLETE
+
+== model weights still in S3 ==
+                           PRE usage/
+
+== nothing left billing ==
+ec2:          0
+alb:          0
+nat:          0
+elasticache:  0
+ecs clusters: 0

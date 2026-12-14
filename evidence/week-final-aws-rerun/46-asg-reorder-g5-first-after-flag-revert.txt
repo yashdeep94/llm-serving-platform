@@ -1,0 +1,7 @@
+# Put g5 back at the head of the overrides without waiting for a deploy
+# 2026-12-14T22:43:46Z
+
+$ bash -c ASG=$(aws autoscaling describe-auto-scaling-groups --query "AutoScalingGroups[?contains(AutoScalingGroupName,\`LlmServingStack\`)].AutoScalingGroupName" --output text); aws autoscaling update-auto-scaling-group --auto-scaling-group-name "$ASG" --mixed-instances-policy "file:///private/tmp/claude-501/s/157800615689/scratchpad/mip.json" && echo "applied" && aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG" --query "AutoScalingGroups[0].MixedInstancesPolicy.LaunchTemplate.Overrides[].InstanceType" --output json
+
+
+aws: [ERROR]: An error occurred (ValidationError) when calling the UpdateAutoScalingGroup operation: Valid requests must contain either launchTemplateId or LaunchTemplateName

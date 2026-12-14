@@ -1,0 +1,22 @@
+# The engine's batch is one slot; the gateway still queues 30 behind it
+# 2026-12-14T23:16:08Z
+
+inference container (containerDefinitions[1], [0] is the ModelFetcher sidecar):
+----------------------------
+|  DescribeTaskDefinition  |
++----------------+---------+
+|      name      |  value  |
++----------------+---------+
+|  MAX_NUM_SEQS  |  1      |
+|  MAX_MODEL_LEN |  8192   |
++----------------+---------+
+gateway container:
+------------------------------
+|   DescribeTaskDefinition   |
++------------------+---------+
+|       name       |  value  |
++------------------+---------+
+|  ENABLE_THINKING |  false  |
+|  MAX_NUM_SEQS    |  1      |
+|  QUEUE_DEPTH_MAX |  30     |
++------------------+---------+

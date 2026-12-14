@@ -1,0 +1,41 @@
+# cdk destroy LlmServingStack (storage stack kept)
+# 2026-12-14T23:58:12Z
+
+$ npx cdk destroy LlmServingStack --force
+
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+[WARNING] aws-cdk-lib.aws_lambda.FunctionOptions#logRetention is deprecated, and will be removed in the next major release.
+  use `logGroup` instead
+[WARNING] aws-cdk-lib.Stack#addDependency is deprecated, and will be removed in the next major release.
+  Use `addStackDependency` instead.
+LlmServingStack: destroying... [1/1]
+current credentials could not be used to assume 'arn:aws:iam::558378327459:role/cdk-hnb659fds-deploy-role-558378327459-us-east-1', but are for the right account. Proceeding anyway.
+LlmServingStack | DELETE_FAILED | AWS::ECS::ClusterCapacityProviderAssociations | Cluster/Cluster (Cluster3DA9CCBA) Resource handler returned message: "The specified capacity provider is in use and cannot be removed. (Service: AmazonECS; Status Code: 400; Error Code: ResourceInUseException; Request ID: 810d4525-374d-443c-ac05-cf2e19007fe8; Proxy: null)" (RequestToken: 7a9fe27b-0ed0-efcf-b45f-3c67e8df900c, HandlerErrorCode: null)
+
+# ---------------------------------------------------------------------------
+# This capture ENDS HERE BECAUSE THE PROCESS WAS STOPPED, not because cdk
+# exited. CloudFormation had already reported DELETE_FAILED on the capacity
+# provider association, so waiting on the CLI would only have confirmed a
+# failure already visible in the stack events.
+#
+# Stack status after this attempt:
+#   DELETE_FAILED -- failed to delete [InferenceService1C7A7625, Cluster3DA9CCBA]
+#
+# The VPC, both ALBs, the NAT and Redis were all still standing, and the
+# g5.xlarge was STILL RUNNING AND BILLING. That is the part worth carrying
+# forward: a failed `cdk destroy` on this stack does not stop the GPU.
+#
+# Root cause and recovery: 75-destroy-retry-after-capacity-provider-failure.txt

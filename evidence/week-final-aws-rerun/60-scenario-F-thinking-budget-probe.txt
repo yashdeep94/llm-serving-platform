@@ -1,0 +1,11 @@
+# Thinking mode against the output budget: where does the answer go?
+# 2026-12-14T23:02:43Z
+
+$ python3 -I /private/tmp/claude-501/s/157800615689/scratchpad/thinking_probe.py
+
+  max_tokens   output  thinking   total_ms  answer
+        None      256         0     4829.9    A token bucket is a
+         256      229         0     4329.7    A token bucket is a rate-limiting algorithm that controls data transmi
+         512      269         0     5073.0    A token bucket is a rate-limiting algorithm that allows data transmiss
+        1024      237         0     4479.0    A token bucket is a traffic control mechanism that limits data transmi
+        2048      352         0     6634.5    A token bucket is a traffic control mechanism that limits data transmi

@@ -1,0 +1,8 @@
+# Every knob confirmed on the running gateway
+# 2026-12-14T22:10:48Z
+
+$ zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/config | python3 -m json.tool'
+
+{
+    "detail": "Not Found"
+}

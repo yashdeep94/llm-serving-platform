@@ -1,0 +1,34 @@
+# Stack outputs, both stacks
+# 2026-12-14T20:35:36Z
+
+$ zsh -c 'aws cloudformation describe-stacks --stack-name LlmServingStack --query "Stacks[0].Outputs" --output table; aws cloudformation describe-stacks --stack-name LlmServingStorageStack --query "Stacks[0].Outputs" --output table'
+
+--------------------------------------------------------------------------------------------------------------------------------------------
+|                                                              DescribeStacks                                                              |
++----------------------+-------------------------------------------------------------------------------------------------------------------+
+|       OutputKey      |                                                    OutputValue                                                    |
++----------------------+-------------------------------------------------------------------------------------------------------------------+
+|  PublicAlbUrl        |  http://LlmSer-Publi-sjgQD7CQL3yC-2081515596.us-east-1.elb.amazonaws.com                                          |
+|  CacheEndpoint       |  redis://llc1rd4t8uj1bj9b.g2rrfd.ng.0001.use1.cache.amazonaws.com:6379                                            |
+|  WorkerServiceName   |  LlmServingStack-AnalyticsWorkerService40EDE081-BnzGqvfKD7vE                                                      |
+|  SpaBucketName       |  llmservingstack-spabucket48e1059f-hoqknw1dulmv                                                                   |
+|  ClusterName         |  LlmServingStack-ClusterEB0386A7-NWmfhtyvll2T                                                                     |
+|  GatewayServiceName  |  LlmServingStack-GatewayService20F4B805-Jbneo5WWo3J3                                                              |
+|  UsageQueueUrl       |  https://sqs.us-east-1.amazonaws.com/558378327459/LlmServingStack-UsageQueueBC42F962-BkuyGe9uoSAo                 |
+|  InferenceServiceName|  LlmServingStack-InferenceService1C7A7625-uoT9tLU9vLSL                                                            |
+|  UsageDlqUrl         |  https://sqs.us-east-1.amazonaws.com/558378327459/LlmServingStack-UsageDlqA9DE079B-X64Aq5Acv9ae                   |
+|  EdgeUrl             |  https://d258rsmew76f8d.cloudfront.net                                                                            |
+|  PublicAlbDns        |  LlmSer-Publi-sjgQD7CQL3yC-2081515596.us-east-1.elb.amazonaws.com                                                 |
+|  DashboardUrl        |  https://us-east-1.console.aws.amazon.com/cloudwatch/home?region=us-east-1#dashboards:name=info7375-llm-serving   |
++----------------------+-------------------------------------------------------------------------------------------------------------------+
+-------------------------------------------------------------------------------------
+|                                  DescribeStacks                                   |
++---------------------+-------------------------------------------------------------+
+|      OutputKey      |                         OutputValue                         |
++---------------------+-------------------------------------------------------------+
+|  ModelBucketName    |  info7375-models-558378327459-us-east-1                     |
+|  ArtifactBucketName |  info7375-artifacts-558378327459-us-east-1                  |
+|  DeployHint         |  cdk deploy --all  (serving stack derives all three names)  |
+|  ArtifactTableName  |  info7375-state-558378327459-us-east-1                      |
+|  UsageBucketName    |  info7375-usage-558378327459-us-east-1                      |
++---------------------+-------------------------------------------------------------+

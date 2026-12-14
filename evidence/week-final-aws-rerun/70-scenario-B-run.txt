@@ -1,0 +1,37 @@
+# Scenario B: short requests at the containment rate, with six long prompts injected at t+30s
+# 2026-12-14T23:33:38Z
+
+short traffic: load-test-containment.yml (174 over 240s, max_tokens 200)
+long traffic : break_scenarios.py run B (6 unique ~2900-token prompts, one every 10s)
+
+=== long prompts start 23:34:08Z ===
+Long prompt: 5401 characters, chars/4 estimate 1350 tokens; real count is about 2890 tokens.
+Prompts: unique per request (run id 033e9549)
+long #00: status=200 ttft_ms=1343.5 wall=2.7s
+long #01: status=200 ttft_ms=1351.3 wall=2.7s
+long #02: status=200 ttft_ms=1349.0 wall=2.8s
+long #03: status=200 ttft_ms=1345.5 wall=2.7s
+long #04: status=200 ttft_ms=1352.0 wall=2.7s
+long #05: status=200 ttft_ms=1354.3 wall=2.8s
+=== long prompts done 23:35:08Z ===
+
+=== short-request summary (artillery) ===
+vusers.completed: .............................................................. 2
+vusers.failed: ................................................................. 0
+http.codes.200: ................................................................ 174
+http.requests: ................................................................. 174
+vusers.completed: .............................................................. 174
+vusers.created: ................................................................ 174
+vusers.created_by_name.chat: ................................................... 174
+vusers.failed: ................................................................. 0
+
+=== short-request latency ===
+http.response_time.2xx:
+  min: ......................................................................... 1064
+  max: ......................................................................... 5347
+  mean: ........................................................................ 3356.7
+  median: ...................................................................... 3905.8
+  p95: ......................................................................... 5168
+  p99: ......................................................................... 5272.4
+http.responses: ................................................................ 174
+vusers.completed: .............................................................. 174

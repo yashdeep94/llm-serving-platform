@@ -1,0 +1,23 @@
+# Did an instance launch on g5
+# 2026-12-14T18:58:30Z
+
+$ zsh -c 'aws autoscaling describe-scaling-activities --auto-scaling-group-name "$ASG" --max-items 3 --query "Activities[].{start:StartTime,status:StatusCode,detail:StatusMessage}" --output json; aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG" --query "AutoScalingGroups[0].Instances" --output json'
+
+[
+    {
+        "start": "2026-12-14T18:57:55.851000+00:00",
+        "status": "Failed",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g5.xlarge capacity in the Availability Zone you requested (us-east-1b). Our system will be working on provisioning additional capacity. You can currently get g5.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1a, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:56:48.655000+00:00",
+        "status": "Failed",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g5.xlarge capacity in the Availability Zone you requested (us-east-1a). Our system will be working on provisioning additional capacity. You can currently get g5.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    },
+    {
+        "start": "2026-12-14T18:55:51.110000+00:00",
+        "status": "Failed",
+        "detail": "Could not launch On-Demand Instances. InsufficientInstanceCapacity - We currently do not have sufficient g5.xlarge capacity in the Availability Zone you requested (us-east-1a). Our system will be working on provisioning additional capacity. You can currently get g5.xlarge capacity by not specifying an Availability Zone in your request or choosing us-east-1b, us-east-1c, us-east-1d, us-east-1f. Launching EC2 instance failed."
+    }
+]
+[]

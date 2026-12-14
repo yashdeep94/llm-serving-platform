@@ -1,0 +1,9 @@
+# Scenario C: the same long answer non-streaming twice, then streaming twice
+# 2026-12-14T22:53:52Z
+
+$ python3 scripts/break_scenarios.py run C
+
+non-stream #1: status=200 after 9.9s
+non-stream #2: status=200 after 9.7s
+stream     #1: status=200 first_byte=0.1s total=9.7s final_event=done
+stream     #2: status=200 first_byte=0.1s total=9.7s final_event=done

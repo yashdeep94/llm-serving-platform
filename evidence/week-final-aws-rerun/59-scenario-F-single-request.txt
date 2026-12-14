@@ -1,0 +1,24 @@
+# Thinking mode on, and C's overrides gone with it
+# 2026-12-14T23:02:21Z
+
+---------------------------------------
+|       DescribeTaskDefinition        |
++----------------------------+--------+
+|            name            | value  |
++----------------------------+--------+
+|  SAFETY_MODE               |  input |
+|  ENABLE_THINKING           |  true  |
+|  INFERENCE_READ_TIMEOUT_S  |  60    |
+|  QUEUE_DEPTH_MAX           |  30    |
++----------------------------+--------+
+
+same prompt as the smoke test, now with thinking:
+{
+    "text": "",
+    "blocked": false,
+    "output_tokens": 256,
+    "thinking_tokens": 0,
+    "ttft_ms": null,
+    "total_ms": 4829.1,
+    "tokens_per_second": 53.01
+}

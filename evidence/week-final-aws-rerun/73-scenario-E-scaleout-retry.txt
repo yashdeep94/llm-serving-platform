@@ -1,0 +1,12 @@
+# Scenario E, properly: let the ASG retry across zones before concluding
+# 2026-12-14T23:44:39Z
+
+$ bash /private/tmp/claude-501/s/157800615689/scratchpad/run_e2.sh
+
+start: 23:44:39Z   (retrying: the ASG rotates AZs on capacity failure)
+  t+0s instances=1 inservice=1
+  t+16s instances=1 inservice=1
+  t+32s instances=1 inservice=1
+  t+48s instances=1 inservice=1
+  t+64s instances=1 inservice=1
+  t+80s instances=1 inservice=1

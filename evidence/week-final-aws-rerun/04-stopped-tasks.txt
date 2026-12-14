@@ -1,0 +1,8 @@
+# Why the stopped tasks stopped
+# 2026-12-14T18:48:37Z
+
+$ zsh -c 'T=$(aws ecs list-tasks --cluster "$CL" --desired-status STOPPED --max-items 5 --query "taskArns[]" --output text); echo "$T"; aws ecs describe-tasks --cluster "$CL" --tasks ${=T} --query "tasks[].{def:taskDefinitionArn,stopped:stoppedReason,code:stopCode,containers:containers[].{name:name,reason:reason,exit:exitCode}}" --output json'
+
+
+
+aws: [ERROR]: An error occurred (InvalidParameterException) when calling the DescribeTasks operation: Tasks cannot be empty.

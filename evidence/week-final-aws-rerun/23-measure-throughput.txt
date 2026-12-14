@@ -1,0 +1,39 @@
+# Single-slot and 8-way throughput on the A10G
+# 2026-12-14T20:53:17Z
+
+$ .venv/bin/python scripts/measure_throughput.py --url http://LlmSer-Publi-sjgQD7CQL3yC-2081515596.us-east-1.elb.amazonaws.com --slots 8
+
+Target: http://LlmSer-Publi-sjgQD7CQL3yC-2081515596.us-east-1.elb.amazonaws.com  slots: 8  max_tokens: 200
+
+Warming up (first request may include model page-in)...
+Phase 1 - one request at a time:
+  requests ok / failed      : 3 / 0
+  output tokens (median)    : 200
+  TTFT ms (median)          : 32
+  tokens/s per request (med): 53.6
+  seconds per request (med) : 3.9
+
+Phase 2 - 8 requests at once (all slots busy):
+  requests ok / failed      : 8 / 0
+  output tokens (median)    : 200
+  TTFT ms (median)          : 87
+  tokens/s per request (med): 50.9
+  seconds per request (med) : 4.1
+
+Aggregate tokens/s at full load : 389.3
+Single-slot tokens/s            : 53.6
+Scaling efficiency              : 91% of perfect (8 slots x single)
+
+Little's Law with YOUR numbers (seconds per request at full load = 4.1s):
+  max sustainable arrival rate with 8 slots: 1.96 requests/s
+      arrivals/s    slots needed
+            0.10             0.4
+            0.25             1.0
+            0.50             2.0
+            1.00             4.1
+            2.00             8.2
+            5.00            20.4
+
+Caveat: 'slots needed' assumes each slot keeps the full-load speed.
+Adding slots on the same vCPUs makes every request slower, so the
+real number is higher. Re-run with a different inference_slots to see.

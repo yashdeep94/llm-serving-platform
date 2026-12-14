@@ -1,0 +1,18 @@
+# What the running gateway actually has, not what the deploy line said
+# 2026-12-14T22:13:05Z
+
+$ zsh -c 'echo "OPS_EMAIL in this shell: [$OPS_EMAIL]"; echo; TD=$(aws ecs describe-services --cluster "$CLUSTER" --services "$GATEWAY_SERVICE" --query "services[0].taskDefinition" --output text); echo "task definition: $TD"; echo; aws ecs describe-task-definition --task-definition "$TD" --query "taskDefinition.containerDefinitions[0].environment[?name==\`OPS_ADMINS\` || name==\`EXPOSE_DEBUG\` || name==\`AUTH_MODE\`]" --output table'
+
+OPS_EMAIL in this shell: [darekar.y@northeastern.edu]
+
+task definition: arn:aws:ecs:us-east-1:558378327459:task-definition/LlmServingStackGatewayTaskCE20D1D1:11
+
+------------------------------------------------
+|            DescribeTaskDefinition            |
++---------------+------------------------------+
+|     name      |            value             |
++---------------+------------------------------+
+|  EXPOSE_DEBUG |  true                        |
+|  AUTH_MODE    |  dev                         |
+|  OPS_ADMINS   |  darekar.y@northeastern.edu  |
++---------------+------------------------------+

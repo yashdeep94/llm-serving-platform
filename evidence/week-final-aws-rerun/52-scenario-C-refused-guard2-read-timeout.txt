@@ -1,0 +1,30 @@
+# Scenario C: alb_idle_timeout_s=15, which the synth guard refuses until the stale drain rate is corrected
+# 2026-12-14T22:47:02Z
+
+$ cdk deploy LlmServingStack --require-approval never -c health_grace_s=1800 -c ops_admins=darekar.y@northeastern.edu -c inference_instance_type=g5.xlarge -c inference_instance_fallbacks=g6e.xlarge,g6.xlarge -c anon_burst_tokens=120000 -c anon_refill_tps=4000 -c max_sustainable_rps=1.96 -c queue_depth_max=0 -c alb_idle_timeout_s=15
+
+AI agent detected
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software has not been tested with node v26.8.2.                                                                !!\n'
+b'!!  Should you encounter odd runtime issues, please try using one of the supported release before filing a bug report.  !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This software is currently running on node v26.8.2.                                                                 !!\n'
+b'!!  As of the current release of this software, supported node releases are:                                            !!\n'
+b'!!  - ^24.0.0 (Planned end-of-life: 2028-04-30)                                                                         !!\n'
+b'!!  - ^22.0.0 (Planned end-of-life: 2027-04-30)                                                                         !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!  This warning can be silenced by setting the JSII_SILENCE_WARNING_UNTESTED_NODE_VERSION environment variable.        !!\n'
+b'!!                                                                                                                      !!\n'
+b'!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n'
+Traceback (most recent call last):
+  File [35m"/Users/yashdeep94/Documents/Northeastern University/Courses/INFO7375/FinalProject/app/cdk/app.py"[0m, line [35m29[0m, in [35m<module>[0m
+    serving = LlmServingStack(app, "LlmServingStack", env=env)
+  File [35m"/Library/Frameworks/Python.framework/Versions/3.14/lib/python3.14/site-packages/jsii/_runtime.py"[0m, line [35m135[0m, in [35m__call__[0m
+    inst = super(JSIIMeta, cast(JSIIMeta, cls)).__call__(*args, **kwargs)
+  File [35m"/Users/yashdeep94/Documents/Northeastern University/Courses/INFO7375/FinalProject/app/cdk/stack.py"[0m, line [35m833[0m, in [35m__init__[0m
+    raise ValueError(
+    ...<4 lines>...
+                ctx("alb_idle_timeout_s")))
+[1;35mValueError[0m: [35minference_read_timeout_s (60) must be less than alb_idle_timeout_s (15), or the ALB kills the connection first and the gateway never sees the failure it caused.[0m
+python3 app.py: Subprocess exited with error 1

@@ -1,0 +1,27 @@
+# Counters: which gate did the refusing
+# 2026-12-14T21:45:34Z
+
+$ zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/debug/slots | python3 -m json.tool'
+
+{
+    "engine": "vllm",
+    "engine_metrics": true,
+    "engine_metrics_stale": false,
+    "capacity": 8,
+    "running": 0,
+    "waiting": 0,
+    "idle": 8,
+    "kv_cache_usage": null,
+    "preemptions_total": 0.0,
+    "generation_tokens_total": 180454.0,
+    "inflight": 0,
+    "max_inflight": 38,
+    "queue_depth_max": 30,
+    "counters": {
+        "admitted": 303,
+        "shed": 18,
+        "rate_limited": 99
+    },
+    "admission_enabled": true,
+    "note": "vLLM has no per-slot view; capacity is --max-num-seqs and the true ceiling is the KV cache block pool"
+}

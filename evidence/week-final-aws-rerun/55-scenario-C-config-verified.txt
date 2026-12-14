@@ -1,0 +1,17 @@
+# The 15 s ALB timeout is live, with the gateway timeout at 12 s inside it
+# 2026-12-14T22:53:43Z
+
+public ALB idle timeout (seconds):
+15
+
+gateway task definition env:
+------------------------------------------------------------
+|                  DescribeTaskDefinition                  |
++---------------------------+------------------------------+
+|           name            |            value             |
++---------------------------+------------------------------+
+|  SAFETY_MODE              |  input                       |
+|  INFERENCE_READ_TIMEOUT_S |  12                          |
+|  QUEUE_DEPTH_MAX          |  0                           |
+|  OPS_ADMINS               |  darekar.y@northeastern.edu  |
++---------------------------+------------------------------+

@@ -1,0 +1,19 @@
+# The 404 explained: ops_admins reverted, the bucket raise landed
+# 2026-12-14T22:06:31Z
+
+$ zsh -c 'curl -s -H "Authorization: Bearer $TOKEN" $BASE_URL/v1/capabilities | python3 -m json.tool'
+
+{
+    "ops": false,
+    "auth": true,
+    "web_search": true,
+    "chat_sync": true,
+    "model": "Qwen3-14B",
+    "limits": {
+        "anon_burst_tokens": 120000,
+        "anon_refill_tps": 4000,
+        "user_burst_tokens": 20000,
+        "user_refill_tps": 1000,
+        "enabled": true
+    }
+}

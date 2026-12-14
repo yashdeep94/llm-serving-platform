@@ -1,0 +1,18 @@
+# What still holds the GPU capacity provider
+# 2026-12-14T19:13:42Z
+
+$ zsh -c 'CL=$(aws ecs list-clusters --query "clusterArns[0]" --output text); echo "cluster=$CL"; aws ecs list-services --cluster "$CL" --output json; aws ecs describe-clusters --clusters "$CL" --query "clusters[0].{status:status,providers:capacityProviders,default:defaultCapacityProviderStrategy,services:activeServicesCount,tasks:runningTasksCount}" --output json'
+
+cluster=arn:aws:ecs:us-east-1:558378327459:cluster/LlmServingStack-ClusterEB0386A7-YLS4mog8axrj
+{
+    "serviceArns": []
+}
+{
+    "status": "ACTIVE",
+    "providers": [
+        "LlmServingStack-GpuCapacityProvider4F6714BE-ust6TjktDZVA"
+    ],
+    "default": [],
+    "services": 0,
+    "tasks": 0
+}

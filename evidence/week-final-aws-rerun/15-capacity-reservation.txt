@@ -1,0 +1,7 @@
+# Reserve a GPU before deploying, so capacity is known rather than hoped
+# 2026-12-14T19:48:20Z
+
+$ aws ec2 create-capacity-reservation --instance-type g6.xlarge --instance-platform Linux/UNIX --availability-zone us-east-1c --instance-count 1 --end-date-type limited --end-date 2026-12-14T23:30:00Z
+
+
+aws: [ERROR]: An error occurred (InsufficientInstanceCapacity) when calling the CreateCapacityReservation operation (reached max retries: 2): Insufficient capacity.

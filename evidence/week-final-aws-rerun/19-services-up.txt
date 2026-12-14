@@ -1,0 +1,14 @@
+# All three ECS services at desired count
+# 2026-12-14T20:35:43Z
+
+$ aws ecs describe-services --cluster LlmServingStack-ClusterEB0386A7-NWmfhtyvll2T --services LlmServingStack-GatewayService20F4B805-Jbneo5WWo3J3 LlmServingStack-InferenceService1C7A7625-uoT9tLU9vLSL LlmServingStack-AnalyticsWorkerService40EDE081-BnzGqvfKD7vE --query 'services[].{name:serviceName,running:runningCount,desired:desiredCount}' --output table
+
+---------------------------------------------------------------------------------------
+|                                  DescribeServices                                   |
++---------+---------------------------------------------------------------+-----------+
+| desired |                             name                              |  running  |
++---------+---------------------------------------------------------------+-----------+
+|  2      |  LlmServingStack-GatewayService20F4B805-Jbneo5WWo3J3          |  2        |
+|  1      |  LlmServingStack-InferenceService1C7A7625-uoT9tLU9vLSL        |  1        |
+|  1      |  LlmServingStack-AnalyticsWorkerService40EDE081-BnzGqvfKD7vE  |  1        |
++---------+---------------------------------------------------------------+-----------+

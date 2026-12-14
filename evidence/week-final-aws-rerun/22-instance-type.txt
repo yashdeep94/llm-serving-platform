@@ -1,0 +1,12 @@
+# Which GPU actually launched, and in which zone
+# 2026-12-14T20:43:35Z
+
+$ aws autoscaling describe-auto-scaling-groups --query 'AutoScalingGroups[0].Instances[].{id:InstanceId,type:InstanceType,az:AvailabilityZone,state:LifecycleState}' --output table
+
+-----------------------------------------------------------------
+|                   DescribeAutoScalingGroups                   |
++------------+-----------------------+------------+-------------+
+|     az     |          id           |   state    |    type     |
++------------+-----------------------+------------+-------------+
+|  us-east-1c|  i-0d6de6cd058a00080  |  InService |  g5.xlarge  |
++------------+-----------------------+------------+-------------+

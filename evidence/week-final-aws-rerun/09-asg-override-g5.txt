@@ -1,0 +1,5 @@
+# Reorder the ASG to g5.xlarge first, because EC2 never fell back on its own
+# 2026-12-14T18:55:13Z
+
+$ aws autoscaling update-auto-scaling-group --auto-scaling-group-name LlmServingStack-InferenceAsgASG39784ED7-eYmHo7bhHwxR --mixed-instances-policy file:///private/tmp/claude-501/s/157800615689/scratchpad/mixed-policy-g5-first.json
+
