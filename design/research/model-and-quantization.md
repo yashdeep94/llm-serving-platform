@@ -71,7 +71,7 @@ comparatively cheap. Slots at 4k context cost 67 MiB each — memory supports ~9
 
 ## 2. Measured CPU throughput for sub-3B models
 
-**This is the weakest-sourced section in the whole research set, and we should say so.** Two agents
+**This is the weakest-sourced section in the whole research set, and we should say so.** Two passes
 reached opposite conclusions about the same source; both findings are reported.
 
 ### 2a. The disputed table

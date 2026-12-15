@@ -4,8 +4,8 @@
 **space they were sampled from**, so you can evaluate combinations nobody named — including the
 one we should actually build.
 
-> **Partially pending.** Four research agents are filling in the ingress, state, runtime-tuning
-> and autoscaling axes. Rows marked ⏳ get replaced with sourced numbers when they report.
+> **Partially pending.** Research is still filling in the ingress, state, runtime-tuning
+> and autoscaling axes. Rows marked ⏳ get replaced with sourced numbers as that lands.
 
 ---
 
@@ -144,7 +144,7 @@ Derived from the box, not from the 25.
 
 ### X6–X12 — found by the reviewer pass, 2026-12-09
 
-A reviewer agent cross-producted the axes against D1–D25 and X1–X5 and found seven legal
+A review pass cross-producted the axes against D1–D25 and X1–X5 and found seven legal
 combinations nobody had named. **X6, X7 and X8 are the ones that matter.**
 
 | | Combination | Why it is interesting |

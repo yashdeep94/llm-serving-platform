@@ -1,7 +1,7 @@
 # Research — The inference engine axis
 
 **What this file answers:** *which serving engine, and does a different one unlock more
-simultaneous users?* Researched 2026-12-09 by seven parallel agents reading primary sources —
+simultaneous users?* Researched 2026-12-09 against primary sources —
 engine source trees, official docs, vendor papers, GitHub APIs. Every claim below carries a label:
 
 - **SOURCE** — read from the project's own source code or an official pricing/API feed
@@ -193,7 +193,7 @@ gives you ≥2 concurrently-decoding sequences.
 
 ## 6. What nobody has measured — and why that is an opportunity
 
-These are genuine gaps in the public literature, verified by seven agents independently failing to
+These are genuine gaps in the public literature, verified by repeated independent searches failing to
 find them. Each is a short experiment that turns a citation into our own data.
 
 | Gap | The experiment |

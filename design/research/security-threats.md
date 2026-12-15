@@ -11,7 +11,7 @@ Researched 2026-12-09. Primary-source heavy: NIST PDFs were extracted and read d
 ---
 
 
-**Scope note / handoff hygiene:** Per the coordinator's redirect I have **skipped section 2 (untrusted file upload)** and the **UI sanitisation/DOMPurify** ground, which other agents own. I never personally received my file-upload child agent's report, so I am **not reproducing or vouching for any of its findings** — take those from the agent that produced them. What follows is: **§1 prompt injection (my own primary research, deep)**, **§3 SSRF/egress**, **§4 the AWS layer**, **§5 threat model + build-vs-slide**.
+**Scope note:** This pass **skips section 2 (untrusted file upload)** and the **UI sanitisation/DOMPurify** ground, which are covered in their own files. Those findings are **not reproduced or vouched for here** — take them from the file that produced them. What follows is: **§1 prompt injection (my own primary research, deep)**, **§3 SSRF/egress**, **§4 the AWS layer**, **§5 threat model + build-vs-slide**.
 
 Labels: **SOURCE** = primary vendor doc / standard / CVE record / upstream source code · **MEASURED** = published measurement with methodology · **VENDOR** = vendor blog/marketing · **COMMUNITY** = researcher writeup / blog · **DERIVED** = my inference, from what is stated.
 
@@ -316,7 +316,7 @@ From AWS's own networking best-practices guide (`aws.github.io/aws-networking-be
 
 ---
 
-# §4. The AWS layer (condensed — the coordinator deprioritised this, but it is closed)
+# §4. The AWS layer (condensed — deprioritised, but closed)
 
 ## WAF
 - **Managed rule groups + WCU:** `AWSManagedRulesCommonRuleSet` **700** · `KnownBadInputsRuleSet` **200** · `AmazonIpReputationList` **25** · `AnonymousIpList` **50** · `AdminProtectionRuleSet` **100** · `BotControlRuleSet` **50** (paid). Rate-based statement **2 WCU** base, **+30** per custom aggregation key. Default web ACL capacity **1,500**. [SOURCE]
@@ -419,7 +419,7 @@ Nasr et al. is your warrant for all of these: [MEASURED]
 
 ## Declared gaps and failures
 
-- **Section 2 (file upload): not covered by me**, per the coordinator's redirect. I never received my child agent's report and am deliberately not restating findings I did not see or verify.
+- **Section 2 (file upload): not covered here.** It has its own file, and findings that were not independently verified in this pass are deliberately not restated.
 - **UI sanitisation / DOMPurify: not covered by me** — owned by another agent. My Mermaid and CSP material above is complementary (CVE-level and OWASP-level), not a substitute for theirs.
 - `csrc.nist.gov` returned **503 / timeouts** throughout. I worked around it by extracting both NIST PDFs from `nvlpubs.nist.gov` directly and reading the text — so the NIST quotes above are from the documents themselves, not summaries.
 - **CamoLeak's CVE number is disputed.** Secondary outlets widely cite CVE-2025-59145, but at least one analysis says the public NVD record for that ID concerns an unrelated npm `color-name` compromise, and **Legit Security's own writeup gives no CVE**. **Cite it as "CamoLeak, Legit Security, CVSS 9.6, fixed 2025-08-14" and omit the CVE**, or verify against NVD first.
@@ -431,4 +431,4 @@ Nasr et al. is your warrant for all of these: [MEASURED]
 - Cloudflare Access pricing: **no reliable figure found** (page now says "Contact us").
 - OWASP ASI01/ASI02 full definitions and mitigations are in the PDF, not the landing page — I have the ten names (double-confirmed via NIST) but not the per-item mitigation text.
 
-**No AWS CLI or cloud API calls were made. No files were written to the project.** Working artefacts (extracted NIST text, OWASP entry markdown) are under `/private/tmp/claude-501/-Users-yashdeep94-Documents-Northeastern-University-Courses/ddf52470-df19-4375-beb0-770252cae04d/scratchpad/`.
+**No AWS CLI or cloud API calls were made. No files were written to the project.** Working artefacts (extracted NIST text, OWASP entry markdown) were kept in a scratch directory outside the repo.

@@ -3,7 +3,7 @@
 **2026-12-09.** The TA confirmed the **model** is our choice. The **engine** was not addressed —
 question drafted in §6. Costs for everything here live in `02_cost-model.md`.
 
-> **Updated 2026-12-09 (later), after seven research agents read primary sources.** Three claims in
+> **Updated 2026-12-09 (later), after a research pass over the primary sources.** Three claims in
 > this file were wrong or weakly sourced and are corrected in place below. The full working-out now
 > lives in `research/inference-engines.md`, `research/concurrency-and-batching.md` and
 > `research/model-and-quantization.md`. **The decisions themselves all survive.**

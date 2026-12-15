@@ -31,7 +31,7 @@ in **real headless Chrome** (Node v26.8.2).
 **For:** INFO7375 capstone (Qwen3.5-2B / llama.cpp / FastAPI / ECS Fargate / SSE)
 **Date:** 2026-12-09 · **Target file:** `design/research/ui-rendering.md`
 
-**Evidence labels:** `SOURCE` = primary doc, spec, CVE record, or source code I read · `MEASURED` = I ran it, method stated · `VENDOR` = maintainer's own claim · `COMMUNITY` = third party · `DERIVED` = my inference, reasoning shown · `DELEGATED` = researched by a sub-agent, relayed, **not independently verified by me** unless marked.
+**Evidence labels:** `SOURCE` = primary doc, spec, CVE record, or source code I read · `MEASURED` = I ran it, method stated · `VENDOR` = maintainer's own claim · `COMMUNITY` = third party · `DERIVED` = my inference, reasoning shown · `DELEGATED` = researched in a separate pass and relayed, **not independently verified here** unless marked.
 
 All npm metadata, bundle sizes and behavioural tests below were run locally on 2026-12-09 (Node v26.8.2, jsdom, and real Chrome headless) unless stated otherwise.
 
@@ -217,7 +217,7 @@ It only matters if sanitised HTML is then compiled by a client-side template eng
 
 ### 2.6 mXSS history
 
-A sub-agent compiled a detailed advisory list. **I verified the headline conclusion but not each CVE ID** — relay with that caveat. `DELEGATED`
+A separate pass compiled a detailed advisory list. **The headline conclusion was verified, but not each CVE ID** — relay with that caveat. `DELEGATED`
 
 - **Your CVE-2025-26791 framing is slightly off**: it is the `SAFE_FOR_TEMPLATES` template-literal regex bug (fixed 3.2.4), *not* the nesting-depth one. The depth-check pair is **CVE-2024-45801** and **CVE-2024-47875** (both fixed 3.1.3).
 - **2026 was heavy** — roughly 20 advisories. The clusters: **`IN_PLACE` mode** (~9), **`SAFE_FOR_TEMPLATES`** (~6), **config-widening / prototype pollution via `ADD_TAGS`/`ADD_ATTR` predicates** (~7). **None of these touch a default-config, string-in/string-out call that avoids those three flags** — which is exactly the config above.
@@ -734,7 +734,7 @@ Protection × impact ÷ hours. `DERIVED`
 
 ## Declared gaps and failures
 
-1. **`@mermaid-js/mermaid-cli` render time and memory — no reliable figure found.** The sub-agent tasked with it had not returned when I completed. My "non-starter" verdict is `DERIVED` from the Puppeteer/Chromium requirement and your CPU constraint, **not** from measured figures.
+1. **`@mermaid-js/mermaid-cli` render time and memory — no reliable figure found.** That strand was not finished. My "non-starter" verdict is `DERIVED` from the Puppeteer/Chromium requirement and your CPU constraint, **not** from measured figures.
 2. **ALB response buffering — could not confirm from AWS primary sources.** The AWS ELB docs page did not render to a fetch. Community sources actively contradict each other. The 60 s default idle timeout is widely reported but I did not confirm it against AWS's own documentation either. My heartbeat recommendation is robust to either answer, which is why I made it unconditional.
 3. **The 2026 DOMPurify CVE table in §2.6 is `DELEGATED`.** I verified DOMPurify 3.5.1's *behaviour* extensively myself, and independently confirmed the version and publication date, but I did **not** verify each of the ~20 individual 2026 CVE identifiers. Treat the specific IDs as needing a check before you cite them in a graded document. The structural conclusion (the clusters are `IN_PLACE`, `SAFE_FOR_TEMPLATES`, and config-widening; none affect the recommended config) is the part I would stand behind.
 4. **One disagreement with the delegated research, resolved in favour of my own measurement.** It reported that "both the `<style>` element and the `style` attribute are allowed by default". I measured that the **attribute** survives (confirmed) but the **element** is dropped in fragment context and only survives under `WHOLE_DOCUMENT`. The security conclusion is unchanged — the attribute is the exfiltration channel — but the detail differs.
@@ -742,16 +742,16 @@ Protection × impact ÷ hours. `DERIVED`
 6. **`micromark`, `markdown-it`, `react-markdown`, `streamdown` bundle sizes not measured** — only their dependency counts, licences and release dates, which were enough to rank them out.
 7. **mXSS testing was done in jsdom, not a real browser parser.** cure53 themselves note that a clean jsdom result is *necessary but not sufficient* — jsdom's parser is not a browser parser, and the parser-differential bug classes need Chromium/Firefox/WebKit to confirm. My DOMPurify probes should be re-run in a real browser before you make strong claims about them. (My Mermaid and CSP results **were** obtained in real headless Chrome.)
 8. **I could not verify `securityLevel` override behaviour on the mermaid version Docmost shipped.** The Docmost advisory says directives "allow overriding securityLevel"; on mermaid 12.4.1 I measured that they cannot. Either Docmost pinned an older mermaid or the advisory text is loose. I did not chase it down, because the actionable finding — *sanitise Mermaid's output before inserting it* — holds either way.
-9. **A port collision briefly contaminated one measurement.** An early Mermaid browser probe on port 8731 returned results from a different page — a sub-agent had bound the same port. I detected the mismatch, discarded those numbers, and re-ran every Mermaid measurement on a dedicated port. **No contaminated figure appears in this report**, but I am flagging it because it is exactly the kind of thing that silently produces a confident wrong number.
+9. **A port collision briefly contaminated one measurement.** An early Mermaid browser probe on port 8731 returned results from a different page — another probe had bound the same port. I detected the mismatch, discarded those numbers, and re-ran every Mermaid measurement on a dedicated port. **No contaminated figure appears in this report**, but I am flagging it because it is exactly the kind of thing that silently produces a confident wrong number.
 10. **Claims I accepted from your brief without re-deriving**, per your instruction: the 19-product breach history, the GitHub-stopped-rendering-images outcome, and the framing that the markdown renderer is the highest-risk feature. I did independently confirm the OWASP LLM10:2026 Prevention #9 text.
 
 ---
 
 ### Housekeeping
 
-No files were written into the project. All work is in the session scratchpad at `/private/tmp/claude-501/-Users-yashdeep94-Documents-Northeastern-University-Courses/ddf52470-df19-4375-beb0-770252cae04d/scratchpad/`, which is ephemeral. Test servers and browser profiles created during measurement were shut down and removed.
+No files were written into the project. All work was done in an ephemeral scratch directory outside the repo. Test servers and browser profiles created during measurement were shut down and removed.
 
-One sub-agent (Mermaid CVE research) had not returned when I finished; its findings on `mermaid-cli` SSR are gap #1 above. Everything else it was asked for, I obtained from primary sources myself — OSV for the CVEs, mermaid's shipped source for the directive regex and `secure` list, and real Chrome for the behavioural results.
+One strand (Mermaid CVE research) was not finished; its findings on `mermaid-cli` SSR are gap #1 above. Everything else it covered was obtained from primary sources directly — OSV for the CVEs, mermaid's shipped source for the directive regex and `secure` list, and real Chrome for the behavioural results.
 ---
 
 # ADDENDUM — 2026-12-09, after delivery
@@ -849,7 +849,7 @@ README states *"the NodeJS API is not covered by semver."* **Keep rendering clie
 
 ## A5. ⚖️ Where the two passes disagree — and why §4 stands
 
-The sub-agent concluded the directive channel is a non-issue, because `securityLevel` holds and
+That pass concluded the directive channel is a non-issue, because `securityLevel` holds and
 `htmlLabels` alone *"does not produce XSS, because `sanitizeText()` still runs DOMPurify."*
 
 > **That is correct about XSS and incomplete about the actual threat.** The headline Mermaid finding

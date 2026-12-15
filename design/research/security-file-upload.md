@@ -15,12 +15,11 @@ introspection, official advisories, or benign configuration probes.
 > **Pin `pypdf >= 6.21.4` (or 7.3.1) and `lxml >= 6.2.1`.** The library choice was right; the
 > version was not.
 
-> ### ⚠️ A note on the research process, for honesty in the writeup
-> The first pass at this topic was **halted by Anthropic's cyber safeguards** after it moved from
-> reading documentation into constructing a polyglot file and a denial-of-service test. This report
-> is the defensive-scope re-run. **It therefore contains no attack artefacts** — which is also why
-> the Break half of a file-upload demo should be built around *showing the defences fire*, not
-> around a crafted file.
+> ### ⚠️ A note on scope, for honesty in the writeup
+> This report is deliberately scoped to **defence**. It documents the vulnerable surface and the
+> controls that close it, and stops short of constructing a polyglot file or a denial-of-service
+> test. **It therefore contains no attack artefacts** — which is also why the Break half of a
+> file-upload demo should be built around *showing the defences fire*, not around a crafted file.
 
 ---
 

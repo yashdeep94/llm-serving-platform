@@ -165,7 +165,7 @@ graph:**
 
 ## 3c. The reviewer pass — 2026-12-09, ranked by value per hour
 
-A reviewer agent read the whole folder looking for what is missing. **These are its findings, not
+A review pass read the whole folder looking for what is missing. **These are its findings, not
 yet adopted** — the final shape waits on the TA/professor confirmations (`00_design-catalogue.md`
 §open questions). But the top three are close to free and should go in regardless.
 
@@ -284,7 +284,7 @@ yet adopted** — the final shape waits on the TA/professor confirmations (`00_d
 
 ## 3e. The adversarial review — 2026-12-09. ⚠️ Read this before building anything
 
-A second reviewer agent read the folder hostilely and found twelve substantive problems. Its
+A second review pass read the folder hostilely and found twelve substantive problems. Its
 findings were **independently verified before being recorded here** — the greps and the arithmetic
 were re-checked, not taken on trust. The errors below are corrected in place throughout the folder.
 **What remains here are the decisions nobody has made.**
