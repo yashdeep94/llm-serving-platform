@@ -1,6 +1,6 @@
 # Design Claude — an LLM serving platform
 
-The INFO7375 capstone: Qwen3-14B-AWQ on vLLM on one NVIDIA L4, behind a gateway
+The INFO7375 capstone: Qwen3-14B-AWQ on vLLM on one NVIDIA A10G, behind a gateway
 whose job is to stay predictable when the GPU runs out — with a streaming chat
 interface on top of it.
 
@@ -25,16 +25,16 @@ Everything else here follows from that.
 
 ## The result
 
-Capacity was measured on our own L4 rather than assumed: **217.6 aggregate tok/s**,
-**7.3 s per request** at full load, so **μ = 1.09 req/s** by Little's Law.
+Capacity was measured on our own A10G rather than assumed: **389.3 aggregate tok/s**,
+**4.1 s per request** at full load, so **μ = 1.96 req/s** by Little's Law.
 
 Then the system was driven at **2.3× that rate** for 60 seconds:
 
 | | |
 |---|---|
-| 113 × `200` · **37 × `429`** · **0 failures** | it refused instead of collapsing |
-| p99 **30.0 s**, against **55.8 s** with the limits off | bounding the queue nearly halved the tail |
-| Below capacity: 96 × `200`, **zero `429`s** | the same mechanism refuses nothing it can serve, which is what makes it *control* and not a cap |
+| 170 × `200` · **100 × `429`** · **0 failures** | it refused instead of collapsing |
+| p99 **18.2 s**, against **17.6 s** predicted | the bound is 8 slots + a 30-deep queue = 38 in flight, and the arithmetic held to 5% |
+| Below capacity: 174 × `200`, **zero `429`s** | the same mechanism refuses nothing it can serve, which is what makes it *control* and not a cap |
 
 Then it was attacked. With filters off, **7 of 10** prompt injections leaked the
 secret; with the output scan on, **0 of 10**. Then **4 of 5** attacks that asked
@@ -66,7 +66,7 @@ to a file in [`evidence/`](evidence/README.md).
 
 **Serving**
 
-- vLLM serving Qwen3-14B-AWQ on one NVIDIA L4, behind a FastAPI gateway
+- vLLM serving Qwen3-14B-AWQ on one NVIDIA A10G, behind a FastAPI gateway
 - Admission control with expiring leases, so a crashed gateway cannot leak GPU
   capacity
 - A token bucket that reserves prompt plus `max_tokens` up front and refunds
